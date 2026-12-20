@@ -1,0 +1,44 @@
+# SPDX-License-Identifier: Apache-2.0
+
+config ZWAVE_MAC
+	bool "Z-Wave MAC layer"
+	default y
+	help
+	  The MAC of ITU-T G.9959 clause 8.1: MPDU format, CCA, ACK and
+	  retransmission with random backoff, and receive filtering. Its
+	  random backoff uses sys_rand32_get(), so the application needs a
+	  random generator (an entropy driver, or TEST_RANDOM_GENERATOR in
+	  tests).
+
+if ZWAVE_MAC
+
+config ZWAVE_MAC_ACK_WAIT_MARGIN_US
+	int "Extra time to wait for an ACK, in microseconds"
+	default 10000
+	help
+	  Added to aMacMinAckWaitDuration, which G.9959 gives as a minimum,
+	  for a peer whose ACK goes through software.
+
+config ZWAVE_MAC_TX_POWER_NORMAL_DBM
+	int "aMacTxPhyPowerLevelNormal, in dBm"
+	default 0
+	help
+	  Low by default for bench work.
+
+config ZWAVE_MAC_TX_POWER_LOW_DBM
+	int "aMacTxPhyPowerLevelLow, in dBm"
+	default -10
+
+config ZWAVE_MAC_SHELL
+	bool "Z-Wave MAC shell"
+	depends on SHELL
+	help
+	  The zwave_mac shell command: address, promiscuous mode, start and
+	  stop, and sending with ACK, on the radio chosen as
+	  zephyr,zwave-radio. Received frames are printed.
+
+module = ZWAVE_MAC
+module-str = Z-Wave MAC
+source "subsys/logging/Kconfig.template.log_config"
+
+endif # ZWAVE_MAC

@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: Apache-2.0
+
+menuconfig ZWAVE
+	bool "Z-Wave"
+	select ZWAVE_RADIO
+	help
+	  Z-Wave stack, after ITU-T G.9959 and the Z-Wave Alliance
+	  specifications.
+
+if ZWAVE
+
+rsource "mac/Kconfig"
+
+endif # ZWAVE

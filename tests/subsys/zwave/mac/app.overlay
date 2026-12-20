@@ -1,0 +1,13 @@
+/ {
+	radio_a: zwave-radio-a {
+		compatible = "zephyr,zwave-radio-sim";
+	};
+
+	radio_b: zwave-radio-b {
+		compatible = "zephyr,zwave-radio-sim";
+	};
+
+	radio_c: zwave-radio-c {
+		compatible = "zephyr,zwave-radio-sim";
+	};
+};

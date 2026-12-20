@@ -1,0 +1,275 @@
+/*
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+/**
+ * @file
+ * @brief Z-Wave MAC layer.
+ *
+ * The MAC of ITU-T G.9959 clause 8.1, as amended by the Z-Wave Alliance errata (5004): MPDU
+ * format, CCA, acknowledgement and retransmission, and receive filtering. Channel
+ * configurations 1 and 2 (G.9959 Table 7-3) are supported.
+ */
+
+#ifndef ZEPHYR_INCLUDE_ZWAVE_MAC_H_
+#define ZEPHYR_INCLUDE_ZWAVE_MAC_H_
+
+#include <stdbool.h>
+#include <stdint.h>
+#include <zephyr/device.h>
+#include <zephyr/drivers/zwave_radio.h>
+#include <zephyr/kernel.h>
+#include <zephyr/sys/atomic.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+/**
+ * @brief Z-Wave MAC layer
+ * @defgroup zwave_mac Z-Wave MAC
+ * @ingroup connectivity
+ * @{
+ */
+
+/** Uninitialized NodeID (G.9959 Table 8-13). */
+#define ZWAVE_NODE_ID_UNINIT 0x00
+
+/** Highest NodeID (G.9959 Table 8-13). */
+#define ZWAVE_NODE_ID_MAX 0xE8
+
+/** Broadcast NodeID (G.9959 Table 8-15). */
+#define ZWAVE_NODE_ID_BROADCAST 0xFF
+
+/** Bytes of a multicast bit mask (G.9959 Figure 8-14). */
+#define ZWAVE_MAC_MCAST_MASK_SIZE 29
+
+/** Header types (G.9959 Table 8-14). */
+enum zwave_mac_header_type {
+	/** Singlecast MPDU; with DstNodeID 0xFF, a broadcast. */
+	ZWAVE_MAC_HDR_SINGLECAST = 0x1,
+	/** Multicast MPDU. */
+	ZWAVE_MAC_HDR_MULTICAST = 0x2,
+	/** Acknowledgement MPDU. */
+	ZWAVE_MAC_HDR_ACK = 0x3,
+};
+
+/** A decoded MPDU, as passed to the receive callback (MD-DATA.indication). */
+struct zwave_mac_frame {
+	/** HomeID. */
+	uint32_t home_id;
+	/** Source NodeID. */
+	uint8_t src;
+	/** Destination NodeID; not meaningful for multicast. */
+	uint8_t dst;
+	/** Header type, @ref zwave_mac_header_type or a value higher layers interpret. */
+	uint8_t header_type;
+	/** Routed subfield. */
+	bool routed;
+	/** ACK Req subfield. */
+	bool ack_req;
+	/** Low power subfield. */
+	bool low_power;
+	/** Speed modified subfield. */
+	bool speed_modified;
+	/** Beaming information subfield (G.9959 Table 8-14a). */
+	uint8_t beam_info;
+	/** Sequence number. */
+	uint8_t seq;
+	/** Multicast: bit address offset of mask bit 0 of byte 0 (G.9959 Table 8-16). */
+	uint8_t mcast_offset;
+	/** Multicast: number of mask bytes. */
+	uint8_t mcast_mask_len;
+	/** Multicast: the mask; NULL otherwise. */
+	const uint8_t *mcast_mask;
+	/** Data payload (MSDU). */
+	const uint8_t *payload;
+	/** Length of @ref payload. */
+	uint8_t payload_len;
+	/** Channel the frame came on. */
+	uint8_t channel;
+	/** Data rate the frame came at. */
+	enum zwave_radio_rate rate;
+	/** Received signal strength, in dBm. */
+	int8_t rssi_dbm;
+};
+
+/** A transmit request (MD-DATA.request). */
+struct zwave_mac_tx {
+	/** Destination NodeID, or @ref ZWAVE_NODE_ID_BROADCAST; ignored for multicast. */
+	uint8_t dst;
+	/** Multicast bit mask of @ref ZWAVE_MAC_MCAST_MASK_SIZE bytes, or NULL for singlecast. */
+	const uint8_t *mcast_mask;
+	/** Sequence number, given by higher layers (G.9959 clause 8.1.3.3.7): 0x1..0xF. */
+	uint8_t seq;
+	/** Ask for an ACK; singlecast to a NodeID only. */
+	bool ack_req;
+	/** Transmit at low power and mark the frame so (TxOptions 0x04). */
+	bool low_power;
+	/** Set the Routed subfield; the routing header is part of @ref payload. */
+	bool routed;
+	/** Set the Speed modified subfield. */
+	bool speed_modified;
+	/** Channel to use. */
+	uint8_t channel;
+	/** Data rate to use. */
+	enum zwave_radio_rate rate;
+	/** Data payload (MSDU). */
+	const uint8_t *payload;
+	/** Length of @ref payload. */
+	uint8_t payload_len;
+};
+
+struct zwave_mac;
+
+/**
+ * @brief Called for each accepted frame, in the radio's receive thread.
+ *
+ * @param mac The MAC.
+ * @param frame The frame; valid only during the call.
+ * @param user_data What was given to @ref zwave_mac_init.
+ */
+typedef void (*zwave_mac_rx_cb_t)(struct zwave_mac *mac, const struct zwave_mac_frame *frame,
+				  void *user_data);
+
+/** MAC state; owned by the caller, all fields private. */
+struct zwave_mac {
+	/** @cond INTERNAL_HIDDEN */
+	const struct device *radio;
+	zwave_mac_rx_cb_t cb;
+	void *user_data;
+	uint32_t home_id;
+	uint8_t node_id;
+	bool promiscuous;
+	enum zwave_radio_region region;
+	bool started;
+	int8_t tx_power_dbm;
+	struct k_mutex tx_lock;
+	struct k_sem ack_sem;
+	atomic_t ack_wanted;
+	uint8_t ack_src;
+	uint8_t ack_seq;
+	/** @endcond */
+};
+
+/**
+ * @brief Set up a MAC on a radio, with the receiver off.
+ *
+ * @param mac MAC state to initialize.
+ * @param radio The radio.
+ * @param cb Called for each accepted frame.
+ * @param user_data Passed to @p cb.
+ * @retval 0 Done.
+ * @retval -ENODEV The radio is not ready.
+ */
+int zwave_mac_init(struct zwave_mac *mac, const struct device *radio, zwave_mac_rx_cb_t cb,
+		   void *user_data);
+
+/**
+ * @brief Select the frequency plan; the MAC must be stopped.
+ *
+ * @param mac The MAC.
+ * @param region The plan.
+ * @retval 0 Done.
+ * @retval -ENOTSUP A plan with channel configuration 3 (JP, KR).
+ * @retval -EBUSY Started.
+ */
+int zwave_mac_set_region(struct zwave_mac *mac, enum zwave_radio_region region);
+
+/**
+ * @brief Set macHomeID and macNodeID (G.9959 Table 8-20).
+ *
+ * @param mac The MAC.
+ * @param home_id HomeID.
+ * @param node_id NodeID, @ref ZWAVE_NODE_ID_UNINIT up to @ref ZWAVE_NODE_ID_MAX.
+ * @retval 0 Done.
+ * @retval -EINVAL Reserved NodeID.
+ */
+int zwave_mac_set_address(struct zwave_mac *mac, uint32_t home_id, uint8_t node_id);
+
+/**
+ * @brief Set macPromiscuousMode (G.9959 Table 8-20): accept every frame, ACK none.
+ *
+ * @param mac The MAC.
+ * @param on Whether to accept every frame.
+ */
+void zwave_mac_set_promiscuous(struct zwave_mac *mac, bool on);
+
+/**
+ * @brief Turn the receiver on (macRxOnWhenIdle TRUE).
+ *
+ * @param mac The MAC.
+ * @return 0, or the error of @ref zwave_radio_start.
+ */
+int zwave_mac_start(struct zwave_mac *mac);
+
+/**
+ * @brief Turn the radio off.
+ *
+ * @param mac The MAC.
+ * @return 0, or the error of @ref zwave_radio_stop.
+ */
+int zwave_mac_stop(struct zwave_mac *mac);
+
+/**
+ * @brief Send an MSDU and wait for the result (MD-DATA.request and .confirm).
+ *
+ * @param mac The MAC; started.
+ * @param tx The request.
+ * @retval 0 SUCCESS: sent, and acknowledged if asked.
+ * @retval -ETIMEDOUT NO_ACK: no ACK after aMacMaxFrameRetries retransmissions.
+ * @retval -EBUSY NO_CCA: the channel stayed busy for macCCARetryDuration.
+ * @retval -EMSGSIZE FRAME_TOO_LONG: longer than aMacMaxMSDUSizeX.
+ * @retval -EINVAL INVALID_PARAMETER.
+ * @retval -ENETDOWN The MAC is stopped.
+ * @retval -EIO The radio failed.
+ */
+int zwave_mac_send(struct zwave_mac *mac, const struct zwave_mac_tx *tx);
+
+/**
+ * @brief Encode an MPDU, without FCS, for channel configurations 1 and 2.
+ *
+ * The Length field counts the FCS the radio appends at @p rate.
+ *
+ * @param frame The frame; @c channel and @c rssi_dbm are ignored, a non-NULL @c mcast_mask
+ *		makes it multicast.
+ * @param rate Data rate it will be sent at.
+ * @param buf Output buffer.
+ * @param size Size of @p buf.
+ * @return Length of the PSDU without FCS, or -EMSGSIZE if longer than aMacMaxMSDUSizeX or
+ *	   @p size.
+ */
+int zwave_mac_encode(const struct zwave_mac_frame *frame, enum zwave_radio_rate rate, uint8_t *buf,
+		     size_t size);
+
+/**
+ * @brief Decode an MPDU received without FCS, for channel configurations 1 and 2.
+ *
+ * Applies the length checks of G.9959 clause 8.1.5.1.3.1.
+ *
+ * @param psdu The PSDU without FCS.
+ * @param len Its length.
+ * @param rate Data rate it came at.
+ * @param frame Filled in; its pointers point into @p psdu.
+ * @retval 0 Done.
+ * @retval -EBADMSG Malformed or bad length.
+ */
+int zwave_mac_decode(const uint8_t *psdu, uint8_t len, enum zwave_radio_rate rate,
+		     struct zwave_mac_frame *frame);
+
+/**
+ * @brief Whether a multicast frame addresses @p node_id (G.9959 clause 8.1.3.6.1).
+ *
+ * @param frame A decoded multicast frame.
+ * @param node_id NodeID.
+ * @return true if its bit is set.
+ */
+bool zwave_mac_mcast_has(const struct zwave_mac_frame *frame, uint8_t node_id);
+
+/** @} */
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif /* ZEPHYR_INCLUDE_ZWAVE_MAC_H_ */
