@@ -52,6 +52,8 @@ enum zwave_mac_header_type {
 	ZWAVE_MAC_HDR_MULTICAST = 0x2,
 	/** Acknowledgement MPDU. */
 	ZWAVE_MAC_HDR_ACK = 0x3,
+	/** Explore MPDU, carrying an Explore NPDU (5006 Table 4.4). */
+	ZWAVE_MAC_HDR_EXPLORE = 0x5,
 };
 
 /** A decoded MPDU, as passed to the receive callback (MD-DATA.indication). */
@@ -114,6 +116,10 @@ struct zwave_mac_tx {
 	bool keep_src;
 	/** Source NodeID used when @ref keep_src is set. */
 	uint8_t src;
+	/** Send as an Explore MPDU; broadcast, unacknowledged. */
+	bool explore;
+	/** HomeID to send on, or 0 for the MAC's own (SmartStart, 5006 clause 4.3.2.34). */
+	uint32_t home_id;
 	/** Channel to use. */
 	uint8_t channel;
 	/** Data rate to use. */

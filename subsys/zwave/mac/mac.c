@@ -299,11 +299,12 @@ static int tx_with_cca(struct zwave_mac *mac, const struct zwave_mac_tx *tx, con
 int zwave_mac_send(struct zwave_mac *mac, const struct zwave_mac_tx *tx)
 {
 	const struct zwave_mac_frame f = {
-		.home_id = mac->home_id,
+		.home_id = tx->home_id != 0 ? tx->home_id : mac->home_id,
 		.src = tx->keep_src ? tx->src : mac->node_id,
 		.dst = tx->dst,
-		.header_type =
-			tx->mcast_mask != NULL ? ZWAVE_MAC_HDR_MULTICAST : ZWAVE_MAC_HDR_SINGLECAST,
+		.header_type = tx->explore ? ZWAVE_MAC_HDR_EXPLORE
+			       : tx->mcast_mask != NULL ? ZWAVE_MAC_HDR_MULTICAST
+							: ZWAVE_MAC_HDR_SINGLECAST,
 		.routed = tx->routed,
 		.ack_req = tx->ack_req,
 		.low_power = tx->low_power,
@@ -323,6 +324,7 @@ int zwave_mac_send(struct zwave_mac *mac, const struct zwave_mac_tx *tx)
 		return -ENETDOWN;
 	}
 	if (tx->seq < SEQ_MIN || tx->seq > SEQ_MAX || tx->rate >= ZWAVE_RADIO_RATE_COUNT ||
+	    (tx->explore && (tx->ack_req || tx->dst != ZWAVE_NODE_ID_BROADCAST)) ||
 	    (tx->ack_req && !to_node) ||
 	    (tx->mcast_mask == NULL && !to_node && tx->dst != ZWAVE_NODE_ID_BROADCAST)) {
 		return -EINVAL;
