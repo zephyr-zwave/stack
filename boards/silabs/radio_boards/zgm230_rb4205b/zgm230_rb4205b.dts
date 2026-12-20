@@ -1,0 +1,153 @@
+/*
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+/dts-v1/;
+#include <silabs/xg23/efr32zg23b010f512im48.dtsi>
+#include <silabs/xg23/clock-hfrcodpll.dtsi>
+#include <zephyr/dt-bindings/input/input-event-codes.h>
+#include "zgm230_rb4205b-pinctrl.dtsi"
+
+/ {
+	compatible = "silabs,zgm230_rb4205b", "silabs,efr32zg23";
+	model = "Silicon Labs BRD4205B";
+
+	chosen {
+		zephyr,code-partition = &slot0_partition;
+		zephyr,console = &eusart0;
+		zephyr,flash = &flash0;
+		zephyr,shell-uart = &eusart0;
+		zephyr,sram = &sram0;
+	};
+
+	aliases {
+		led0 = &led0;
+		led1 = &led1;
+		sw0 = &button0;
+		sw1 = &button1;
+		watchdog0 = &wdog0;
+	};
+
+	leds {
+		compatible = "gpio-leds";
+
+		led0: led_0 {
+			gpios = <&gpiob 2 GPIO_ACTIVE_HIGH>;
+			label = "LED 0";
+		};
+
+		led1: led_1 {
+			gpios = <&gpiod 3 GPIO_ACTIVE_HIGH>;
+			label = "LED 1";
+		};
+	};
+
+	buttons {
+		compatible = "gpio-keys";
+
+		button0: button_0 {
+			gpios = <&gpiob 1 GPIO_ACTIVE_LOW>;
+			label = "User Push Button 0";
+			zephyr,code = <INPUT_KEY_0>;
+		};
+
+		button1: button_1 {
+			gpios = <&gpiob 3 GPIO_ACTIVE_LOW>;
+			label = "User Push Button 1";
+			zephyr,code = <INPUT_KEY_1>;
+		};
+	};
+};
+
+/*
+ * Fallback only: the clock manager prefers the module's factory value in DEVINFO MODXOCAL,
+ * which it uses whenever a single ctune value is given here.
+ */
+&hfxo {
+	ctune = <96>;
+	precision = <50>;
+	status = "okay";
+};
+
+&eusart0 {
+	compatible = "silabs,eusart-uart";
+	current-speed = <115200>;
+	pinctrl-0 = <&eusart0_default>;
+	pinctrl-names = "default";
+	status = "okay";
+};
+
+&gpio {
+	status = "okay";
+};
+
+&gpioa {
+	status = "okay";
+};
+
+&gpiob {
+	status = "okay";
+
+	vcom_enable: vcom-enable {
+		gpio-hog;
+		gpios = <0 GPIO_ACTIVE_HIGH>;
+		output-high;
+	};
+};
+
+&gpioc {
+	status = "okay";
+};
+
+&gpiod {
+	status = "okay";
+};
+
+&wdog0 {
+	status = "okay";
+};
+
+&sysrtc0 {
+	status = "okay";
+};
+
+&se {
+	status = "okay";
+};
+
+&flash0 {
+	partitions {
+		ranges;
+		#address-cells = <1>;
+		#size-cells = <1>;
+
+		/* Reserve 48 kB for the bootloader */
+		boot_partition: partition@0 {
+			compatible = "zephyr,mapped-partition";
+			reg = <0x0 DT_SIZE_K(48)>;
+			label = "mcuboot";
+			read-only;
+		};
+
+		/* Reserve 216 kB for the application in slot 0 */
+		slot0_partition: partition@c000 {
+			compatible = "zephyr,mapped-partition";
+			reg = <0x0000c000 DT_SIZE_K(216)>;
+			label = "image-0";
+		};
+
+		/* Reserve 216 kB for the application in slot 1 */
+		slot1_partition: partition@42000 {
+			compatible = "zephyr,mapped-partition";
+			reg = <0x00042000 DT_SIZE_K(216)>;
+			label = "image-1";
+		};
+
+		/* Set 32 kB of storage at the end of the 512 kB of flash */
+		storage_partition: partition@78000 {
+			compatible = "zephyr,mapped-partition";
+			reg = <0x00078000 DT_SIZE_K(32)>;
+			label = "storage";
+		};
+	};
+};

@@ -1,0 +1,22 @@
+/*
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+#include <zephyr/dt-bindings/pinctrl/silabs/xg23-pinctrl.h>
+
+&pinctrl {
+	/* Virtual COM port of the mainboard's debugger */
+	eusart0_default: eusart0_default {
+		group0 {
+			pins = <EUSART0_TX_PA8>;
+			drive-push-pull;
+			output-high;
+		};
+
+		group1 {
+			pins = <EUSART0_RX_PA9>;
+			input-enable;
+			silabs,input-filter;
+		};
+	};
+};

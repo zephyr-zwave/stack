@@ -1,0 +1,13 @@
+identifier: zgm230_rb4205b
+name: ZGM230S +14 dBm SiP Module Radio Board (ZGM230-RB4205B)
+type: mcu
+arch: arm
+ram: 64
+flash: 512
+toolchain:
+  - zephyr
+  - gnuarmemb
+supported:
+  - gpio
+  - uart
+vendor: silabs

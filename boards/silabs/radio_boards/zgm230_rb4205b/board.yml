@@ -1,0 +1,7 @@
+board:
+  name: zgm230_rb4205b
+  full_name: ZGM230S +14 dBm SiP Module Radio Board (ZGM230-RB4205B)
+  vendor: silabs
+  socs:
+    # The ZGM230SB27HGN module's die; hal_silabs has no ZGM23 device headers yet.
+    - name: efr32zg23b010f512im48

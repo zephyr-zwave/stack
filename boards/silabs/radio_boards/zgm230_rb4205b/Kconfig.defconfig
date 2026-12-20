@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: Apache-2.0
+
+if BOARD_ZGM230_RB4205B
+
+if SOC_GECKO_USE_RAIL
+
+config FPU
+	default y
+
+endif # SOC_GECKO_USE_RAIL
+
+endif # BOARD_ZGM230_RB4205B
