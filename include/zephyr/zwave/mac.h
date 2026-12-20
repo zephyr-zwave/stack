@@ -204,6 +204,8 @@ void zwave_mac_set_promiscuous(struct zwave_mac *mac, bool on);
 /**
  * @brief Turn the receiver on (macRxOnWhenIdle TRUE).
  *
+ * Does nothing if the MAC is already started.
+ *
  * @param mac The MAC.
  * @return 0, or the error of @ref zwave_radio_start.
  */

@@ -249,7 +249,12 @@ void zwave_mac_set_promiscuous(struct zwave_mac *mac, bool on)
 
 int zwave_mac_start(struct zwave_mac *mac)
 {
-	int ret = zwave_radio_start(mac->radio, radio_rx, mac);
+	int ret;
+
+	if (mac->started) {
+		return 0;
+	}
+	ret = zwave_radio_start(mac->radio, radio_rx, mac);
 
 	if (ret == 0) {
 		mac->started = true;
