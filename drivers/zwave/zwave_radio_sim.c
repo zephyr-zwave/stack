@@ -9,12 +9,14 @@
  * Every instance in the image shares one ideal medium: a frame sent by one started instance
  * reaches every other started instance on the same frequency plan, at once, without loss.
  * Each instance receives on every channel of its plan, as @ref zwave_radio_start asks.
+ * Tests can cut links between instances with zwave_radio_sim_block().
  */
 
 #define DT_DRV_COMPAT zephyr_zwave_radio_sim
 
 #include <string.h>
 #include <zephyr/drivers/zwave_radio.h>
+#include <zephyr/drivers/zwave_radio_sim.h>
 #include <zephyr/kernel.h>
 #include <zephyr/logging/log.h>
 #include <zephyr/sys/slist.h>
@@ -56,6 +58,10 @@ struct sim_data {
 	struct sim_frame rxq_buf[CONFIG_ZWAVE_RADIO_SIM_RX_QUEUE_SIZE];
 	/** Hands queued frames to @ref cb in thread context. */
 	struct k_work rx_work;
+	/** Instances this one cannot hear or reach, as BIT(index). */
+	uint32_t blocked;
+	/** Index of this instance, for @ref blocked. */
+	uint8_t index;
 };
 
 /** Every instance, the medium's listeners. */
@@ -166,7 +172,8 @@ static int sim_tx(const struct device *dev, uint8_t channel, enum zwave_radio_ra
 		return -ENETDOWN;
 	}
 	SYS_SLIST_FOR_EACH_CONTAINER(&sim_radios, rx, node) {
-		if (rx == data || !rx->started || rx->region != data->region) {
+		if (rx == data || !rx->started || rx->region != data->region ||
+		    (data->blocked & BIT(rx->index)) != 0) {
 			continue;
 		}
 		if (k_msgq_put(&rx->rxq, &f, K_NO_WAIT) != 0) {
@@ -189,12 +196,25 @@ static DEVICE_API(zwave_radio, sim_api) = {
 	.tx = sim_tx,
 };
 
+void zwave_radio_sim_block(const struct device *a, const struct device *b, bool blocked)
+{
+	struct sim_data *da = a->data;
+	struct sim_data *db = b->data;
+
+	k_mutex_lock(&sim_lock, K_FOREVER);
+	WRITE_BIT(da->blocked, db->index, blocked);
+	WRITE_BIT(db->blocked, da->index, blocked);
+	k_mutex_unlock(&sim_lock);
+}
+
 /** Join the medium. */
 static int sim_init(const struct device *dev)
 {
 	struct sim_data *data = dev->data;
+	static uint8_t count;
 
 	data->dev = dev;
+	data->index = count++;
 	data->region = ZWAVE_RADIO_REGION_EU;
 	k_msgq_init(&data->rxq, (char *)data->rxq_buf, sizeof(struct sim_frame),
 		    ARRAY_SIZE(data->rxq_buf));
