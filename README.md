@@ -58,3 +58,8 @@ With `samples/zwave/light` on the node (`light learn` in its shell), `include` a
 interview, switches the light on and off and identifies it. `listen` only logs what the
 controller hears, e.g. a Lifeline report after `light toggle` or the node's removal after
 `light reset`.
+
+`include-s2 <seconds> <PIN>` includes the light with Security 2: zwave-js grants the S2
+Unauthenticated and Authenticated keys it requests, using the PIN the light prints at boot
+(`light dsk`, the first 5 digits of its DSK). Without the PIN only S2 Unauthenticated is
+granted. zwave-js keeps its network keys in `cache/keys.json`.

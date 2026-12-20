@@ -1,17 +1,39 @@
 // SPDX-License-Identifier: Apache-2.0
 //
-// Drive a Silicon Labs Serial API controller with zwave-js to include or exclude a node.
+// Drive a Silicon Labs Serial API controller with zwave-js to include or // Usage: node zwjs.mjs <serial port> include|include-s2|exclude|listen [seconds] [PIN]
+// include-s2 grants the S2 classes the node asks for; S2 Authenticated and Access Control
+// only with the PIN (the first 5 digits of the DSK). Network keys are made once in cache/. a node.
 // Usage: node zwjs.mjs <serial port> include|exclude|listen [seconds]
 // Needs `npm install zwave-js` in this folder. The debug log goes to zwave-<date>.log here.
 
+import { randomBytes } from "node:crypto";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { SecurityClass } from "@zwave-js/core";
 import { Driver, InclusionStrategy, RFRegion } from "zwave-js";
 
-const [port, mode, seconds = "120"] = process.argv.slice(2);
-if (!port || !["include", "exclude", "listen"].includes(mode)) {
-	console.error("usage: node zwjs.mjs <serial port> include|exclude|listen [seconds]");
+const [port, mode, seconds = "120", pin] = process.argv.slice(2);
+if (!port || !["include", "include-s2", "exclude", "listen"].includes(mode)) {
+	console.error("usage: node zwjs.mjs <serial port> include|include-s2|exclude|listen [seconds] [PIN]");
 	process.exit(2);
 }
 const here = (f) => new URL(f, import.meta.url).pathname;
+/** The controller's network keys, made once. */
+function networkKeys() {
+	const f = here("./cache/keys.json");
+
+	if (!existsSync(f)) {
+		mkdirSync(here("./cache"), { recursive: true });
+		const k = {};
+		for (const n of ["S2_Unauthenticated", "S2_Authenticated", "S2_AccessControl",
+				 "S0_Legacy"]) {
+			k[n] = randomBytes(16).toString("hex");
+		}
+		writeFileSync(f, JSON.stringify(k));
+	}
+	const k = JSON.parse(readFileSync(f, "utf8"));
+
+	return Object.fromEntries(Object.entries(k).map(([n, v]) => [n, Buffer.from(v, "hex")]));
+}
 const t0 = Date.now();
 const log = (...a) => console.log(((Date.now() - t0) / 1000).toFixed(3), ...a);
 
@@ -36,6 +58,7 @@ const d = new Driver(port, {
 	logConfig: { enabled: true, level: "debug", logToFile: true,
 		     filename: here("./zwave-%DATE%.log"), forceConsole: false },
 	rf: { region: RFRegion.Europe },
+	securityKeys: networkKeys(),
 });
 d.on("error", (e) => log("error", e.message));
 d.once("driver ready", async () => {
@@ -53,6 +76,7 @@ d.once("driver ready", async () => {
 		n.on("value updated", (_n, a) => log("value updated", a.commandClassName,
 			a.property, a.prevValue, "->", a.newValue));
 		n.on("interview completed", async () => {
+			log("security class", SecurityClass[n.getHighestSecurityClass()]);
 			log("interview completed:", n.deviceClass?.generic?.label,
 			    [...n.getSupportedCCInstances()].map((cc) => cc.constructor.name).join(" "));
 			await exercise(n);
@@ -64,6 +88,24 @@ d.once("driver ready", async () => {
 	}
 	if (mode === "include") {
 		log(mode, await c.beginInclusion({ strategy: InclusionStrategy.Insecure }));
+	} else if (mode === "include-s2") {
+		const auth = [SecurityClass.S2_Authenticated, SecurityClass.S2_AccessControl];
+
+		log(mode, await c.beginInclusion({
+			strategy: InclusionStrategy.Security_S2,
+			userCallbacks: {
+				grantSecurityClasses: async (req) => {
+					log("requested", JSON.stringify(req));
+					return { ...req, securityClasses: req.securityClasses.filter(
+						(s) => pin || !auth.includes(s)) };
+				},
+				validateDSKAndEnterPIN: async (dsk) => {
+					log("DSK", dsk, "PIN", pin);
+					return pin ?? false;
+				},
+				abort: () => log("S2 bootstrapping aborted"),
+			},
+		}));
 	} else if (mode === "exclude") {
 		log(mode, await c.beginExclusion());
 	}

@@ -7,6 +7,7 @@
  * @brief Z-Wave Plus v2 light: a Binary Switch driving led0, Identify on led1.
  */
 
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <zephyr/drivers/gpio.h>
@@ -14,6 +15,7 @@
 #include <zephyr/kernel.h>
 #include <zephyr/settings/settings.h>
 #include <zephyr/shell/shell.h>
+#include <zephyr/sys/byteorder.h>
 #include <zephyr/zwave/app.h>
 
 /** Generic Device Class: Binary Switch (5046 clause 7.3.5.9.1). */
@@ -136,6 +138,32 @@ static int cmd_reset(const struct shell *sh, size_t argc, char **argv)
 	return ret;
 }
 
+/** Print the DSK as 8 groups of 5 digits; the first group is the PIN. */
+static void print_dsk(const struct shell *sh)
+{
+	uint8_t dsk[ZWAVE_DSK_LEN];
+	char s[8 * 6];
+	size_t n = 0;
+
+	if (zwave_app_dsk(dsk) != 0) {
+		return;
+	}
+	for (size_t i = 0; i < ZWAVE_DSK_LEN; i += 2) {
+		n += snprintf(&s[n], sizeof(s) - n, "%s%05u", i ? "-" : "", sys_get_be16(&dsk[i]));
+	}
+	if (sh != NULL) {
+		shell_print(sh, "DSK %s", s);
+	} else {
+		printk("DSK %s\n", s);
+	}
+}
+
+static int cmd_dsk(const struct shell *sh, size_t argc, char **argv)
+{
+	print_dsk(sh);
+	return 0;
+}
+
 static int cmd_info(const struct shell *sh, size_t argc, char **argv)
 {
 	shell_print(sh, "home %08x node %u light %s", zwave_nwk_home_id(zwave_app_nwk()),
@@ -148,6 +176,7 @@ SHELL_STATIC_SUBCMD_SET_CREATE(light_cmds,
 	SHELL_CMD_ARG(toggle, NULL, "Toggle the light", cmd_toggle, 1, 0),
 	SHELL_CMD_ARG(reset, NULL, "Reset to factory default", cmd_reset, 1, 0),
 	SHELL_CMD_ARG(info, NULL, "HomeID, NodeID and light state", cmd_info, 1, 0),
+	SHELL_CMD_ARG(dsk, NULL, "DSK; its first 5 digits are the PIN", cmd_dsk, 1, 0),
 	SHELL_SUBCMD_SET_END);
 
 SHELL_CMD_REGISTER(light, &light_cmds, "Z-Wave light", NULL);
@@ -168,6 +197,7 @@ int main(void)
 	}
 	printk("Z-Wave light: %d, home %08x node %u\n", ret, zwave_nwk_home_id(zwave_app_nwk()),
 	       zwave_nwk_node_id(zwave_app_nwk()));
+	print_dsk(NULL);
 
 	return 0;
 }
