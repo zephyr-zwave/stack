@@ -50,6 +50,7 @@ static const char *const event_names[] = {
 	[ZWAVE_NWK_EVT_INCLUDED] = "included",
 	[ZWAVE_NWK_EVT_EXCLUDED] = "excluded",
 	[ZWAVE_NWK_EVT_LEARN_TIMEOUT] = "learn mode timed out",
+	[ZWAVE_NWK_EVT_ROUTES_CHANGED] = "return routes changed",
 };
 
 /** Print a received application frame. */

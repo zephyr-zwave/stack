@@ -60,6 +60,8 @@ enum zwave_nwk_event {
 	ZWAVE_NWK_EVT_EXCLUDED,
 	/** Learn mode ended without inclusion or exclusion. */
 	ZWAVE_NWK_EVT_LEARN_TIMEOUT,
+	/** A controller assigned a return route; see @ref zwave_nwk_get_routes. */
+	ZWAVE_NWK_EVT_ROUTES_CHANGED,
 };
 
 /** An application frame received (NLDE data indication). */
@@ -100,6 +102,15 @@ struct zwave_nwk_route {
 	uint8_t hops;
 	/** Repeater NodeIDs. */
 	uint8_t repeaters[ZWAVE_NWK_MAX_REPEATERS];
+};
+
+/** The return routes of a node, to keep across reboots. */
+struct zwave_nwk_routes {
+	/** Destination NodeID of each set of routes; 0 for none. */
+	uint8_t dst[CONFIG_ZWAVE_NWK_RETURN_ROUTE_DESTS];
+	/** Routes to each destination, by Route Number. */
+	struct zwave_nwk_route route[CONFIG_ZWAVE_NWK_RETURN_ROUTE_DESTS]
+				    [CONFIG_ZWAVE_NWK_RETURN_ROUTES];
 };
 
 /** Network layer state; owned by the caller, all fields private. */
@@ -211,6 +222,22 @@ uint8_t zwave_nwk_node_id(const struct zwave_nwk *nwk);
  */
 const struct zwave_nwk_route *zwave_nwk_return_route(const struct zwave_nwk *nwk, uint8_t dst,
 						     uint8_t index);
+
+/**
+ * @brief Copy the return routes out, to store them.
+ *
+ * @param nwk The network layer.
+ * @param routes Filled with the routes.
+ */
+void zwave_nwk_get_routes(struct zwave_nwk *nwk, struct zwave_nwk_routes *routes);
+
+/**
+ * @brief Restore stored return routes; call before @ref zwave_nwk_start.
+ *
+ * @param nwk The network layer.
+ * @param routes The routes.
+ */
+void zwave_nwk_set_routes(struct zwave_nwk *nwk, const struct zwave_nwk_routes *routes);
 
 /** @} */
 

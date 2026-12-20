@@ -325,6 +325,10 @@ static void assign_return_route(struct zwave_nwk *nwk, const uint8_t *p, uint8_t
 	nwk->routes[slot][number].hops = hops;
 	memcpy(nwk->routes[slot][number].repeaters, &p[ARR_REPEATERS], ZWAVE_NWK_MAX_REPEATERS);
 	k_mutex_unlock(&nwk->lock);
+
+	if (nwk->cb->event != NULL) {
+		nwk->cb->event(nwk, ZWAVE_NWK_EVT_ROUTES_CHANGED);
+	}
 }
 
 /**
@@ -718,4 +722,20 @@ const struct zwave_nwk_route *zwave_nwk_return_route(const struct zwave_nwk *nwk
 	}
 
 	return NULL;
+}
+
+void zwave_nwk_get_routes(struct zwave_nwk *nwk, struct zwave_nwk_routes *routes)
+{
+	k_mutex_lock(&nwk->lock, K_FOREVER);
+	memcpy(routes->dst, nwk->route_dst, sizeof(routes->dst));
+	memcpy(routes->route, nwk->routes, sizeof(routes->route));
+	k_mutex_unlock(&nwk->lock);
+}
+
+void zwave_nwk_set_routes(struct zwave_nwk *nwk, const struct zwave_nwk_routes *routes)
+{
+	k_mutex_lock(&nwk->lock, K_FOREVER);
+	memcpy(nwk->route_dst, routes->dst, sizeof(nwk->route_dst));
+	memcpy(nwk->routes, routes->route, sizeof(nwk->routes));
+	k_mutex_unlock(&nwk->lock);
 }
