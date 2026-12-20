@@ -1,0 +1,6 @@
+# SPDX-License-Identifier: Apache-2.0
+
+description: |
+  Simulated Z-Wave radio. All instances in an image share an ideal medium.
+
+compatible: "zephyr,zwave-radio-sim"

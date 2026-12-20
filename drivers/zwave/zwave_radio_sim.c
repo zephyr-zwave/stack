@@ -1,0 +1,216 @@
+/*
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+/**
+ * @file
+ * @brief Simulated Z-Wave radio.
+ *
+ * Every instance in the image shares one ideal medium: a frame sent by one started instance
+ * reaches every other started instance on the same frequency plan, at once, without loss.
+ * Each instance receives on every channel of its plan, as @ref zwave_radio_start asks.
+ */
+
+#define DT_DRV_COMPAT zephyr_zwave_radio_sim
+
+#include <string.h>
+#include <zephyr/drivers/zwave_radio.h>
+#include <zephyr/kernel.h>
+#include <zephyr/logging/log.h>
+#include <zephyr/sys/slist.h>
+
+LOG_MODULE_REGISTER(zwave_radio_sim, CONFIG_ZWAVE_RADIO_LOG_LEVEL);
+
+/** Signal strength reported for every received frame, in dBm. */
+#define SIM_RSSI_DBM (-50)
+
+/** A frame waiting in a receiver's queue. */
+struct sim_frame {
+	/** The PSDU, without FCS. */
+	uint8_t psdu[ZWAVE_RADIO_MAX_FRAME_SIZE];
+	/** Length of @ref psdu. */
+	uint8_t len;
+	/** Channel index it was sent on. */
+	uint8_t channel;
+	/** Data rate it was sent at. */
+	enum zwave_radio_rate rate;
+};
+
+/** Per-instance state. */
+struct sim_data {
+	/** Node in @ref sim_radios. */
+	sys_snode_t node;
+	/** The device, for callbacks. */
+	const struct device *dev;
+	/** Selected frequency plan. */
+	enum zwave_radio_region region;
+	/** Whether the receiver is on. */
+	bool started;
+	/** Receive callback. */
+	zwave_radio_rx_cb_t cb;
+	/** Argument of @ref cb. */
+	void *user_data;
+	/** Frames received but not yet given to @ref cb. */
+	struct k_msgq rxq;
+	/** Storage of @ref rxq. */
+	struct sim_frame rxq_buf[CONFIG_ZWAVE_RADIO_SIM_RX_QUEUE_SIZE];
+	/** Hands queued frames to @ref cb in thread context. */
+	struct k_work rx_work;
+};
+
+/** Every instance, the medium's listeners. */
+static sys_slist_t sim_radios = SYS_SLIST_STATIC_INIT(&sim_radios);
+
+/** Guards @ref sim_radios and each instance's @c started, @c cb and @c region. */
+static K_MUTEX_DEFINE(sim_lock);
+
+/** Give each queued frame to the instance's callback. */
+static void sim_rx_work(struct k_work *work)
+{
+	struct sim_data *data = CONTAINER_OF(work, struct sim_data, rx_work);
+	struct sim_frame f;
+
+	while (k_msgq_get(&data->rxq, &f, K_NO_WAIT) == 0) {
+		struct zwave_radio_rx_frame frame = {
+			.psdu = f.psdu,
+			.len = f.len,
+			.channel = f.channel,
+			.rate = f.rate,
+			.rssi_dbm = SIM_RSSI_DBM,
+		};
+
+		/* A stop between queueing and here drops the frame, like a radio turned off. */
+		if (data->started && data->cb != NULL) {
+			data->cb(data->dev, &frame, data->user_data);
+		}
+	}
+}
+
+/** @copydoc zwave_radio_set_region */
+static int sim_set_region(const struct device *dev, enum zwave_radio_region region)
+{
+	struct sim_data *data = dev->data;
+
+	if (region >= ZWAVE_RADIO_REGION_COUNT) {
+		return -EINVAL;
+	}
+	if (data->started) {
+		return -EBUSY;
+	}
+	data->region = region;
+
+	return 0;
+}
+
+/** @copydoc zwave_radio_set_tx_power */
+static int sim_set_tx_power(const struct device *dev, int8_t dbm)
+{
+	ARG_UNUSED(dev);
+	ARG_UNUSED(dbm);
+
+	return 0;
+}
+
+/** @copydoc zwave_radio_start */
+static int sim_start(const struct device *dev, zwave_radio_rx_cb_t cb, void *user_data)
+{
+	struct sim_data *data = dev->data;
+	int ret = 0;
+
+	k_mutex_lock(&sim_lock, K_FOREVER);
+	if (data->started) {
+		ret = -EALREADY;
+	} else {
+		data->cb = cb;
+		data->user_data = user_data;
+		data->started = true;
+	}
+	k_mutex_unlock(&sim_lock);
+
+	return ret;
+}
+
+/** @copydoc zwave_radio_stop */
+static int sim_stop(const struct device *dev)
+{
+	struct sim_data *data = dev->data;
+
+	k_mutex_lock(&sim_lock, K_FOREVER);
+	data->started = false;
+	k_msgq_purge(&data->rxq);
+	k_mutex_unlock(&sim_lock);
+
+	return 0;
+}
+
+/** @copydoc zwave_radio_tx */
+static int sim_tx(const struct device *dev, uint8_t channel, enum zwave_radio_rate rate,
+		  const uint8_t *psdu, uint8_t len, uint32_t flags)
+{
+	struct sim_data *data = dev->data;
+	struct sim_frame f = {.len = len, .channel = channel, .rate = rate};
+	struct sim_data *rx;
+	int ret;
+
+	ARG_UNUSED(flags); /* The ideal medium is always clear. */
+
+	ret = zwave_radio_check_tx(data->region, channel, rate, len);
+	if (ret != 0) {
+		return ret;
+	}
+	memcpy(f.psdu, psdu, len);
+
+	k_mutex_lock(&sim_lock, K_FOREVER);
+	if (!data->started) {
+		k_mutex_unlock(&sim_lock);
+		return -ENETDOWN;
+	}
+	SYS_SLIST_FOR_EACH_CONTAINER(&sim_radios, rx, node) {
+		if (rx == data || !rx->started || rx->region != data->region) {
+			continue;
+		}
+		if (k_msgq_put(&rx->rxq, &f, K_NO_WAIT) != 0) {
+			LOG_WRN("%s: RX queue full, frame lost", rx->dev->name);
+			continue;
+		}
+		k_work_submit(&rx->rx_work);
+	}
+	k_mutex_unlock(&sim_lock);
+
+	return 0;
+}
+
+/** Driver API of the simulated radio. */
+static DEVICE_API(zwave_radio, sim_api) = {
+	.set_region = sim_set_region,
+	.set_tx_power = sim_set_tx_power,
+	.start = sim_start,
+	.stop = sim_stop,
+	.tx = sim_tx,
+};
+
+/** Join the medium. */
+static int sim_init(const struct device *dev)
+{
+	struct sim_data *data = dev->data;
+
+	data->dev = dev;
+	data->region = ZWAVE_RADIO_REGION_EU;
+	k_msgq_init(&data->rxq, (char *)data->rxq_buf, sizeof(struct sim_frame),
+		    ARRAY_SIZE(data->rxq_buf));
+	k_work_init(&data->rx_work, sim_rx_work);
+
+	k_mutex_lock(&sim_lock, K_FOREVER);
+	sys_slist_append(&sim_radios, &data->node);
+	k_mutex_unlock(&sim_lock);
+
+	return 0;
+}
+
+/** Define instance @p n. */
+#define SIM_DEFINE(n)                                                                              \
+	static struct sim_data sim_data_##n;                                                       \
+	DEVICE_DT_INST_DEFINE(n, sim_init, NULL, &sim_data_##n, NULL, POST_KERNEL,                 \
+			      CONFIG_ZWAVE_RADIO_INIT_PRIORITY, &sim_api);
+
+DT_INST_FOREACH_STATUS_OKAY(SIM_DEFINE)

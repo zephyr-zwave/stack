@@ -1,0 +1,39 @@
+# SPDX-License-Identifier: Apache-2.0
+
+menuconfig ZWAVE_RADIO
+	bool "Z-Wave radio drivers"
+	help
+	  Drivers for Z-Wave (ITU-T G.9959) radios.
+
+if ZWAVE_RADIO
+
+config ZWAVE_RADIO_INIT_PRIORITY
+	int "Z-Wave radio init priority"
+	default 80
+	help
+	  Initialization priority of the Z-Wave radio drivers.
+
+module = ZWAVE_RADIO
+module-str = Z-Wave radio
+source "subsys/logging/Kconfig.template.log_config"
+
+config ZWAVE_RADIO_SIM
+	bool "Simulated Z-Wave radio"
+	default y
+	depends on DT_HAS_ZEPHYR_ZWAVE_RADIO_SIM_ENABLED
+	help
+	  Instances share an ideal in-image medium, for tests.
+
+config ZWAVE_RADIO_SIM_RX_QUEUE_SIZE
+	int "Frames queued per simulated radio"
+	default 4
+	depends on ZWAVE_RADIO_SIM
+
+config ZWAVE_RADIO_SHELL
+	bool "Z-Wave radio shell"
+	depends on SHELL
+	help
+	  The zwave_radio shell command: frequency plan, transmit power,
+	  receiver on/off with a dump of every received frame, and transmit.
+
+endif # ZWAVE_RADIO

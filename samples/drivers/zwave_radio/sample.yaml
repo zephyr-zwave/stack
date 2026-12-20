@@ -1,0 +1,18 @@
+sample:
+  name: Z-Wave radio shell
+common:
+  tags: zwave
+  filter: dt_chosen_enabled("zephyr,zwave-radio")
+tests:
+  sample.drivers.zwave_radio:
+    integration_platforms:
+      - native_sim
+      - zgm230_rb4205b
+    harness: shell
+    harness_config:
+      shell_commands:
+        - command: "zwave_radio region eu"
+        - command: "zwave_radio rx on"
+        - command: "zwave_radio tx 0 r3 0102"
+        - command: "zwave_radio tx 0 r1 0102"
+          expected: "failed: -22"

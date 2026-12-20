@@ -1,0 +1,250 @@
+/*
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+/**
+ * @file
+ * @brief Z-Wave radio driver API.
+ *
+ * The PHY of ITU-T G.9959 clause 7.1: the PD service (PD-DATA, clause 7.1.4.1) and the parts
+ * of the PLME service (clause 7.1.4.2) that a MAC needs: TRX mode, channel and transmit
+ * power. Frequency plans are those of the Z-Wave Alliance Frequency Region Allocation (5005),
+ * Table 3.1.
+ *
+ * A PSDU here is an MPDU without its frame check sequence: the driver, or its hardware,
+ * appends the FCS on transmission and drops received frames whose FCS is wrong.
+ */
+
+#ifndef ZEPHYR_INCLUDE_DRIVERS_ZWAVE_RADIO_H_
+#define ZEPHYR_INCLUDE_DRIVERS_ZWAVE_RADIO_H_
+
+#include <errno.h>
+#include <stdint.h>
+#include <zephyr/device.h>
+#include <zephyr/sys/util.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+/**
+ * @brief Z-Wave radio driver API
+ * @defgroup zwave_radio Z-Wave radio
+ * @ingroup io_interfaces
+ * @{
+ */
+
+/** Data rates (G.9959 Table 7-2). */
+enum zwave_radio_rate {
+	/** R1: 9.6 kbit/s, FSK, Manchester. */
+	ZWAVE_RADIO_RATE_R1,
+	/** R2: 40 kbit/s, FSK, NRZ. */
+	ZWAVE_RADIO_RATE_R2,
+	/** R3: 100 kbit/s, GFSK, NRZ. */
+	ZWAVE_RADIO_RATE_R3,
+	/** Number of data rates. */
+	ZWAVE_RADIO_RATE_COUNT,
+};
+
+/** Frequency plans (5005 Table 3.1). */
+enum zwave_radio_region {
+	/** Australia and New Zealand. */
+	ZWAVE_RADIO_REGION_ANZ,
+	/** China. */
+	ZWAVE_RADIO_REGION_CN,
+	/** Europe. */
+	ZWAVE_RADIO_REGION_EU,
+	/** Hong Kong. */
+	ZWAVE_RADIO_REGION_HK,
+	/** Israel. */
+	ZWAVE_RADIO_REGION_IL,
+	/** India. */
+	ZWAVE_RADIO_REGION_IN,
+	/** Japan. */
+	ZWAVE_RADIO_REGION_JP,
+	/** Korea. */
+	ZWAVE_RADIO_REGION_KR,
+	/** Russia. */
+	ZWAVE_RADIO_REGION_RU,
+	/** United States. */
+	ZWAVE_RADIO_REGION_US,
+	/** Number of frequency plans. */
+	ZWAVE_RADIO_REGION_COUNT,
+};
+
+/** Most channels in a frequency plan: F1, F2 and F3 of 5005 Table 3.1. */
+#define ZWAVE_RADIO_MAX_CHANNELS 3
+
+/** Largest PSDU, with its FCS: aPhyMaxFrameSizeR3 (G.9959 Table 7-27). */
+#define ZWAVE_RADIO_MAX_FRAME_SIZE 170
+
+/** Largest PSDU at R1 and R2, with its FCS: aPhyMaxFrameSizeR1/R2 (G.9959 Table 7-27). */
+#define ZWAVE_RADIO_MAX_FRAME_SIZE_R1_R2 64
+
+/** FCS size at R1 and R2: an 8-bit checksum. */
+#define ZWAVE_RADIO_FCS_SIZE_R1_R2 1
+
+/** FCS size at R3: a 16-bit CRC. */
+#define ZWAVE_RADIO_FCS_SIZE_R3 2
+
+/** Clear channel assessment threshold, in dBm (G.9959 clause 7.1.2.5.4). */
+#define ZWAVE_RADIO_CCA_THRESHOLD_DBM (-80)
+
+/** @ref zwave_radio_tx flag: transmit only if a CCA finds the channel clear. */
+#define ZWAVE_RADIO_TX_CCA BIT(0)
+
+/** One channel of a frequency plan. */
+struct zwave_radio_channel {
+	/** Centre frequency in Hz; 0 if the plan does not have this channel. */
+	uint32_t freq_hz;
+	/** Data rates on this channel, as a mask of BIT(@ref zwave_radio_rate). */
+	uint8_t rates;
+};
+
+/** A received frame (PD-DATA.indication with the PLME-SOF.indication parameters). */
+struct zwave_radio_rx_frame {
+	/** The PSDU, without its FCS. Valid only during the callback. */
+	const uint8_t *psdu;
+	/** Length of @p psdu. */
+	uint8_t len;
+	/** Channel index (0 for F1) the frame came on. */
+	uint8_t channel;
+	/** Data rate of the frame. */
+	enum zwave_radio_rate rate;
+	/** Received signal strength, in dBm. */
+	int8_t rssi_dbm;
+};
+
+/**
+ * @brief Called for each received frame, in thread context.
+ *
+ * @param dev The radio.
+ * @param frame The frame; copy what is needed before returning.
+ * @param user_data What was given to @ref zwave_radio_start.
+ */
+typedef void (*zwave_radio_rx_cb_t)(const struct device *dev,
+				    const struct zwave_radio_rx_frame *frame, void *user_data);
+
+/** @cond INTERNAL_HIDDEN */
+__subsystem struct zwave_radio_driver_api {
+	int (*set_region)(const struct device *dev, enum zwave_radio_region region);
+	int (*set_tx_power)(const struct device *dev, int8_t dbm);
+	int (*start)(const struct device *dev, zwave_radio_rx_cb_t cb, void *user_data);
+	int (*stop)(const struct device *dev);
+	int (*tx)(const struct device *dev, uint8_t channel, enum zwave_radio_rate rate,
+		  const uint8_t *psdu, uint8_t len, uint32_t flags);
+};
+/** @endcond */
+
+/**
+ * @brief Look up a channel of a frequency plan (5005 Table 3.1).
+ *
+ * @param region The frequency plan.
+ * @param channel Channel index, 0 for F1.
+ * @return The channel, or NULL if @p region or @p channel is out of range. A channel the
+ *	   plan does not have is returned with a zero frequency.
+ */
+const struct zwave_radio_channel *zwave_radio_region_channel(enum zwave_radio_region region,
+							     uint8_t channel);
+
+/**
+ * @brief Select the frequency plan. The radio must be stopped.
+ *
+ * @param dev The radio.
+ * @param region The frequency plan.
+ * @retval 0 Done.
+ * @retval -EINVAL Unknown plan.
+ * @retval -ENOTSUP The radio does not support this plan.
+ * @retval -EBUSY The radio is started.
+ */
+static inline int zwave_radio_set_region(const struct device *dev, enum zwave_radio_region region)
+{
+	return DEVICE_API_GET(zwave_radio, dev)->set_region(dev, region);
+}
+
+/**
+ * @brief Set the transmit power (phyTransmitPower, G.9959 Table 7-28).
+ *
+ * @param dev The radio.
+ * @param dbm Power in dBm; the radio uses the nearest level it supports at or below it.
+ * @retval 0 Done.
+ * @retval -EIO The radio refused it.
+ */
+static inline int zwave_radio_set_tx_power(const struct device *dev, int8_t dbm)
+{
+	return DEVICE_API_GET(zwave_radio, dev)->set_tx_power(dev, dbm);
+}
+
+/**
+ * @brief Turn the receiver on (RX_ON) on every channel of the frequency plan.
+ *
+ * @param dev The radio.
+ * @param cb Called for each received frame.
+ * @param user_data Passed to @p cb.
+ * @retval 0 Done.
+ * @retval -EALREADY Already started.
+ * @retval -EIO The radio failed.
+ */
+static inline int zwave_radio_start(const struct device *dev, zwave_radio_rx_cb_t cb,
+				    void *user_data)
+{
+	return DEVICE_API_GET(zwave_radio, dev)->start(dev, cb, user_data);
+}
+
+/**
+ * @brief Turn the transceiver off (TRX_OFF).
+ *
+ * @param dev The radio.
+ * @retval 0 Done, or already stopped.
+ */
+static inline int zwave_radio_stop(const struct device *dev)
+{
+	return DEVICE_API_GET(zwave_radio, dev)->stop(dev);
+}
+
+/**
+ * @brief Transmit a PSDU (PD-DATA.request) and wait until it is sent (PD-DATA.confirm).
+ *
+ * The receiver is back on afterwards. The radio must be started.
+ *
+ * @param dev The radio.
+ * @param channel Channel index, 0 for F1.
+ * @param rate Data rate; the plan must have it on @p channel.
+ * @param psdu The PSDU, without its FCS.
+ * @param len Length of @p psdu.
+ * @param flags @ref ZWAVE_RADIO_TX_CCA or 0.
+ * @retval 0 Sent.
+ * @retval -EINVAL Bad channel, rate or length.
+ * @retval -ENETDOWN The radio is stopped.
+ * @retval -EBUSY The CCA found the channel busy; nothing was sent.
+ * @retval -EIO The radio failed.
+ */
+static inline int zwave_radio_tx(const struct device *dev, uint8_t channel,
+				 enum zwave_radio_rate rate, const uint8_t *psdu, uint8_t len,
+				 uint32_t flags)
+{
+	return DEVICE_API_GET(zwave_radio, dev)->tx(dev, channel, rate, psdu, len, flags);
+}
+
+/**
+ * @brief Check a transmit request against the frequency plan and G.9959 Table 7-27.
+ *
+ * For drivers.
+ *
+ * @param region The frequency plan.
+ * @param channel Channel index, 0 for F1.
+ * @param rate Data rate.
+ * @param len PSDU length without FCS.
+ * @retval 0 Valid.
+ * @retval -EINVAL Not valid.
+ */
+int zwave_radio_check_tx(enum zwave_radio_region region, uint8_t channel,
+			 enum zwave_radio_rate rate, uint8_t len);
+
+/** @} */
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif /* ZEPHYR_INCLUDE_DRIVERS_ZWAVE_RADIO_H_ */
