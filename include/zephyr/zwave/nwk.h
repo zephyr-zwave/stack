@@ -94,6 +94,11 @@ struct zwave_nwk_cb {
 	void (*rx)(struct zwave_nwk *nwk, const struct zwave_nwk_rx *rx);
 	/** A network event happened; HomeID and NodeID are already updated. */
 	void (*event)(struct zwave_nwk *nwk, enum zwave_nwk_event event);
+	/**
+	 * Send a network command S2 encrypted at the highest granted class: the answer to one
+	 * that came that way (Network Layer Security, 5046 clause 4.2.7). Optional.
+	 */
+	int (*secure_send)(struct zwave_nwk *nwk, uint8_t dst, const uint8_t *data, uint8_t len);
 };
 
 /** A return route (5006 clause 4.3.2.12). */
@@ -129,6 +134,8 @@ struct zwave_nwk {
 	uint8_t smart_start_requests;
 	uint32_t nwi_home_id;
 	struct k_work_delayable smart_start_work;
+	bool nls;
+	bool rx_secure;
 	struct k_work_delayable learn_timeout;
 	uint8_t mac_seq;
 	uint8_t complete_seq;
@@ -266,6 +273,28 @@ void zwave_nwk_get_routes(struct zwave_nwk *nwk, struct zwave_nwk_routes *routes
  * @param routes The routes.
  */
 void zwave_nwk_set_routes(struct zwave_nwk *nwk, const struct zwave_nwk_routes *routes);
+
+/**
+ * @brief Enable or disable Network Layer Security (5046 clause 4.2.7): when enabled, the network
+ *	  commands it covers are accepted only through @ref zwave_nwk_secure_rx.
+ *
+ * @param nwk The network layer.
+ * @param on Whether NLS is enabled.
+ */
+void zwave_nwk_set_nls(struct zwave_nwk *nwk, bool on);
+
+/**
+ * @brief Handle a network command (Z-Wave Protocol Command Class) that came S2 encrypted at
+ *	  the highest granted class; answers go back through the secure_send callback.
+ *
+ * Call it in the network layer's thread, as the rx callback is.
+ *
+ * @param nwk The network layer.
+ * @param src Sender.
+ * @param data The command.
+ * @param len Its length.
+ */
+void zwave_nwk_secure_rx(struct zwave_nwk *nwk, uint8_t src, const uint8_t *data, uint8_t len);
 
 /** @} */
 

@@ -41,8 +41,16 @@ enum zwave_protocol_cmd {
 	ZWAVE_CMD_TRANSFER_PRESENTATION = 0x08,
 	/** Assign Return Route. */
 	ZWAVE_CMD_ASSIGN_RETURN_ROUTE = 0x0C,
+	/** Lost. */
+	ZWAVE_CMD_LOST = 0x16,
+	/** Accept Lost. */
+	ZWAVE_CMD_ACCEPT_LOST = 0x17,
 	/** NOP Power. */
 	ZWAVE_CMD_NOP_POWER = 0x18,
+	/** Set NWI Mode. */
+	ZWAVE_CMD_SET_NWI_MODE = 0x22,
+	/** Exclude Request. */
+	ZWAVE_CMD_EXCLUDE_REQUEST = 0x23,
 	/** SmartStart Included Node Information (5006 clause 4.3.2.33). */
 	ZWAVE_CMD_INCLUDED_NODE_INFO = 0x26,
 	/** SmartStart Prime (5006 clause 4.3.2.34). */

@@ -187,6 +187,41 @@ static enum zwave_radio_rate rate_to(struct zwave_nwk *nwk, uint8_t node)
 	return DEFAULT_RATE;
 }
 
+/** Answer a network command: S2 encrypted if it came so (5046 clause 4.2.7), else direct. */
+static int reply(struct zwave_nwk *nwk, uint8_t dst, const uint8_t *data, uint8_t len)
+{
+	if (nwk->rx_secure && nwk->cb->secure_send != NULL) {
+		return nwk->cb->secure_send(nwk, dst, data, len);
+	}
+
+	return send_direct(nwk, dst, data, len, true, rate_to(nwk, dst));
+}
+
+/**
+ * @brief Whether NLS covers a network command once the node is S2 bootstrapped (5046 Tables
+ *	  4.21 and 4.22); the others are never or not covered (Tables 4.23 and 4.24).
+ */
+static bool nls_covered(uint8_t cmd)
+{
+	switch (cmd) {
+	case ZWAVE_CMD_NODE_INFO:
+	case ZWAVE_CMD_REQUEST_NODE_INFO:
+	case ZWAVE_CMD_ASSIGN_ID:
+	case ZWAVE_CMD_TRANSFER_PRESENTATION:
+	case ZWAVE_CMD_LOST:
+	case ZWAVE_CMD_ACCEPT_LOST:
+	case ZWAVE_CMD_NOP_POWER:
+	case ZWAVE_CMD_SET_NWI_MODE:
+	case ZWAVE_CMD_EXCLUDE_REQUEST:
+	case ZWAVE_CMD_INCLUDED_NODE_INFO:
+	case ZWAVE_CMD_SMART_START_PRIME:
+	case ZWAVE_CMD_SMART_START_INCLUDE:
+		return false;
+	default:
+		return true;
+	}
+}
+
 /** Send the Node Information Frame Command to @p dst (5006 clause 4.3.2.1). */
 static int send_nif(struct zwave_nwk *nwk, uint8_t dst, bool ack, enum zwave_radio_rate rate)
 {
@@ -389,7 +424,7 @@ static void find_nodes_in_range(struct zwave_nwk *nwk, uint8_t src, const uint8_
 	/* Sequence numbers 1..255, 0 meaning unused (5006 clause 4.3.2.7.1). */
 	nwk->complete_seq = nwk->complete_seq == UINT8_MAX ? 1 : nwk->complete_seq + 1;
 	complete[DL_PARAM] = nwk->complete_seq;
-	(void)send_direct(nwk, src, complete, sizeof(complete), true, rate_to(nwk, src));
+	(void)reply(nwk, src, complete, sizeof(complete));
 }
 
 /** Get Nodes in Range: return Range Info with the last range test (5006 clause 4.3.2.5). */
@@ -403,7 +438,7 @@ static void get_nodes_in_range(struct zwave_nwk *nwk, uint8_t src, const uint8_t
 
 	memcpy(&info[DL_PARAM + 1], nwk->range_mask, ZWAVE_NWK_NODE_MASK_SIZE);
 	info[sizeof(info) - 1] = len > DL_PARAM ? p[DL_PARAM] : WAKE_UP_NONE;
-	(void)send_direct(nwk, src, info, sizeof(info), true, rate_to(nwk, src));
+	(void)reply(nwk, src, info, sizeof(info));
 
 	/* A joining node ends learn mode when it returns Range Info (5006 clause 4.5.4.1). */
 	if (nwk->learning && nwk->learn_included) {
@@ -490,6 +525,10 @@ static void handle_dlpdu(struct zwave_nwk *nwk, const struct zwave_mac_frame *f,
 		return;
 	}
 	if (p[DL_CC] != ZWAVE_CC_PROTOCOL || len < DL_PARAM) {
+		return;
+	}
+	if (nwk->nls && !nwk->rx_secure && nls_covered(p[DL_CMD])) {
+		/* With NLS enabled, only S2 encrypted (5046 clause 4.2.7.1). */
 		return;
 	}
 
@@ -917,4 +956,27 @@ void zwave_nwk_smart_start_stop(struct zwave_nwk *nwk)
 		nwk->learning = false;
 		leave_network(nwk);
 	}
+}
+
+void zwave_nwk_set_nls(struct zwave_nwk *nwk, bool on)
+{
+	nwk->nls = on;
+}
+
+void zwave_nwk_secure_rx(struct zwave_nwk *nwk, uint8_t src, const uint8_t *data, uint8_t len)
+{
+	const struct zwave_mac_frame f = {
+		.home_id = nwk->home_id,
+		.src = src,
+		.dst = nwk->node_id,
+		.header_type = ZWAVE_MAC_HDR_SINGLECAST,
+		.rate = rate_to(nwk, src),
+	};
+
+	if (len == 0 || data[DL_CC] != ZWAVE_CC_PROTOCOL) {
+		return;
+	}
+	nwk->rx_secure = true;
+	handle_dlpdu(nwk, &f, data, len);
+	nwk->rx_secure = false;
 }
