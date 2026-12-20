@@ -251,6 +251,8 @@ ZTEST(zwave_app, test_version)
 	EXPECT(&ctl, 0x86, 0x14, 0x8E, 3);
 	CTL_SEND(0x86, 0x13, 0x55);
 	EXPECT(&ctl, 0x86, 0x14, 0x55, 2);
+	CTL_SEND(0x86, 0x13, 0x9F);
+	EXPECT(&ctl, 0x86, 0x14, 0x9F, 2);
 	CTL_SEND(0x86, 0x13, 0x31); /* not supported */
 	EXPECT(&ctl, 0x86, 0x14, 0x31, 0);
 	CTL_SEND(0x86, 0x15);
@@ -908,7 +910,7 @@ static void s2_bootstrap(void)
 	zwave_s2_included();
 
 	CTL_SEND(0x9F, 0x04); /* KEX Get */
-	EXPECT(&ctl, 0x9F, 0x05, 0x00, 0x02, 0x01, 0x03);
+	EXPECT(&ctl, 0x9F, 0x05, 0x04, 0x02, 0x01, 0x03); /* NLS supported */
 	CTL_SEND(0x9F, 0x06, 0x00, 0x02, 0x01, 0x01); /* KEX Set: S2 Unauthenticated */
 	l = find(&ctl, (const uint8_t[]){0x9F, 0x08, 0x00}, 3);
 	zassert_not_null(l, "no Public Key Report");
@@ -931,7 +933,7 @@ static void s2_bootstrap(void)
 	cs_nonce_report();
 	CS_EXPECT(ZWAVE_SEC_TEMP, 0x9F, 0x06, 0x01, 0x02, 0x01, 0x01);
 
-	CS_SEND(ZWAVE_SEC_TEMP, 0x9F, 0x05, 0x01, 0x02, 0x01, 0x03); /* KEX Report (Echo) */
+	CS_SEND(ZWAVE_SEC_TEMP, 0x9F, 0x05, 0x05, 0x02, 0x01, 0x03); /* KEX Report (Echo) */
 	CS_EXPECT(ZWAVE_SEC_TEMP, 0x9F, 0x09, 0x01); /* Network Key Get */
 	{
 		uint8_t nkr[3 + S2_KEY_LEN] = {0x9F, 0x0A, 0x01};
@@ -1228,4 +1230,63 @@ ZTEST(zwave_app, test_smart_start_failed)
 	zassert_equal(zwave_nwk_node_id(zwave_app_nwk()), 0, "still included");
 	zassert_not_null(find_explore(0x27), "not back in SmartStart");
 	zwave_nwk_smart_start_stop(zwave_app_nwk());
+}
+
+/** A bootstrapping command at the wrong Security Class gets KEX Fail AUTH (5046 4.2.6.6.5). */
+ZTEST(zwave_app, test_s2_kex_wrong_class)
+{
+	zwave_s2_included();
+	CTL_SEND(0x9F, 0x04);
+	CTL_SEND(0x9F, 0x06, 0x00, 0x02, 0x01, 0x01);
+	/* Network Key Report sent non-securely instead of with the temporary key. */
+	CTL_SEND(0x9F, 0x0A, 0x01, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16);
+	EXPECT(&ctl, 0x9F, 0x07, 0x07);
+	zassert_equal(zwave_s2_highest(), ZWAVE_SEC_NONE);
+}
+
+/** Network Layer Security: state, then network commands only S2 encrypted (5046 4.2.7). */
+ZTEST(zwave_app, test_s2_nls)
+{
+	const struct zwave_nwk_route *r;
+
+	s2_bootstrap();
+	CS_SEND(ZWAVE_SEC_S2_UNAUTH, 0x9F, 0x11); /* NLS State Get */
+	CS_EXPECT(ZWAVE_SEC_S2_UNAUTH, 0x9F, 0x12, 0x01);
+
+	/* Before NLS, an Assign Return Route works non-securely. */
+	CTL_SEND(0x01, 0x0C, CTL, 0x01, OTHER, 0, 0, 0, 0x10);
+	zassert_not_null(zwave_nwk_return_route(zwave_app_nwk(), CTL, 0));
+
+	CS_SEND(ZWAVE_SEC_S2_UNAUTH, 0x9F, 0x13, 0x01); /* NLS State Set: enable */
+	CS_SEND(ZWAVE_SEC_S2_UNAUTH, 0x9F, 0x11);
+	CS_EXPECT(ZWAVE_SEC_S2_UNAUTH, 0x9F, 0x12, 0x03);
+
+	/* Now non-securely it is ignored, S2 encrypted it works. */
+	CTL_SEND(0x01, 0x0C, OTHER, 0x01, CTL, 0, 0, 0, 0x10);
+	zassert_is_null(zwave_nwk_return_route(zwave_app_nwk(), OTHER, 0));
+	CS_SEND(ZWAVE_SEC_S2_UNAUTH, 0x01, 0x0C, OTHER, 0x01, CTL, 0, 0, 0, 0x10);
+	r = zwave_nwk_return_route(zwave_app_nwk(), OTHER, 0);
+	zassert_not_null(r);
+	zassert_equal(r->repeaters[0], CTL);
+
+	/* Answers to encrypted network commands are encrypted. */
+	CS_SEND(ZWAVE_SEC_S2_UNAUTH, 0x01, 0x05); /* Get Nodes In Range */
+	{
+		uint8_t pt[ZWAVE_RADIO_MAX_FRAME_SIZE];
+
+		zassert_equal(cs_decrypt(ZWAVE_SEC_S2_UNAUTH, pt), 3 + 29 + 1);
+		zassert_equal(pt[0], 0x01);
+		zassert_equal(pt[1], 0x06);
+	}
+	CTL_SEND(0x01, 0x05);
+	EXPECT_NONE(&ctl, 0x01, 0x06);
+
+	/* Node Information stays non-secure. */
+	CTL_SEND(0x01, 0x02);
+	zassert_not_null(find(&ctl, (const uint8_t[]){0x01, 0x01}, 2));
+
+	/* NLS stays enabled across a reboot and cannot be disabled. */
+	reboot();
+	CTL_SEND(0x01, 0x05);
+	EXPECT_NONE(&ctl, 0x01, 0x06);
 }

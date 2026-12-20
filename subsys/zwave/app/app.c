@@ -246,7 +246,34 @@ static void on_event(struct zwave_nwk *n, enum zwave_nwk_event event)
 	}
 }
 
-static const struct zwave_nwk_cb nwk_cb = {.rx = on_rx, .event = on_event};
+/** Answers to network commands that came S2 encrypted (Network Layer Security). */
+static int secure_send(struct zwave_nwk *n, uint8_t dst, const uint8_t *data, uint8_t len)
+{
+	ARG_UNUSED(n);
+
+	return zwave_s2_send(dst, zwave_s2_highest(), data, len);
+}
+
+static const struct zwave_nwk_cb nwk_cb = {
+	.rx = on_rx,
+	.event = on_event,
+	.secure_send = secure_send,
+};
+
+/** Network commands that came S2 encrypted go to the network layer (5046 clause 4.2.7). */
+static enum zwave_cc_status protocol_handle(const struct zwave_cc_ctx *ctx, const uint8_t *data,
+					    uint8_t len)
+{
+	if (ctx->group) {
+		return ZWAVE_CC_NO_SUPPORT;
+	}
+	zwave_nwk_secure_rx(&nwk, ctx->src, data, len);
+
+	return ZWAVE_CC_SUCCESS;
+}
+
+/* Only reached S2 encrypted at the highest class: the network layer handles the rest. */
+ZWAVE_CC_DEFINE(zwave_cc_protocol, .cc = ZWAVE_CC_PROTOCOL, .handle = protocol_handle);
 
 int zwave_app_init(const struct device *radio, const struct zwave_app_info *info,
 		   const struct zwave_app_cb *cb)

@@ -39,6 +39,9 @@ enum s2_cmd {
 	S2_TRANSFER_END = 0x0C,
 	S2_COMMANDS_SUPPORTED_GET = 0x0D,
 	S2_COMMANDS_SUPPORTED_REPORT = 0x0E,
+	S2_NLS_STATE_GET = 0x11,
+	S2_NLS_STATE_REPORT = 0x12,
+	S2_NLS_STATE_SET = 0x13,
 };
 
 /** KEX Fail Types (5046 Table 4.20). */
@@ -94,6 +97,14 @@ enum kex_fail {
 #define KEX_ECHO           BIT(0)
 /** KEX Report and KEX Set: Request CSA flag. */
 #define KEX_CSA            BIT(1)
+/** KEX Report: NLS Support (5046 Table 4.27). */
+#define KEX_NLS_SUPPORT    BIT(2)
+/** NLS State Report: Capability. */
+#define NLS_CAPABILITY     BIT(0)
+/** NLS State Report: NLS State. */
+#define NLS_ENABLED        BIT(1)
+/** NLS State Set: enable, the only value allowed. */
+#define NLS_STATE_ENABLE   0x01
 /** KEX Scheme 1 (5046 Table 4.17). */
 #define KEX_SCHEME_1       BIT(1)
 /** ECDH profile Curve25519 (5046 Table 4.18). */
@@ -189,6 +200,8 @@ static K_MUTEX_DEFINE(s2_lock);
 
 /** What is kept across reboots. */
 static struct zwave_s2_stored st;
+/** Network Layer Security enabled (5046 clause 4.2.7.1). */
+static uint8_t nls;
 /** Keys derived per Security Class, by enum zwave_sec; ZWAVE_SEC_TEMP holds the temporary keys. */
 static struct s2_keys keys[ZWAVE_SEC_TEMP + 1];
 /** Classes whose keys are in @ref keys. */
@@ -915,6 +928,26 @@ static void public_key(const uint8_t *data, uint8_t len)
 	k_work_reschedule_for_queue(&zwave_app_workq, &boot_work, ECHO_INTERVAL);
 }
 
+/** Security Class a bootstrapping command must come with, or UINT8_MAX for any. */
+static uint8_t expected_sec(const uint8_t *data, uint8_t len)
+{
+	switch (data[1]) {
+	case S2_KEX_GET:
+	case S2_KEX_SET:
+	case S2_PUBLIC_KEY_REPORT:
+		return ZWAVE_SEC_NONE;
+	case S2_KEX_REPORT:
+		/* Only the echo concerns the joining node. */
+		return len > 2 && (data[2] & KEX_ECHO) ? ZWAVE_SEC_TEMP : UINT8_MAX;
+	case S2_NETWORK_KEY_REPORT:
+	case S2_TRANSFER_END:
+		/* The temporary channel (5046 clause 4.2.6.6.4 step 15). */
+		return ZWAVE_SEC_TEMP;
+	default:
+		return UINT8_MAX;
+	}
+}
+
 /** A bootstrapping command from the including node, at Security Class @p sec. */
 static void bootstrap(const struct zwave_cc_ctx *ctx, const uint8_t *data, uint8_t len)
 {
@@ -930,6 +963,12 @@ static void bootstrap(const struct zwave_cc_ctx *ctx, const uint8_t *data, uint8
 		boot_abort();
 		return;
 	}
+	if (ctx->src == boot.includer && boot.state != BOOT_WAIT_KEX_GET &&
+	    expected_sec(data, len) != UINT8_MAX && expected_sec(data, len) != ctx->sec) {
+		/* Wrong Security Class: KEX Fail at the class it came with (5046 4.2.6.6.5). */
+		kex_fail(KEX_FAIL_AUTH, ctx->sec);
+		return;
+	}
 
 	switch (boot.state) {
 	case BOOT_WAIT_KEX_GET:
@@ -938,7 +977,7 @@ static void bootstrap(const struct zwave_cc_ctx *ctx, const uint8_t *data, uint8
 			boot.includer = ctx->src;
 			boot.report[0] = ZWAVE_CC_SECURITY_2;
 			boot.report[1] = S2_KEX_REPORT;
-			boot.report[2] = 0;
+			boot.report[2] = KEX_NLS_SUPPORT;
 			boot.report[3] = KEX_SCHEME_1;
 			boot.report[4] = KEX_CURVE_25519;
 			boot.report[5] = CONFIG_ZWAVE_APP_S2_KEYS & S2_KEYS;
@@ -1057,6 +1096,23 @@ static enum zwave_cc_status handle(const struct zwave_cc_ctx *ctx, const uint8_t
 			decap(ctx, data, len);
 		}
 		break;
+	case S2_NLS_STATE_GET:
+		if (!ctx->group && ctx->sec != ZWAVE_SEC_NONE && ctx->sec == zwave_s2_highest()) {
+			const uint8_t rsp[] = {ZWAVE_CC_SECURITY_2, S2_NLS_STATE_REPORT,
+					       NLS_CAPABILITY | (nls ? NLS_ENABLED : 0)};
+
+			zwave_cc_reply(ctx, rsp, sizeof(rsp));
+		}
+		break;
+	case S2_NLS_STATE_SET:
+		/* Once enabled it stays until the node leaves the network (5046 4.2.7.1). */
+		if (ctx->sec != ZWAVE_SEC_NONE && ctx->sec == zwave_s2_highest() && len > 2 &&
+		    data[2] == NLS_STATE_ENABLE && !nls) {
+			nls = 1;
+			zwave_nwk_set_nls(zwave_app_nwk(), true);
+			zwave_store_s2();
+		}
+		break;
 	case S2_COMMANDS_SUPPORTED_GET:
 		if (ctx->sec != ZWAVE_SEC_NONE && ctx->sec != ZWAVE_SEC_TEMP && !ctx->group) {
 			commands_supported(ctx);
@@ -1110,6 +1166,7 @@ int zwave_s2_start(void)
 			zwave_store_s2();
 		}
 		ret = s2_x25519_public(st.priv, pub_key);
+		zwave_nwk_set_nls(zwave_app_nwk(), nls != 0 && st.granted != 0);
 		have_keys = 0;
 		for (uint8_t c = ZWAVE_SEC_S2_UNAUTH; c <= ZWAVE_SEC_S2_ACCESS && ret == 0; c++) {
 			if (st.granted & key_bit(c)) {
@@ -1140,6 +1197,11 @@ struct zwave_s2_stored *zwave_s2_stored(void)
 	return &st;
 }
 
+uint8_t *zwave_s2_nls(void)
+{
+	return &nls;
+}
+
 /** Forget the network keys, SPANs and bootstrapping; the key pair stays. */
 static void reset(void)
 {
@@ -1148,6 +1210,8 @@ static void reset(void)
 	st.granted = 0;
 	memset(st.keys, 0, sizeof(st.keys));
 	have_keys = 0;
+	nls = 0;
+	zwave_nwk_set_nls(zwave_app_nwk(), false);
 	memset(spans, 0, sizeof(spans));
 	memset(mpans, 0, sizeof(mpans));
 	memset(rx_seq, 0, sizeof(rx_seq));
@@ -1155,5 +1219,5 @@ static void reset(void)
 	k_mutex_unlock(&s2_lock);
 }
 
-ZWAVE_CC_DEFINE(zwave_cc_security_2, .cc = ZWAVE_CC_SECURITY_2, .version = 1, .in_nif = true,
+ZWAVE_CC_DEFINE(zwave_cc_security_2, .cc = ZWAVE_CC_SECURITY_2, .version = 2, .in_nif = true,
 		.insecure = true, .handle = handle, .reset = reset);

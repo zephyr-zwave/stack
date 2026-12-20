@@ -45,6 +45,9 @@ static int load(const char *key, size_t len, settings_read_cb read_cb, void *cb_
 	} else if (settings_name_steq(key, "s2", NULL)) {
 		dst = zwave_s2_stored();
 		size = sizeof(struct zwave_s2_stored);
+	} else if (settings_name_steq(key, "nls", NULL)) {
+		dst = zwave_s2_nls();
+		size = sizeof(uint8_t);
 #endif
 	} else if (settings_name_steq(key, "lifeline", NULL)) {
 		dst = lifeline;
@@ -109,6 +112,7 @@ void zwave_store_lifeline(void)
 void zwave_store_s2(void)
 {
 	save("zwave/s2", zwave_s2_stored(), sizeof(struct zwave_s2_stored));
+	save("zwave/nls", zwave_s2_nls(), sizeof(uint8_t));
 }
 #endif
 

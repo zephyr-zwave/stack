@@ -19,6 +19,7 @@
 
 /** Command Class identifiers (5046). */
 enum zwave_cc_id {
+	ZWAVE_CC_PROTOCOL = 0x01,
 	ZWAVE_CC_BASIC = 0x20,
 	ZWAVE_CC_SWITCH_BINARY = 0x25,
 	ZWAVE_CC_TRANSPORT_SERVICE = 0x55,
@@ -257,6 +258,9 @@ int zwave_s2_start(void);
 
 /** The state to store. */
 struct zwave_s2_stored *zwave_s2_stored(void);
+
+/** The NLS state to store: 1 if enabled; kept apart so older stored S2 state still loads. */
+uint8_t *zwave_s2_nls(void);
 #else
 static inline uint8_t zwave_s2_highest(void)
 {
