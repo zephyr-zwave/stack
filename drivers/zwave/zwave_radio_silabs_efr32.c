@@ -217,6 +217,13 @@ static int efr32_config_region(struct efr32_data *data, enum zwave_radio_region 
 	if (sl_rail_zwave_config_region(data->handle, rail) != SL_RAIL_STATUS_NO_ERROR) {
 		return -EIO;
 	}
+	/*
+	 * Calibrate image rejection for every channel now. Otherwise RAIL asks for it at each
+	 * channel's first use, and the time it takes there makes the first frames miss ACKs.
+	 */
+	if (sl_rail_zwave_perform_ir_cal(data->handle, NULL, false) != SL_RAIL_STATUS_NO_ERROR) {
+		LOG_WRN("IR calibration failed");
+	}
 
 	memset(data->rail_channel, NO_RAIL_CHANNEL, sizeof(data->rail_channel));
 	for (uint8_t ch = 0; ch < ZWAVE_RADIO_MAX_CHANNELS; ch++) {
