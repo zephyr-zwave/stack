@@ -19,5 +19,7 @@ Twister needs it in the environment instead: `ZEPHYR_EXTRA_MODULES=<path>/zwave 
 ## Hardware
 
 - `zgm230_rb4205b`: Silicon Labs BRD4205B (ZGM230SB27HGN) radio board on a WSTK mainboard. The
-  SoC is the module's die, EFR32ZG23B010F512IM48 (`soc/silabs`, `dts/arm/silabs/xg23`); these
-  additions belong in Zephyr's own Silicon Labs SoC files upstream.
+  `zgm230sb27hgn` SoC (`soc/silabs`, `dts/arm/silabs/xg23`) belongs in Zephyr's own Silicon Labs
+  SoC files upstream. It needs hal_silabs with the ZGM23 device headers and the xG23 module RAIL
+  libraries, which upstream hal_silabs does not have yet: the local `zgm230s` branch of
+  `modules/hal/silabs` adds them from Simplicity SDK 2026.6.1.

@@ -1,9 +1,18 @@
 # SPDX-License-Identifier: Apache-2.0
 # Upstream, these entries belong in zephyr/soc/silabs/silabs_s2/xg23/Kconfig.soc.
 
-config SOC_EFR32ZG23B010F512IM48
+config SOC_SERIES_ZGM23
 	bool
-	select SOC_SERIES_EFR32ZG23
+	select SOC_FAMILY_SILABS_S2_XG23
+	help
+	  Silicon Labs ZGM230 (Z-Wave) Series MCU modules
+
+config SOC_ZGM230SB27HGN
+	bool
+	select SOC_SERIES_ZGM23
+
+config SOC_SERIES
+	default "zgm23" if SOC_SERIES_ZGM23
 
 config SOC
-	default "efr32zg23b010f512im48" if SOC_EFR32ZG23B010F512IM48
+	default "zgm230sb27hgn" if SOC_ZGM230SB27HGN

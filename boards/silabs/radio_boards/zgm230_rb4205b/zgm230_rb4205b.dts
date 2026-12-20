@@ -3,13 +3,13 @@
  */
 
 /dts-v1/;
-#include <silabs/xg23/efr32zg23b010f512im48.dtsi>
+#include <silabs/xg23/zgm230sb27hgn.dtsi>
 #include <silabs/xg23/clock-hfrcodpll.dtsi>
 #include <zephyr/dt-bindings/input/input-event-codes.h>
 #include "zgm230_rb4205b-pinctrl.dtsi"
 
 / {
-	compatible = "silabs,zgm230_rb4205b", "silabs,efr32zg23";
+	compatible = "silabs,zgm230_rb4205b", "silabs,zgm23";
 	model = "Silicon Labs BRD4205B";
 
 	chosen {
@@ -18,6 +18,7 @@
 		zephyr,flash = &flash0;
 		zephyr,shell-uart = &eusart0;
 		zephyr,sram = &sram0;
+		zephyr,zwave-radio = &zwave;
 	};
 
 	aliases {
@@ -66,6 +67,10 @@
 &hfxo {
 	ctune = <96>;
 	precision = <50>;
+	status = "okay";
+};
+
+&zwave {
 	status = "okay";
 };
 

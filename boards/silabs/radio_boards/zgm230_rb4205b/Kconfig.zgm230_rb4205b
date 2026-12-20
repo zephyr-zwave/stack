@@ -1,4 +1,4 @@
 # SPDX-License-Identifier: Apache-2.0
 
 config BOARD_ZGM230_RB4205B
-	select SOC_EFR32ZG23B010F512IM48
+	select SOC_ZGM230SB27HGN

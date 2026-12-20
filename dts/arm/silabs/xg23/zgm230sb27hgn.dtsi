@@ -6,12 +6,12 @@
  */
 
 #include <mem.h>
-#include <silabs/xg23/efr32zg23.dtsi>
+#include <silabs/xg23/efr32xg23.dtsi>
 
 / {
 	soc {
-		compatible = "silabs,efr32zg23b010f512im48", "silabs,efr32zg23", "silabs,xg23",
-			     "silabs,efr32", "simple-bus";
+		compatible = "silabs,zgm230sb27hgn", "silabs,zgm23", "silabs,xg23", "silabs,efr32",
+			     "simple-bus";
 	};
 };
 
@@ -34,6 +34,17 @@
 
 &gpiod {
 	ngpios = <6>;
+};
+
+/* The module has the 14 dBm PA only. */
+&radio {
+	pa-max-power-dbm = <14>;
+	/delete-property/ radio-tx-high-power-supported;
+
+	zwave: zwave {
+		compatible = "silabs,efr32-zwave-radio";
+		status = "disabled";
+	};
 };
 
 &sram0 {
