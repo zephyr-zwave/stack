@@ -53,3 +53,8 @@ Flash both with J-Link (`JLinkExe -device EFR32ZG23BxxxF512 -if SWD -speed 4000`
 cd tools/zwave-js && npm install zwave-js
 node zwjs.mjs /dev/cu.usbmodem<controller> include     # on the node: zwave_nwk start; zwave_nwk learn on
 ```
+
+With `samples/zwave/light` on the node (`light learn` in its shell), `include` also runs the
+interview, switches the light on and off and identifies it. `listen` only logs what the
+controller hears, e.g. a Lifeline report after `light toggle` or the node's removal after
+`light reset`.
