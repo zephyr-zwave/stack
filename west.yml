@@ -1,0 +1,22 @@
+# SPDX-License-Identifier: Apache-2.0
+# West manifest of the Z-Wave stack, after zephyrproject-rtos/example-application: this
+# repository is the manifest, at zwave/ in the workspace, and imports Zephyr with only the
+# modules the stack, its samples and its tests need.
+
+manifest:
+  self:
+    path: zwave
+
+  remotes:
+    - name: zephyrproject-rtos
+      url-base: https://github.com/zephyrproject-rtos
+
+  projects:
+    - name: zephyr
+      remote: zephyrproject-rtos
+      # Pinned, so that an upstream change shows up in its own PR.
+      revision: 6543a95724734992ab2337b0827d181f6b800035
+      import:
+        name-allowlist:
+          - cmsis_6     # Cortex-M
+          - hal_silabs  # EFR32ZG23 HAL and the RAIL radio library
