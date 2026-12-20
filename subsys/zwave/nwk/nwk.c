@@ -326,8 +326,9 @@ static void smart_start_fn(struct k_work *work)
 		if (nwk->smart_start_requests < UINT8_MAX) {
 			nwk->smart_start_requests++;
 		}
-		k_work_reschedule_for_queue(&nwk_workq, dwork,
-					    K_SECONDS(smart_start_backoff(nwk->smart_start_requests)));
+		uint32_t wait_s = smart_start_backoff(nwk->smart_start_requests);
+
+		k_work_reschedule_for_queue(&nwk_workq, dwork, K_SECONDS(wait_s));
 	}
 	if (ret != 0) {
 		LOG_WRN("SmartStart request failed: %d", ret);
