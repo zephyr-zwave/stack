@@ -12,6 +12,7 @@
 #include <zephyr/drivers/gpio.h>
 #include <zephyr/input/input.h>
 #include <zephyr/kernel.h>
+#include <zephyr/settings/settings.h>
 #include <zephyr/shell/shell.h>
 #include <zephyr/zwave/app.h>
 
@@ -49,6 +50,7 @@ static const char *const event_names[] = {
 	[ZWAVE_NWK_EVT_INCLUDED] = "included",
 	[ZWAVE_NWK_EVT_EXCLUDED] = "excluded",
 	[ZWAVE_NWK_EVT_LEARN_TIMEOUT] = "learn mode timed out",
+	[ZWAVE_NWK_EVT_ROUTES_CHANGED] = "return routes changed",
 };
 
 static void on_event(enum zwave_nwk_event event)
@@ -157,12 +159,15 @@ int main(void)
 	gpio_pin_configure_dt(&light_led, GPIO_OUTPUT_INACTIVE);
 	gpio_pin_configure_dt(&identify_led, GPIO_OUTPUT_INACTIVE);
 
-	/* shortcut: nothing is stored, so the node starts in no network; add settings storage. */
 	ret = zwave_app_init(radio, &info, &cb);
 	if (ret == 0) {
-		ret = zwave_app_start(0, 0);
+		ret = settings_load();
 	}
-	printk("Z-Wave light: %d, home %08x\n", ret, zwave_nwk_home_id(zwave_app_nwk()));
+	if (ret == 0) {
+		ret = zwave_app_resume();
+	}
+	printk("Z-Wave light: %d, home %08x node %u\n", ret, zwave_nwk_home_id(zwave_app_nwk()),
+	       zwave_nwk_node_id(zwave_app_nwk()));
 
 	return 0;
 }

@@ -11,7 +11,8 @@ Identify indicator. Button ``sw0`` toggles the light and reports it to the Lifel
 starts learn mode for inclusion or exclusion. The ``light`` shell command does the same from a
 console: ``light learn``, ``light toggle``, ``light reset`` and ``light info``.
 
-The network state is not stored yet: after a reset the node is in no network.
+The HomeID, NodeID, return routes and Lifeline are kept in flash, so the light
+stays in its network across resets. The light state itself is not kept.
 
 Building and Running
 ********************
