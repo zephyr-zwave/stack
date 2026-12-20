@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: Apache-2.0
+# Upstream, these entries belong in zephyr/soc/silabs/silabs_s2/xg23/Kconfig.soc.
+
+config SOC_EFR32ZG23B010F512IM48
+	bool
+	select SOC_SERIES_EFR32ZG23
+
+config SOC
+	default "efr32zg23b010f512im48" if SOC_EFR32ZG23B010F512IM48

@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: Apache-2.0
+# Adds the EFR32ZG23B010 to Zephyr's EFR32ZG23 series. Upstream, this entry belongs in
+# zephyr/soc/silabs/soc.yml.
+
+family:
+  - name: silabs_s2
+    series:
+      - name: efr32zg23
+        socs:
+          - name: efr32zg23b010f512im48
