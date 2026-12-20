@@ -10,5 +10,6 @@ menuconfig ZWAVE
 if ZWAVE
 
 rsource "mac/Kconfig"
+rsource "nwk/Kconfig"
 
 endif # ZWAVE

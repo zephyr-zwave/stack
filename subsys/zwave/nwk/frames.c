@@ -1,0 +1,155 @@
+/*
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+/**
+ * @file
+ * @brief Z-Wave network layer frame formats: routing header (5006 clause 4.2.2.1) and Node
+ *	  Information Frame Command (5006 clause 4.3.2.1).
+ */
+
+#include <errno.h>
+#include <string.h>
+#include <zephyr/sys/util.h>
+
+#include "nwk_internal.h"
+
+/** Routing header octet 1: Failed Hop (5006 Table 4.5). */
+#define RH0_FAILED_HOP     GENMASK(7, 4)
+/** Routing header octet 1: Routed Speed Modified. */
+#define RH0_SPEED_MODIFIED BIT(4)
+/** Routing header octet 1: Extended Header. */
+#define RH0_EXT            BIT(3)
+/** Routing header octet 1: R-Err. */
+#define RH0_R_ERR          BIT(2)
+/** Routing header octet 1: R-Ack. */
+#define RH0_R_ACK          BIT(1)
+/** Routing header octet 1: Direction. */
+#define RH0_DIRECTION      BIT(0)
+/** Routing header octet 2: Repeaters. */
+#define RH1_REPEATERS      GENMASK(7, 4)
+/** Routing header octet 2: Hops. */
+#define RH1_HOPS           GENMASK(3, 0)
+/** Extended header octet: Body Length. */
+#define EXT_LEN            GENMASK(7, 4)
+/** Extended header octet: Type. */
+#define EXT_TYPE           GENMASK(3, 0)
+/** Octets before the repeater list. */
+#define RH_FIXED_LEN       2
+
+/** NIF octet 1: Listening (5006 Table 4.25). */
+#define NIF0_LISTENING        BIT(7)
+/** NIF octet 1: Routing. */
+#define NIF0_ROUTING          BIT(6)
+/** NIF octet 1: Supported speed, 9.6 kbit/s (5006 Table 4.27). */
+#define NIF0_SPEED_9K6        BIT(3)
+/** NIF octet 1: Supported speed, 40 kbit/s. */
+#define NIF0_SPEED_40K        BIT(4)
+/** NIF octet 1: Protocol version. */
+#define NIF0_PROTOCOL_VERSION GENMASK(2, 0)
+/** Protocol version a sender advertises (5006 clause 4.3.2.1.2). */
+#define NIF_PROTOCOL_VERSION  0x03
+/** NIF octet 2: Optional functionality. */
+#define NIF1_OPTIONAL         BIT(7)
+/** NIF octet 2: Routing End Node. */
+#define NIF1_ROUTING_END_NODE BIT(3)
+/** NIF octet 2: Specific Device. */
+#define NIF1_SPECIFIC_DEVICE  BIT(2)
+/** NIF octet 3: Speed Extension, 100 kbit/s (5006 Table 4.28). */
+#define NIF2_SPEED_100K       BIT(0)
+/** NIF octets before the device classes of an end node. */
+#define NIF_HDR_LEN           5
+
+int zwave_nwk_rhdr_decode(const uint8_t *p, uint8_t len, struct zwave_nwk_rhdr *h)
+{
+	size_t n = RH_FIXED_LEN;
+
+	if (len < RH_FIXED_LEN) {
+		return -EBADMSG;
+	}
+
+	memset(h, 0, sizeof(*h));
+	h->r_err = (p[0] & RH0_R_ERR) != 0;
+	h->r_ack = (p[0] & RH0_R_ACK) != 0;
+	h->reply = (p[0] & RH0_DIRECTION) != 0;
+	if (h->r_err) {
+		h->failed_hop = FIELD_GET(RH0_FAILED_HOP, p[0]);
+	} else {
+		h->speed_modified = (p[0] & RH0_SPEED_MODIFIED) != 0;
+	}
+	h->repeaters = FIELD_GET(RH1_REPEATERS, p[1]);
+	h->hops = FIELD_GET(RH1_HOPS, p[1]);
+	if (h->repeaters == 0 || h->repeaters > ZWAVE_NWK_MAX_REPEATERS || len < n + h->repeaters) {
+		return -EBADMSG;
+	}
+	memcpy(h->repeater, &p[n], h->repeaters);
+	n += h->repeaters;
+
+	if (p[0] & RH0_EXT) {
+		if (len < n + 1) {
+			return -EBADMSG;
+		}
+		h->ext_len = FIELD_GET(EXT_LEN, p[n]);
+		h->ext_type = FIELD_GET(EXT_TYPE, p[n]);
+		n++;
+		if (len < n + h->ext_len) {
+			return -EBADMSG;
+		}
+		h->ext_body = &p[n];
+		n += h->ext_len;
+	}
+
+	return n;
+}
+
+int zwave_nwk_rhdr_encode(const struct zwave_nwk_rhdr *h, uint8_t *buf, size_t size)
+{
+	size_t n = RH_FIXED_LEN + h->repeaters + (h->ext_len ? 1 + h->ext_len : 0);
+
+	if (h->repeaters == 0 || h->repeaters > ZWAVE_NWK_MAX_REPEATERS) {
+		return -EINVAL;
+	}
+	if (size < n) {
+		return -ENOMEM;
+	}
+
+	buf[0] = (h->ext_len ? RH0_EXT : 0) | (h->r_err ? RH0_R_ERR : 0) |
+		 (h->r_ack ? RH0_R_ACK : 0) | (h->reply ? RH0_DIRECTION : 0);
+	if (h->r_err) {
+		buf[0] |= FIELD_PREP(RH0_FAILED_HOP, h->failed_hop);
+	} else if (h->speed_modified) {
+		buf[0] |= RH0_SPEED_MODIFIED;
+	}
+	buf[1] = FIELD_PREP(RH1_REPEATERS, h->repeaters) | FIELD_PREP(RH1_HOPS, h->hops);
+	memcpy(&buf[RH_FIXED_LEN], h->repeater, h->repeaters);
+	if (h->ext_len) {
+		size_t e = RH_FIXED_LEN + h->repeaters;
+
+		buf[e] = FIELD_PREP(EXT_LEN, h->ext_len) | FIELD_PREP(EXT_TYPE, h->ext_type);
+		memcpy(&buf[e + 1], h->ext_body, h->ext_len);
+	}
+
+	return n;
+}
+
+int zwave_nwk_nif_encode(const struct zwave_nwk_node_info *info, uint8_t *buf, size_t size)
+{
+	size_t n = 2 + NIF_HDR_LEN + info->cmd_classes_len;
+
+	if (size < n || info->cmd_classes_len > ZWAVE_NWK_MAX_NIF_CCS) {
+		return -ENOMEM;
+	}
+
+	buf[0] = ZWAVE_CC_PROTOCOL;
+	buf[1] = ZWAVE_CMD_NODE_INFO;
+	/* An AL routing end node supporting every classic data rate. */
+	buf[2] = NIF0_LISTENING | NIF0_ROUTING | NIF0_SPEED_9K6 | NIF0_SPEED_40K |
+		 FIELD_PREP(NIF0_PROTOCOL_VERSION, NIF_PROTOCOL_VERSION);
+	buf[3] = NIF1_OPTIONAL | NIF1_ROUTING_END_NODE | NIF1_SPECIFIC_DEVICE;
+	buf[4] = NIF2_SPEED_100K;
+	buf[5] = info->generic;
+	buf[6] = info->specific;
+	memcpy(&buf[2 + NIF_HDR_LEN], info->cmd_classes, info->cmd_classes_len);
+
+	return n;
+}

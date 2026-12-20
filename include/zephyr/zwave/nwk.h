@@ -1,0 +1,221 @@
+/*
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+/**
+ * @file
+ * @brief Z-Wave network layer, end node role.
+ *
+ * The classic Z-Wave network layer of the Z-Wave and Z-Wave Long Range Network Layer
+ * Specification (5006), chapter 4, for an always listening (AL) end node: classic inclusion
+ * and exclusion in learn mode, neighbour discovery, Node Information, return routes, repeating
+ * Routed NPDUs and sending application frames directly or over return routes.
+ */
+
+#ifndef ZEPHYR_INCLUDE_ZWAVE_NWK_H_
+#define ZEPHYR_INCLUDE_ZWAVE_NWK_H_
+
+#include <stdbool.h>
+#include <stdint.h>
+#include <zephyr/kernel.h>
+#include <zephyr/zwave/mac.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+/**
+ * @brief Z-Wave network layer
+ * @defgroup zwave_nwk Z-Wave NWK
+ * @ingroup connectivity
+ * @{
+ */
+
+/** Bytes of a NodeID bitmask covering NodeIDs 1..232 (5006 Table 4.32). */
+#define ZWAVE_NWK_NODE_MASK_SIZE 29
+
+/** Most repeaters in a route (5006 clause 4.2.2.1.6). */
+#define ZWAVE_NWK_MAX_REPEATERS 4
+
+/** Longest Command Class list in a Node Information Frame (5006 clause 4.3.2.1.1). */
+#define ZWAVE_NWK_MAX_NIF_CCS 35
+
+/** What this node advertises in its Node Information Frame (5006 clause 4.3.2.1). */
+struct zwave_nwk_node_info {
+	/** Generic Device Class. */
+	uint8_t generic;
+	/** Specific Device Class. */
+	uint8_t specific;
+	/** Non-secure Command Classes, 0x21 and up, one or two bytes each. */
+	const uint8_t *cmd_classes;
+	/** Length of @ref cmd_classes, at most @ref ZWAVE_NWK_MAX_NIF_CCS. */
+	uint8_t cmd_classes_len;
+};
+
+/** Network events. */
+enum zwave_nwk_event {
+	/** Inclusion completed: the node has its HomeID and NodeID. */
+	ZWAVE_NWK_EVT_INCLUDED,
+	/** Exclusion completed: the node has NodeID 0 and a random HomeID. */
+	ZWAVE_NWK_EVT_EXCLUDED,
+	/** Learn mode ended without inclusion or exclusion. */
+	ZWAVE_NWK_EVT_LEARN_TIMEOUT,
+};
+
+/** An application frame received (NLDE data indication). */
+struct zwave_nwk_rx {
+	/** Source NodeID. */
+	uint8_t src;
+	/** Whether it was broadcast or multicast rather than singlecast. */
+	bool group;
+	/** The DLPDU: Command Class, Command and payload. */
+	const uint8_t *data;
+	/** Length of @ref data. */
+	uint8_t len;
+	/** Signal strength of the last hop, in dBm. */
+	int8_t rssi_dbm;
+};
+
+/** @cond INTERNAL_HIDDEN */
+/** A received frame queued for the network layer's thread. */
+struct zwave_nwk_rx_item {
+	struct zwave_mac_frame f;
+	uint8_t payload[ZWAVE_RADIO_MAX_FRAME_SIZE];
+};
+/** @endcond */
+
+struct zwave_nwk;
+
+/** Callbacks into the application, called in the network layer's thread. */
+struct zwave_nwk_cb {
+	/** An application frame (Command Class 0x20 and up) arrived. */
+	void (*rx)(struct zwave_nwk *nwk, const struct zwave_nwk_rx *rx);
+	/** A network event happened; HomeID and NodeID are already updated. */
+	void (*event)(struct zwave_nwk *nwk, enum zwave_nwk_event event);
+};
+
+/** A return route (5006 clause 4.3.2.12). */
+struct zwave_nwk_route {
+	/** Number of repeaters; 0 means direct range. */
+	uint8_t hops;
+	/** Repeater NodeIDs. */
+	uint8_t repeaters[ZWAVE_NWK_MAX_REPEATERS];
+};
+
+/** Network layer state; owned by the caller, all fields private. */
+struct zwave_nwk {
+	/** @cond INTERNAL_HIDDEN */
+	struct zwave_mac mac;
+	const struct zwave_nwk_node_info *info;
+	const struct zwave_nwk_cb *cb;
+	uint32_t home_id;
+	uint8_t node_id;
+	bool learning;
+	bool learn_answered;
+	bool learn_included;
+	struct k_work_delayable learn_timeout;
+	uint8_t mac_seq;
+	uint8_t complete_seq;
+	uint8_t range_mask[ZWAVE_NWK_NODE_MASK_SIZE];
+	uint8_t route_dst[CONFIG_ZWAVE_NWK_RETURN_ROUTE_DESTS];
+	struct zwave_nwk_route routes[CONFIG_ZWAVE_NWK_RETURN_ROUTE_DESTS]
+				     [CONFIG_ZWAVE_NWK_RETURN_ROUTES];
+	uint8_t last_rate[ZWAVE_NODE_ID_MAX + 1];
+	struct k_mutex lock;
+	struct k_msgq rxq;
+	struct zwave_nwk_rx_item rxq_buf[CONFIG_ZWAVE_NWK_RX_QUEUE_SIZE];
+	struct k_work rx_work;
+	struct k_sem routed_ack_sem;
+	uint8_t routed_ack_from;
+	atomic_t routed_ack_wanted;
+	/** @endcond */
+};
+
+/**
+ * @brief Set up the network layer on a radio, receiver off.
+ *
+ * @param nwk State to initialize.
+ * @param radio The radio.
+ * @param info What to advertise; must stay valid.
+ * @param cb Application callbacks; must stay valid.
+ * @return 0, or an error of @ref zwave_mac_init.
+ */
+int zwave_nwk_init(struct zwave_nwk *nwk, const struct device *radio,
+		   const struct zwave_nwk_node_info *info, const struct zwave_nwk_cb *cb);
+
+/**
+ * @brief Start with a stored HomeID and NodeID, or as a new node.
+ *
+ * @param nwk The network layer.
+ * @param home_id Stored HomeID, or 0 for a node in no network, which picks a random
+ *		  HomeID (aNwkRandomHomeID, 5006 Table 4.74).
+ * @param node_id Stored NodeID, or 0.
+ * @return 0, or an error of @ref zwave_mac_start.
+ */
+int zwave_nwk_start(struct zwave_nwk *nwk, uint32_t home_id, uint8_t node_id);
+
+/**
+ * @brief Enter or leave classic learn mode (5006 clauses 4.5.4.1 and 4.5.5.1).
+ *
+ * A node in no network asks to be included, a node in a network to be excluded. The node
+ * broadcasts its Node Information Frame and answers Transfer Presentation Commands with the
+ * matching intent. Learn mode ends on inclusion or exclusion, or after
+ * CONFIG_ZWAVE_NWK_LEARN_TIMEOUT_MS.
+ *
+ * @param nwk The network layer; started.
+ * @param on Whether to enter learn mode.
+ * @return 0, or the error of sending the Node Information Frame.
+ */
+int zwave_nwk_learn_mode(struct zwave_nwk *nwk, bool on);
+
+/**
+ * @brief Send an application frame to a node and wait for its acknowledgement.
+ *
+ * Tries direct range first, then the return routes assigned for @p dst (5006 clause
+ * 4.5.1.3).
+ *
+ * @param nwk The network layer; started and included.
+ * @param dst Destination NodeID, or @ref ZWAVE_NODE_ID_BROADCAST (sent once, unacknowledged).
+ * @param data The DLPDU.
+ * @param len Its length.
+ * @retval 0 Delivered.
+ * @retval -ETIMEDOUT No route delivered it.
+ * @retval -ENOTCONN The node is in no network.
+ * @retval -EINVAL Bad destination or length.
+ */
+int zwave_nwk_send(struct zwave_nwk *nwk, uint8_t dst, const uint8_t *data, uint8_t len);
+
+/**
+ * @brief HomeID of the node.
+ *
+ * @param nwk The network layer.
+ * @return The HomeID.
+ */
+uint32_t zwave_nwk_home_id(const struct zwave_nwk *nwk);
+
+/**
+ * @brief NodeID of the node; 0 when in no network.
+ *
+ * @param nwk The network layer.
+ * @return The NodeID.
+ */
+uint8_t zwave_nwk_node_id(const struct zwave_nwk *nwk);
+
+/**
+ * @brief Return route @p index to @p dst, as assigned by a controller.
+ *
+ * @param nwk The network layer.
+ * @param dst Destination NodeID.
+ * @param index Route Number.
+ * @return The route, or NULL if none is assigned.
+ */
+const struct zwave_nwk_route *zwave_nwk_return_route(const struct zwave_nwk *nwk, uint8_t dst,
+						     uint8_t index);
+
+/** @} */
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif /* ZEPHYR_INCLUDE_ZWAVE_NWK_H_ */

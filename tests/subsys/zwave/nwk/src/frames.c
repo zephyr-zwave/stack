@@ -1,0 +1,111 @@
+/*
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+/**
+ * @file
+ * @brief Tests of the routing header and Node Information Frame encodings (5006).
+ */
+
+#include <string.h>
+#include <zephyr/ztest.h>
+
+#include "nwk_internal.h"
+
+/** 5006 Figure 4.13: the routed frame from NodeID 1 over repeaters 2 and 3, Hops 0. */
+ZTEST(zwave_nwk_frames, test_rhdr_figure_4_13)
+{
+	static const uint8_t expected[] = {0x00, 0x20, 0x02, 0x03};
+	struct zwave_nwk_rhdr h = {.repeaters = 2, .repeater = {2, 3}};
+	struct zwave_nwk_rhdr d;
+	uint8_t buf[16];
+
+	zassert_equal(zwave_nwk_rhdr_encode(&h, buf, sizeof(buf)), sizeof(expected));
+	zassert_mem_equal(buf, expected, sizeof(expected));
+	zassert_equal(zwave_nwk_rhdr_decode(buf, sizeof(expected), &d), sizeof(expected));
+	zassert_equal(d.repeaters, 2);
+	zassert_equal(d.hops, 0);
+	zassert_false(d.reply || d.r_ack || d.r_err);
+	zassert_mem_equal(d.repeater, h.repeater, 2);
+}
+
+/** Routed Acknowledgement and Routed Error subfields (5006 Tables 4.12, 4.13). */
+ZTEST(zwave_nwk_frames, test_rhdr_reply)
+{
+	struct zwave_nwk_rhdr ack = {.r_ack = true,
+				     .reply = true,
+				     .repeaters = 1,
+				     .hops = ZWAVE_NWK_HOPS_AT_SOURCE,
+				     .repeater = {5}};
+	struct zwave_nwk_rhdr err = {.r_err = true,
+				     .reply = true,
+				     .failed_hop = 1,
+				     .repeaters = 2,
+				     .hops = 0,
+				     .repeater = {5, 6}};
+	struct zwave_nwk_rhdr d;
+	uint8_t buf[16];
+
+	zassert_equal(zwave_nwk_rhdr_encode(&ack, buf, sizeof(buf)), 3);
+	zassert_equal(buf[0], 0x03);
+	zassert_equal(buf[1], 0x1f);
+	zwave_nwk_rhdr_decode(buf, 3, &d);
+	zassert_true(d.r_ack && d.reply);
+	zassert_equal(d.hops, ZWAVE_NWK_HOPS_AT_SOURCE);
+
+	zassert_equal(zwave_nwk_rhdr_encode(&err, buf, sizeof(buf)), 4);
+	zassert_equal(buf[0], 0x15, "Failed Hop 1, R-Err, Direction: %02x", buf[0]);
+	zwave_nwk_rhdr_decode(buf, 4, &d);
+	zassert_true(d.r_err);
+	zassert_equal(d.failed_hop, 1);
+}
+
+/** An extended header (5006 clause 4.2.2.2.2) and malformed headers. */
+ZTEST(zwave_nwk_frames, test_rhdr_ext_and_bad)
+{
+	static const uint8_t rssi[] = {0x7f, 0x7f, 0x7f, 0x7f};
+	struct zwave_nwk_rhdr h = {.r_ack = true,
+				   .reply = true,
+				   .repeaters = 1,
+				   .repeater = {5},
+				   .ext_type = 1,
+				   .ext_len = sizeof(rssi),
+				   .ext_body = rssi};
+	struct zwave_nwk_rhdr d;
+	uint8_t buf[16];
+	int len = zwave_nwk_rhdr_encode(&h, buf, sizeof(buf));
+
+	zassert_equal(len, 8);
+	zassert_equal(buf[3], 0x41);
+	zassert_equal(zwave_nwk_rhdr_decode(buf, len, &d), len);
+	zassert_equal(d.ext_type, 1);
+	zassert_mem_equal(d.ext_body, rssi, sizeof(rssi));
+	zassert_equal(zwave_nwk_rhdr_decode(buf, len - 1, &d), -EBADMSG, "truncated extension");
+
+	buf[1] = 0x00;
+	zassert_equal(zwave_nwk_rhdr_decode(buf, len, &d), -EBADMSG, "no repeaters");
+	buf[1] = 0x50;
+	zassert_equal(zwave_nwk_rhdr_decode(buf, len, &d), -EBADMSG, "five repeaters");
+	h.repeaters = 0;
+	zassert_equal(zwave_nwk_rhdr_encode(&h, buf, sizeof(buf)), -EINVAL);
+}
+
+/** The Node Information Frame of an AL routing end node (5006 Table 4.25). */
+ZTEST(zwave_nwk_frames, test_nif)
+{
+	static const uint8_t ccs[] = {0x5e, 0x25, 0x86};
+	static const struct zwave_nwk_node_info info = {
+		.generic = 0x10,
+		.specific = 0x01,
+		.cmd_classes = ccs,
+		.cmd_classes_len = sizeof(ccs),
+	};
+	static const uint8_t expected[] = {0x01, 0x01, 0xdb, 0x8c, 0x01,
+					   0x10, 0x01, 0x5e, 0x25, 0x86};
+	uint8_t buf[64];
+
+	zassert_equal(zwave_nwk_nif_encode(&info, buf, sizeof(buf)), sizeof(expected));
+	zassert_mem_equal(buf, expected, sizeof(expected));
+}
+
+ZTEST_SUITE(zwave_nwk_frames, NULL, NULL, NULL, NULL, NULL);

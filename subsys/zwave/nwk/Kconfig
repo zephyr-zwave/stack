@@ -1,0 +1,56 @@
+# SPDX-License-Identifier: Apache-2.0
+
+config ZWAVE_NWK
+	bool "Z-Wave network layer (end node)"
+	default y
+	depends on ZWAVE_MAC
+	help
+	  The classic Z-Wave network layer for an always listening end node:
+	  learn mode with classic inclusion and exclusion, neighbour
+	  discovery, return routes, repeating routed frames, and sending
+	  application frames directly or over return routes.
+
+if ZWAVE_NWK
+
+config ZWAVE_NWK_THREAD_STACK_SIZE
+	int "Network layer thread stack size"
+	default 2048
+
+config ZWAVE_NWK_THREAD_PRIORITY
+	int "Network layer thread priority"
+	default 7
+
+config ZWAVE_NWK_RX_QUEUE_SIZE
+	int "Received frames queued for the network layer thread"
+	default 4
+
+config ZWAVE_NWK_LEARN_TIMEOUT_MS
+	int "Learn mode duration, in ms"
+	default 20000
+	help
+	  At least nwkLearnModeMinDuration (2 s, 5006 Table 4.73).
+
+config ZWAVE_NWK_ROUTED_ACK_TIMEOUT_MS
+	int "aNwkRoutedAckTimeout, in ms"
+	default 500
+	range 18 1000
+	help
+	  How long to wait for a Routed Acknowledgement (5006 Table 4.74).
+
+config ZWAVE_NWK_RETURN_ROUTE_DESTS
+	int "Destinations with return routes"
+	default 4
+
+config ZWAVE_NWK_RETURN_ROUTES
+	int "Return routes per destination"
+	default 4
+	range 1 8
+	help
+	  nwkRecommendedNumberOfReturnRoutes is 4 (5006 Table 4.73); Route
+	  Number has 3 bits.
+
+module = ZWAVE_NWK
+module-str = Z-Wave NWK
+source "subsys/logging/Kconfig.template.log_config"
+
+endif # ZWAVE_NWK
