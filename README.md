@@ -23,3 +23,14 @@ Twister needs it in the environment instead: `ZEPHYR_EXTRA_MODULES=<path>/zwave 
   SoC files upstream. It needs hal_silabs with the ZGM23 device headers and the xG23 module RAIL
   libraries, which upstream hal_silabs does not have yet: the local `zgm230s` branch of
   `modules/hal/silabs` adds them from Simplicity SDK 2026.6.1.
+
+## Tests
+
+The native_sim tests run in a Linux container (`tools/docker`), on the host's architecture,
+with the workspace mounted and build output in a Docker volume. From the workspace root:
+
+```
+zwave/tools/docker/run.sh west twister -p native_sim/native/64 -T zwave/tests -T zwave/samples -O /out/twister
+```
+
+On the boards, the `zwave_radio` and `zwave_mac` shell samples drive the radio and the MAC.

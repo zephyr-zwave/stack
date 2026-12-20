@@ -7,8 +7,7 @@ config ZWAVE_MAC
 	  The MAC of ITU-T G.9959 clause 8.1: MPDU format, CCA, ACK and
 	  retransmission with random backoff, and receive filtering. Its
 	  random backoff uses sys_rand32_get(), so the application needs a
-	  random generator (an entropy driver, or TEST_RANDOM_GENERATOR in
-	  tests).
+	  random generator, such as an entropy driver.
 
 if ZWAVE_MAC
 
