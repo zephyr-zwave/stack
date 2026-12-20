@@ -74,6 +74,18 @@ enum kex_fail {
 #define EXT_MOS            0x04
 /** SPAN Extension length: Length, Type, Sender's Entropy Input. */
 #define EXT_SPAN_LEN       (2 + S2_EI_LEN)
+/** MPAN Extension length: Length, Type, Group ID, inner MPAN state. */
+#define EXT_MPAN_LEN       (3 + S2_KEY_LEN)
+/** MGRP Extension length: Length, Type, Group ID. */
+#define EXT_MGRP_LEN       3
+/** MOS Extension length: Length, Type. */
+#define EXT_MOS_LEN        2
+/** Supervision Get, to put a MOS Extension in its report. */
+#define SUPERVISION_GET    0x01
+/** MPAN table entries: at least 5 for an always listening node (5046 clause 4.2.6.5.3). */
+#define MPAN_ENTRIES       5
+/** MPANs tried ahead before giving up: exactly 5 (5046 clause 4.2.6.5.3). */
+#define MPAN_TRIES         5
 /** Smallest extension: Length and Type. */
 #define EXT_MIN_LEN        2
 /** AAD: Sender, Destination Tag, HomeID, Message Length, Sequence Number, flags. */
@@ -155,6 +167,24 @@ enum boot_state {
 	BOOT_WAIT_TRANSFER_END,
 };
 
+/** An MPAN table entry (5046 Table 4.11). */
+struct mpan {
+	/** The entry is used. */
+	bool in_table;
+	uint8_t owner;
+	uint8_t group;
+	/** Security Class the MPAN came with. */
+	uint8_t sec;
+	/** The inner state is known. */
+	bool synced;
+	/** Out of sync, to report at the next singlecast follow-up. */
+	bool mos;
+	/** MOS was reported for this (owner, group). */
+	bool mos_reported;
+	uint8_t state[S2_KEY_LEN];
+	uint32_t lru;
+};
+
 static K_MUTEX_DEFINE(s2_lock);
 
 /** What is kept across reboots. */
@@ -166,7 +196,12 @@ static uint8_t have_keys;
 /** The PRNG (5046 clause 4.2.6.4.8). */
 static struct s2_drbg prng;
 static bool started;
+/** Our public key, computed once: Curve25519 needs much stack. */
+static uint8_t pub_key[S2_X25519_LEN];
 static struct span spans[SPAN_ENTRIES];
+static struct mpan mpans[MPAN_ENTRIES];
+/** Peer whose next frame from us carries the MOS Extension, or 0. */
+static uint8_t mos_reply_peer;
 static uint32_t span_clock;
 /** Our Sequence Number, random at start (5046 clause 4.2.6.5.17). */
 static uint8_t tx_seq;
@@ -335,8 +370,8 @@ static void send_nonce_report(uint8_t peer)
 /** Encrypt and send now; a SPAN or the peer's REI exists. Lock held. */
 static int encap_send(uint8_t dst, uint8_t sec, const uint8_t *data, uint8_t len)
 {
-	uint8_t f[ENCAP_HDR_LEN + EXT_SPAN_LEN + PAYLOAD_MAX + S2_TAG_LEN];
-	uint8_t aad[AAD_FIXED_LEN + EXT_SPAN_LEN];
+	uint8_t f[ENCAP_HDR_LEN + EXT_SPAN_LEN + EXT_MOS_LEN + PAYLOAD_MAX + S2_TAG_LEN];
+	uint8_t aad[AAD_FIXED_LEN + EXT_SPAN_LEN + EXT_MOS_LEN];
 	uint8_t nonce[S2_KEY_LEN];
 	struct span *s = span_find(dst, SPAN_PEER_REI, 0);
 	uint8_t n = ENCAP_HDR_LEN;
@@ -371,6 +406,16 @@ static int encap_send(uint8_t dst, uint8_t sec, const uint8_t *data, uint8_t len
 		s = span_find(dst, SPAN_ESTABLISHED, sec);
 	}
 	s->used = ++span_clock;
+	if (mos_reply_peer == dst) {
+		/* MOS Extension in the answer to a supervised follow-up (5046 4.2.6.5.3). */
+		if (f[3] & ENCAP_EXT) {
+			f[ENCAP_HDR_LEN + 1] |= EXT_MORE;
+		}
+		f[3] |= ENCAP_EXT;
+		f[n++] = EXT_MOS_LEN;
+		f[n++] = EXT_MOS;
+		mos_reply_peer = 0;
+	}
 
 	memcpy(&f[n], data, len);
 	aad_len = build_aad(aad, zwave_nwk_node_id(zwave_app_nwk()), dst, n + len + S2_TAG_LEN,
@@ -391,7 +436,7 @@ int zwave_s2_send(uint8_t dst, uint8_t sec, const uint8_t *data, uint8_t len)
 	int ret;
 
 	if (len > PAYLOAD_MAX || dst == ZWAVE_NODE_ID_BROADCAST) {
-		/* shortcut: no S2 Multicast. */
+		/* shortcut: S2 Multicast is received, not sent. */
 		return -EMSGSIZE;
 	}
 
@@ -449,9 +494,134 @@ static bool try_span(struct s2_drbg *d, uint8_t sec, const uint8_t *aad, size_t 
 	return false;
 }
 
+/** The MPAN entry of (@p owner, @p group), or NULL. Lock held. */
+static struct mpan *mpan_find(uint8_t owner, uint8_t group)
+{
+	for (size_t i = 0; i < ARRAY_SIZE(mpans); i++) {
+		if (mpans[i].in_table && mpans[i].owner == owner && mpans[i].group == group) {
+			return &mpans[i];
+		}
+	}
+
+	return NULL;
+}
+
+/** A new MPAN entry, replacing the least recently used one. Lock held. */
+static struct mpan *mpan_add(uint8_t owner, uint8_t group)
+{
+	struct mpan *e = &mpans[0];
+
+	for (size_t i = 0; i < ARRAY_SIZE(mpans); i++) {
+		if (!mpans[i].in_table) {
+			e = &mpans[i];
+			break;
+		}
+		if (mpans[i].lru < e->lru) {
+			e = &mpans[i];
+		}
+	}
+	memset(e, 0, sizeof(*e));
+	e->in_table = true;
+	e->owner = owner;
+	e->group = group;
+	e->lru = ++span_clock;
+
+	return e;
+}
+
+/** Inner MPAN state + 1, as a 16-byte unsigned integer (5046 clause 4.2.6.4.23). */
+static void mpan_increment(uint8_t state[S2_KEY_LEN])
+{
+	for (int i = S2_KEY_LEN - 1; i >= 0 && ++state[i] == 0; i--) {
+	}
+}
+
+/** Out of sync for (@p owner, @p group): say so at the next singlecast follow-up. Lock held. */
+static void mpan_out_of_sync(uint8_t owner, uint8_t group)
+{
+	struct mpan *e = mpan_find(owner, group);
+
+	if (e == NULL) {
+		e = mpan_add(owner, group);
+	}
+	if (!e->mos) {
+		e->mos = true;
+		e->mos_reported = false;
+	}
+}
+
+/**
+ * @brief A singlecast follow-up for (@p owner, @p group): advance the MPAN (5046 Table 4.10).
+ *
+ * @return Whether to report MOS: the group is unknown or out of sync, not yet reported.
+ */
+static bool mpan_follow_up(uint8_t owner, uint8_t group)
+{
+	struct mpan *e = mpan_find(owner, group);
+
+	if (e != NULL && e->synced && !e->mos) {
+		mpan_increment(e->state);
+		return false;
+	}
+	mpan_out_of_sync(owner, group);
+	e = mpan_find(owner, group);
+	if (e->mos_reported) {
+		/* MOS only once per (owner, group) (5046 clause 4.2.6.5.10). */
+		return false;
+	}
+	e->mos_reported = true;
+
+	return true;
+}
+
+/** S2 Multicast frame: decrypt with the group's MPAN and dispatch (5046 4.2.6.5.3). */
+static void mc_decap(const struct zwave_cc_ctx *ctx, const uint8_t *data, uint8_t len,
+		     uint8_t off, uint8_t group)
+{
+	uint8_t aad[AAD_FIXED_LEN + UINT8_MAX];
+	uint8_t pt[ZWAVE_RADIO_MAX_FRAME_SIZE];
+	struct zwave_cc_ctx inner = *ctx;
+	struct mpan *e = mpan_find(ctx->src, group);
+	uint8_t state[S2_KEY_LEN];
+	size_t aad_len, pt_len = len - off - S2_TAG_LEN;
+	bool ok = false;
+
+	if (e == NULL || !e->synced || e->mos || !(have_keys & BIT(e->sec)) ||
+	    (data[3] & ENCAP_ENC_EXT)) {
+		mpan_out_of_sync(ctx->src, group);
+		return;
+	}
+	/* The Destination Tag is the Group ID (5046 clause 4.2.6.4.6). */
+	aad_len = build_aad(aad, ctx->src, group, len, data[2], data[3], &data[ENCAP_HDR_LEN],
+			    off - ENCAP_HDR_LEN);
+	memcpy(state, e->state, sizeof(state));
+	for (int i = 0; i < MPAN_TRIES && !ok; i++) {
+		uint8_t nonce[S2_KEY_LEN];
+
+		ok = s2_aes(keys[e->sec].mpan, state, nonce) == 0 &&
+		     s2_ccm_decrypt(keys[e->sec].ccm, nonce, aad, aad_len, &data[off], len - off,
+				    pt) == 0;
+		mpan_increment(state);
+	}
+	if (!ok) {
+		mpan_out_of_sync(ctx->src, group);
+		return;
+	}
+	memcpy(e->state, state, sizeof(state));
+	e->lru = ++span_clock;
+	if (pt_len < 2) {
+		return;
+	}
+
+	inner.sec = e->sec;
+	k_mutex_unlock(&s2_lock);
+	(void)zwave_cc_dispatch(&inner, pt, pt_len);
+	k_mutex_lock(&s2_lock, K_FOREVER);
+}
+
 /**
  * @brief Message Encapsulation: authenticate, decrypt and dispatch (5046 clause 4.2.6.5.1
- *	  step 4).
+ *	  step 4); S2 Multicast and singlecast follow-ups update the MPANs.
  */
 static void decap(const struct zwave_cc_ctx *ctx, const uint8_t *data, uint8_t len)
 {
@@ -463,6 +633,8 @@ static void decap(const struct zwave_cc_ctx *ctx, const uint8_t *data, uint8_t l
 	uint8_t sec = ZWAVE_SEC_NONE;
 	size_t aad_len, pt_len;
 	bool more = data[3] & ENCAP_EXT;
+	bool has_group = false, mos, supervised;
+	uint8_t group = 0;
 
 	/* Unencrypted extensions. */
 	while (more) {
@@ -476,13 +648,21 @@ static void decap(const struct zwave_cc_ctx *ctx, const uint8_t *data, uint8_t l
 		more = data[off + 1] & EXT_MORE;
 		if (type == EXT_SPAN && elen == EXT_SPAN_LEN) {
 			sei = &data[off + 2];
-		} else if (data[off + 1] & EXT_CRITICAL) {
-			/* shortcut: no S2 Multicast, so MGRP frames are discarded. */
+		} else if (type == EXT_MGRP && elen == EXT_MGRP_LEN) {
+			group = data[off + 2];
+			has_group = true;
+		} else if (type != EXT_MOS && (data[off + 1] & EXT_CRITICAL)) {
 			return;
 		}
 		off += elen;
 	}
 	if (off + S2_TAG_LEN > len) {
+		return;
+	}
+	if (ctx->group) {
+		if (has_group && sei == NULL) {
+			mc_decap(ctx, data, len, off, group);
+		}
 		return;
 	}
 	aad_len = build_aad(aad, ctx->src, zwave_nwk_node_id(zwave_app_nwk()), len, data[2],
@@ -530,9 +710,7 @@ static void decap(const struct zwave_cc_ctx *ctx, const uint8_t *data, uint8_t l
 
 	if (sec == ZWAVE_SEC_NONE) {
 		LOG_DBG("S2 frame from %u not authentic", ctx->src);
-		if (!ctx->group) {
-			send_nonce_report(ctx->src);
-		}
+		send_nonce_report(ctx->src);
 		return;
 	}
 	if (!new_seq(ctx->src, data[2])) {
@@ -546,27 +724,50 @@ static void decap(const struct zwave_cc_ctx *ctx, const uint8_t *data, uint8_t l
 		if (off + EXT_MIN_LEN > pt_len || pt[off] < EXT_MIN_LEN || off + pt[off] > pt_len) {
 			return;
 		}
-		/* shortcut: an MPAN Extension is accepted and ignored; no S2 Multicast. */
-		if (FIELD_GET(EXT_TYPE, pt[off + 1]) != EXT_MPAN && (pt[off + 1] & EXT_CRITICAL)) {
+		if (FIELD_GET(EXT_TYPE, pt[off + 1]) == EXT_MPAN && pt[off] == EXT_MPAN_LEN &&
+		    !has_group) {
+			struct mpan *e = mpan_find(ctx->src, pt[off + 2]);
+
+			if (e == NULL) {
+				e = mpan_add(ctx->src, pt[off + 2]);
+			}
+			memcpy(e->state, &pt[off + 3], S2_KEY_LEN);
+			e->sec = sec;
+			e->synced = true;
+			e->mos = false;
+			e->mos_reported = false;
+		} else if (pt[off + 1] & EXT_CRITICAL) {
 			return;
 		}
 		more = pt[off + 1] & EXT_MORE;
 		off += pt[off];
 	}
-	if (pt_len - off < 2) {
-		return;
-	}
 
-	inner.sec = sec;
-	k_mutex_unlock(&s2_lock);
-	(void)zwave_cc_dispatch(&inner, &pt[off], pt_len - off);
-	k_mutex_lock(&s2_lock, K_FOREVER);
+	/* A singlecast follow-up; MOS goes in the Supervision Report if there is one. */
+	mos = has_group && mpan_follow_up(ctx->src, group);
+	supervised = pt_len - off >= 2 && pt[off] == ZWAVE_CC_SUPERVISION &&
+		     pt[off + 1] == SUPERVISION_GET;
+	if (mos && supervised) {
+		mos_reply_peer = ctx->src;
+	}
+	if (pt_len - off >= 2) {
+		inner.sec = sec;
+		k_mutex_unlock(&s2_lock);
+		(void)zwave_cc_dispatch(&inner, &pt[off], pt_len - off);
+		k_mutex_lock(&s2_lock, K_FOREVER);
+	}
+	mos_reply_peer = 0;
+	if (mos && !supervised) {
+		const uint8_t rsp[] = {ZWAVE_CC_SECURITY_2, S2_NONCE_REPORT, ++tx_seq, NONCE_MOS};
+
+		send_plain(ctx->src, rsp, sizeof(rsp));
+	}
 }
 
 /* Bootstrapping, lock held. */
 
-/** Abort bootstrapping; the node stays included without the keys of this attempt. */
-static void boot_abort(void)
+/** End bootstrapping: forget the temporary key and keys not granted. */
+static void boot_cleanup(void)
 {
 	k_work_cancel_delayable(&boot_work);
 	boot.state = BOOT_IDLE;
@@ -575,6 +776,17 @@ static void boot_abort(void)
 		if (!(st.granted & key_bit(c))) {
 			have_keys &= ~BIT(c);
 		}
+	}
+}
+
+/** Bootstrapping failed or did not start; the node keeps no key of this attempt. */
+static void boot_abort(void)
+{
+	bool running = boot.state != BOOT_IDLE;
+
+	boot_cleanup();
+	if (running) {
+		zwave_app_s2_result(false);
 	}
 }
 
@@ -624,10 +836,11 @@ static void request_next_key(void)
 
 	(void)zwave_s2_send(boot.includer, ZWAVE_SEC_TEMP, end, sizeof(end));
 	st.granted = boot.done;
-	boot_abort();
+	boot_cleanup();
 	LOG_INF("S2 bootstrapping done, keys %02x", st.granted);
 	zwave_store_s2();
 	zwave_app_security_changed();
+	zwave_app_s2_result(true);
 }
 
 static void boot_timeout(struct k_work *work)
@@ -672,7 +885,7 @@ static void kex_set(const uint8_t *data, uint8_t len)
 	boot.granted = granted;
 	boot.done = 0;
 
-	(void)s2_x25519_public(st.priv, &rsp[3]);
+	memcpy(&rsp[3], pub_key, S2_X25519_LEN);
 	if (granted & AUTH_KEYS) {
 		memset(&rsp[3], 0, PUBKEY_OBFUSCATED);
 	}
@@ -683,15 +896,14 @@ static void kex_set(const uint8_t *data, uint8_t len)
 /** The including node's public key: derive the temporary keys (steps 11 to 16). */
 static void public_key(const uint8_t *data, uint8_t len)
 {
-	uint8_t pub[S2_X25519_LEN], shared[S2_X25519_LEN];
+	uint8_t shared[S2_X25519_LEN];
 
 	if (len < 3 + S2_X25519_LEN || !(data[2] & PUBKEY_INCLUDING)) {
 		boot_abort();
 		return;
 	}
-	if (s2_x25519_public(st.priv, pub) != 0 ||
-	    s2_x25519_shared(st.priv, &data[3], shared) != 0 ||
-	    s2_temp_keys(shared, &data[3], pub, &keys[ZWAVE_SEC_TEMP]) != 0) {
+	if (s2_x25519_shared(st.priv, &data[3], shared) != 0 ||
+	    s2_temp_keys(shared, &data[3], pub_key, &keys[ZWAVE_SEC_TEMP]) != 0) {
 		boot_abort();
 		return;
 	}
@@ -897,6 +1109,7 @@ int zwave_s2_start(void)
 			random_bytes(st.priv, sizeof(st.priv));
 			zwave_store_s2();
 		}
+		ret = s2_x25519_public(st.priv, pub_key);
 		have_keys = 0;
 		for (uint8_t c = ZWAVE_SEC_S2_UNAUTH; c <= ZWAVE_SEC_S2_ACCESS && ret == 0; c++) {
 			if (st.granted & key_bit(c)) {
@@ -911,15 +1124,13 @@ int zwave_s2_start(void)
 
 int zwave_app_dsk(uint8_t dsk[ZWAVE_DSK_LEN])
 {
-	uint8_t pub[S2_X25519_LEN];
-	int ret;
+	int ret = started ? 0 : -EAGAIN;
 
 	k_mutex_lock(&s2_lock, K_FOREVER);
-	ret = started ? s2_x25519_public(st.priv, pub) : -EAGAIN;
-	k_mutex_unlock(&s2_lock);
 	if (ret == 0) {
-		memcpy(dsk, pub, ZWAVE_DSK_LEN);
+		memcpy(dsk, pub_key, ZWAVE_DSK_LEN);
 	}
+	k_mutex_unlock(&s2_lock);
 
 	return ret;
 }
@@ -933,11 +1144,12 @@ struct zwave_s2_stored *zwave_s2_stored(void)
 static void reset(void)
 {
 	k_mutex_lock(&s2_lock, K_FOREVER);
-	boot_abort();
+	boot_cleanup();
 	st.granted = 0;
 	memset(st.keys, 0, sizeof(st.keys));
 	have_keys = 0;
 	memset(spans, 0, sizeof(spans));
+	memset(mpans, 0, sizeof(mpans));
 	memset(rx_seq, 0, sizeof(rx_seq));
 	pending.busy = false;
 	k_mutex_unlock(&s2_lock);

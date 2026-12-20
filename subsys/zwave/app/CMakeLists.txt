@@ -13,7 +13,7 @@ zephyr_library_sources(
   zwave_plus_info.c
 )
 zephyr_library_sources_ifdef(CONFIG_ZWAVE_APP_SETTINGS storage.c)
-zephyr_library_sources_ifdef(CONFIG_ZWAVE_APP_S2 s2_crypto.c security2.c)
+zephyr_library_sources_ifdef(CONFIG_ZWAVE_APP_S2 s2_crypto.c security2.c smart_start.c)
 
 zephyr_linker_sources(SECTIONS iterables.ld)
 zephyr_iterable_section(NAME zwave_cc KVMA RAM_REGION GROUP RODATA_REGION)

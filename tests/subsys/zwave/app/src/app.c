@@ -188,6 +188,10 @@ static void peer_start(struct peer *p, const struct device *radio, uint8_t node_
 	zassert_ok(zwave_mac_start(&p->mac));
 }
 
+/** What the node under test stores. */
+static const char *const stored_keys[] = {"zwave/id", "zwave/routes", "zwave/lifeline",
+					  "zwave/s2"};
+
 static void before(void *fixture)
 {
 	ARG_UNUSED(fixture);
@@ -199,6 +203,10 @@ static void before(void *fixture)
 	peer_start(&ctl, radio_a, CTL);
 	peer_start(&other, radio_c, OTHER);
 	zassert_ok(zwave_app_init(radio_b, &info, &cb));
+	/* Each test starts with nothing stored. */
+	for (size_t i = 0; i < ARRAY_SIZE(stored_keys); i++) {
+		(void)settings_delete(stored_keys[i]);
+	}
 	zassert_ok(zwave_app_start(HOME_ID, DUT));
 	switch_cb_state = -1;
 	identify_ons = 0;
@@ -792,14 +800,16 @@ static size_t cs_decrypt(uint8_t sec, uint8_t *out)
 	size_t aad_len;
 
 	zassert_not_null(l, "no S2 frame");
-	if (l->data[3] & 0x01) {
-		uint8_t mei[S2_SEED_LEN];
+	for (bool more = l->data[3] & 0x01; more; hdr += l->data[hdr]) {
+		more = l->data[hdr + 1] & 0x80;
+		if ((l->data[hdr + 1] & 0x3F) == 0x01) {
+			uint8_t mei[S2_SEED_LEN];
 
-		zassert_equal(l->data[4], 18, "not a SPAN Extension");
-		zassert_ok(s2_mei(&l->data[6], cs.rei, mei));
-		zassert_ok(s2_drbg_init(&cs.span, mei, cs.keys[sec].pers));
-		cs.span_sec = sec;
-		hdr += 18;
+			zassert_equal(l->data[hdr], 18, "bad SPAN Extension");
+			zassert_ok(s2_mei(&l->data[hdr + 2], cs.rei, mei));
+			zassert_ok(s2_drbg_init(&cs.span, mei, cs.keys[sec].pers));
+			cs.span_sec = sec;
+		}
 	}
 	zassert_equal(cs.span_sec, sec, "no SPAN for this class");
 	aad_len = cs_aad(aad, DUT, CTL, l->data, l->len, hdr);
@@ -819,8 +829,19 @@ static size_t cs_decrypt(uint8_t sec, uint8_t *out)
 		zassert_mem_equal(pt_, exp_, sizeof(exp_));                                    \
 	} while (0)
 
-/** Send a command from the controller, S2 encapsulated; get a nonce first if needed. */
-static void cs_send(uint8_t sec, const uint8_t *cmd, uint8_t len)
+/**
+ * @brief Send from the controller, S2 encapsulated; get a nonce first if needed.
+ *
+ * @param sec Security Class.
+ * @param uext Unencrypted extensions, or NULL.
+ * @param ulen Their length.
+ * @param eext Encrypted extensions, or NULL.
+ * @param elen Their length.
+ * @param cmd The command.
+ * @param len Its length.
+ */
+static void cs_send_ext(uint8_t sec, const uint8_t *uext, uint8_t ulen, const uint8_t *eext,
+			uint8_t elen, const uint8_t *cmd, uint8_t len)
 {
 	uint8_t f[ZWAVE_RADIO_MAX_FRAME_SIZE] = {0x9F, 0x03};
 	uint8_t aad[64], nonce[S2_KEY_LEN];
@@ -841,16 +862,31 @@ static void cs_send(uint8_t sec, const uint8_t *cmd, uint8_t len)
 		cs.span_sec = sec;
 		f[3] = 0x01;
 		f[n++] = 18;
-		f[n++] = 0x41;
+		f[n++] = ulen ? 0xC1 : 0x41;
 		memcpy(&f[n], sei, S2_EI_LEN);
 		n += S2_EI_LEN;
 	}
+	if (ulen) {
+		f[3] |= 0x01;
+		memcpy(&f[n], uext, ulen);
+		n += ulen;
+	}
 	f[2] = ++cs.seq;
-	memcpy(&f[n], cmd, len);
+	if (elen) {
+		f[3] |= 0x02;
+		memcpy(&f[n], eext, elen);
+	}
+	memcpy(&f[n + elen], cmd, len);
+	len += elen;
 	zassert_ok(s2_drbg_generate(&cs.span, nonce));
 	zassert_ok(s2_ccm_encrypt(cs.keys[sec].ccm, nonce, aad,
 				  cs_aad(aad, CTL, DUT, f, n + len + S2_TAG_LEN, n), &f[n], len));
 	send_from(&ctl, DUT, f, n + len + S2_TAG_LEN);
+}
+
+static void cs_send(uint8_t sec, const uint8_t *cmd, uint8_t len)
+{
+	cs_send_ext(sec, NULL, 0, NULL, 0, cmd, len);
 }
 
 #define CS_SEND(sec, ...)                                                                      \
@@ -992,4 +1028,204 @@ ZTEST(zwave_app, test_s2_kex_checks)
 	/* Outside bootstrapping KEX commands get no answer. */
 	CTL_SEND(0x9F, 0x04);
 	EXPECT_NONE(&ctl, 0x9F, 0x05);
+}
+
+/** The controller's inner MPAN state of its S2 Multicast group. */
+static uint8_t mpan_state[S2_KEY_LEN];
+
+/** Increment a 16-byte big-endian integer. */
+static void mpan_next(uint8_t state[S2_KEY_LEN])
+{
+	for (int i = S2_KEY_LEN - 1; i >= 0 && ++state[i] == 0; i--) {
+	}
+}
+
+/** Send an S2 Multicast frame from the controller to broadcast (5046 clause 4.2.6.5.3). */
+static void cs_multicast(uint8_t group, const uint8_t *cmd, uint8_t len)
+{
+	uint8_t f[ZWAVE_RADIO_MAX_FRAME_SIZE] = {0x9F, 0x03, ++cs.seq, 0x01, 3, 0x43, group};
+	uint8_t aad[64], nonce[S2_KEY_LEN];
+	const uint8_t n = 7;
+
+	memcpy(&f[n], cmd, len);
+	zassert_ok(s2_aes(cs.keys[ZWAVE_SEC_S2_UNAUTH].mpan, mpan_state, nonce));
+	mpan_next(mpan_state);
+	zassert_ok(s2_ccm_encrypt(cs.keys[ZWAVE_SEC_S2_UNAUTH].ccm, nonce, aad,
+				  cs_aad(aad, CTL, group, f, n + len + S2_TAG_LEN, n), &f[n], len));
+	send_from(&ctl, ZWAVE_NODE_ID_BROADCAST, f, n + len + S2_TAG_LEN);
+}
+
+/** S2 Multicast: MPAN delivery, multicast frames, follow-ups and MOS (5046 4.2.6.5.3). */
+ZTEST(zwave_app, test_s2_multicast)
+{
+	static const uint8_t on[] = {0x25, 0x01, 0xFF};
+	static const uint8_t off[] = {0x25, 0x01, 0x00};
+	const uint8_t mgrp[] = {3, 0x43, 7};
+	uint8_t mpan_ext[19] = {19, 0x42, 7};
+
+	s2_bootstrap();
+
+	/* A group the node does not know: ignored. */
+	cs_multicast(7, on, sizeof(on));
+	zassert_equal(switch_cb_state, -1);
+
+	/* The MPAN comes in a singlecast frame; then multicast works. */
+	for (size_t i = 0; i < S2_KEY_LEN; i++) {
+		mpan_state[i] = 0xA0 + i;
+	}
+	memcpy(&mpan_ext[3], mpan_state, S2_KEY_LEN);
+	cs_send_ext(ZWAVE_SEC_S2_UNAUTH, NULL, 0, mpan_ext, sizeof(mpan_ext), NULL, 0);
+	cs_multicast(7, on, sizeof(on));
+	zassert_equal(switch_cb_state, 1);
+
+	/* A singlecast follow-up advances the MPAN by one (5046 Table 4.10). */
+	cs_send_ext(ZWAVE_SEC_S2_UNAUTH, mgrp, sizeof(mgrp), NULL, 0, on, sizeof(on));
+	EXPECT_NONE(&ctl, 0x9F, 0x02);
+	mpan_next(mpan_state);
+	cs_multicast(7, off, sizeof(off));
+	zassert_equal(switch_cb_state, 0);
+
+	/* A lost multicast frame is skipped by trying ahead. */
+	mpan_next(mpan_state);
+	cs_multicast(7, on, sizeof(on));
+	zassert_equal(switch_cb_state, 1);
+
+	/* A follow-up for an unknown group gets one Nonce Report with MOS and no REI. */
+	{
+		const uint8_t other_grp[] = {3, 0x43, 9};
+
+		const struct logged *l;
+
+		cs_send_ext(ZWAVE_SEC_S2_UNAUTH, other_grp, sizeof(other_grp), NULL, 0, off,
+			    sizeof(off));
+		l = find(&ctl, (const uint8_t[]){0x9F, 0x02}, 2);
+		zassert_not_null(l, "no Nonce Report");
+		zassert_equal(l->len, 4, "REI sent");
+		zassert_equal(l->data[3], 0x02, "not MOS only");
+		cs_send_ext(ZWAVE_SEC_S2_UNAUTH, other_grp, sizeof(other_grp), NULL, 0, off,
+			    sizeof(off));
+		EXPECT_NONE(&ctl, 0x9F, 0x02);
+	}
+}
+
+/** Supervised follow-up for an unknown group: the Supervision Report carries MOS. */
+ZTEST(zwave_app, test_s2_multicast_supervised_mos)
+{
+	const uint8_t grp[] = {3, 0x43, 11};
+	static const uint8_t sup[] = {0x6C, 0x01, 0x03, 0x03, 0x25, 0x01, 0xFF};
+	const struct logged *l;
+	uint8_t pt[ZWAVE_RADIO_MAX_FRAME_SIZE];
+
+	s2_bootstrap();
+	cs_send_ext(ZWAVE_SEC_S2_UNAUTH, grp, sizeof(grp), NULL, 0, sup, sizeof(sup));
+	l = find(&ctl, (const uint8_t[]){0x9F, 0x03}, 2);
+	zassert_not_null(l);
+	zassert_equal(l->data[3] & 0x01, 0x01, "no extension");
+	zassert_equal(l->data[4], 2, "not a MOS Extension");
+	zassert_equal(l->data[5] & 0x3F, 0x04, "not a MOS Extension");
+	zassert_equal(cs_decrypt(ZWAVE_SEC_S2_UNAUTH, pt), 5);
+	zassert_equal(pt[0], 0x6C);
+	zassert_equal(pt[3], 0xFF);
+	EXPECT_NONE(&ctl, 0x9F, 0x02);
+}
+
+/** NWI or Auth HomeID from DSK bytes (5006 Figures 4.11 and 4.12). */
+static uint32_t ss_home_id(const uint8_t *p)
+{
+	return (sys_get_be32(p) | 0xC0000000U) & ~1U;
+}
+
+/** Find a SmartStart command in an Inclusion Request Explore Frame the controller heard. */
+static const struct logged *find_explore(uint8_t cmd)
+{
+	for (size_t i = 0; i < ctl.log_len; i++) {
+		const struct logged *l = &ctl.log[i];
+
+		/* Explore header: Version 1, Inclusion Request; HomeID 0; then the DLPDU. */
+		if (l->src == 0 && l->len > 14 && l->data[0] == 0x21 &&
+		    l->data[12] == 0x01 && l->data[13] == cmd) {
+			/* TTL 4 and no repeater yet: the controller ignores other counts. */
+			zassert_equal(l->data[3], 0x40, "TTL or Repeater Count");
+			return l;
+		}
+	}
+
+	return NULL;
+}
+
+/** Leave the network, then enter SmartStart; returns the Auth HomeID. */
+static uint32_t smart_start_begin(void)
+{
+	uint8_t dsk[ZWAVE_DSK_LEN];
+	const struct logged *l;
+
+	zassert_ok(zwave_app_reset_locally());
+	zassert_ok(zwave_app_dsk(dsk));
+	zwave_mac_set_promiscuous(&ctl.mac, true);
+	ctl.log_len = 0;
+	zassert_ok(zwave_app_smart_start());
+	k_sleep(SETTLE);
+	l = find_explore(0x27);
+	zassert_not_null(l, "no SmartStart Prime");
+	zassert_equal(l->data[17], GENERIC_SWITCH, "not the NIF fields");
+	k_sleep(K_SECONDS(4));
+	zassert_not_null(find_explore(0x28), "no SmartStart Inclusion Request");
+	zwave_mac_set_promiscuous(&ctl.mac, false);
+
+	return ss_home_id(&dsk[12]);
+}
+
+/** Assign IDs on the Auth HomeID, then the neighbour discovery that ends inclusion. */
+static void smart_start_include(uint32_t auth)
+{
+	uint8_t assign[] = {0x01, 0x03, DUT, 0, 0, 0, 0};
+	const struct zwave_mac_tx tx = {
+		.dst = 0,
+		.seq = 1,
+		.home_id = auth,
+		.channel = EU_CH_R1_R2,
+		.rate = ZWAVE_RADIO_RATE_R2,
+		.payload = assign,
+		.payload_len = sizeof(assign),
+	};
+
+	sys_put_be32(HOME_ID, &assign[3]);
+	zassert_ok(zwave_mac_send(&ctl.mac, &tx));
+	k_sleep(SETTLE);
+	zassert_equal(zwave_nwk_node_id(zwave_app_nwk()), DUT);
+	CTL_SEND(0x01, 0x05); /* Get Nodes In Range */
+	EXPECT(&ctl, 0x01, 0x06, 29, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+	       0, 0, 0, 0, 0, 0, 0, 0, 0, 0x00);
+}
+
+/** SmartStart inclusion with S2 bootstrapping (5006 clause 4.5.4.3.5). */
+ZTEST(zwave_app, test_smart_start)
+{
+	smart_start_include(smart_start_begin());
+	s2_bootstrap();
+	zassert_equal(zwave_nwk_node_id(zwave_app_nwk()), DUT);
+	zassert_equal(zwave_s2_highest(), ZWAVE_SEC_S2_UNAUTH);
+
+	/* In a network, SmartStart sends one Included Node Information instead. */
+	zwave_mac_set_promiscuous(&ctl.mac, true);
+	ctl.log_len = 0;
+	zassert_ok(zwave_app_smart_start());
+	k_sleep(SETTLE);
+	zwave_mac_set_promiscuous(&ctl.mac, false);
+	zassert_not_null(find(&ctl, (const uint8_t[]){0x21}, 1), "no Explore Frame");
+	zassert_is_null(find_explore(0x27), "Prime while included");
+}
+
+/** A failed S2 bootstrapping after SmartStart: leave and return to SmartStart (4.5.4.3.6). */
+ZTEST(zwave_app, test_smart_start_failed)
+{
+	smart_start_include(smart_start_begin());
+	CTL_SEND(0x9F, 0x04);
+	zwave_mac_set_promiscuous(&ctl.mac, true);
+	CTL_SEND(0x9F, 0x06, 0x00, 0x02, 0x01, 0x04); /* not requested: KEX Fail */
+	k_sleep(SETTLE);
+	zwave_mac_set_promiscuous(&ctl.mac, false);
+	zassert_equal(zwave_nwk_node_id(zwave_app_nwk()), 0, "still included");
+	zassert_not_null(find_explore(0x27), "not back in SmartStart");
+	zwave_nwk_smart_start_stop(zwave_app_nwk());
 }

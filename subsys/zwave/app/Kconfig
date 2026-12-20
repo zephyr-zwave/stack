@@ -53,9 +53,11 @@ config ZWAVE_APP_S2
 	select PSA_WANT_ECC_MONTGOMERY_255
 	select PSA_WANT_KEY_TYPE_ECC_KEY_PAIR_IMPORT
 	select PSA_WANT_KEY_TYPE_ECC_PUBLIC_KEY
+	select PSA_WANT_ALG_SHA_1
 	help
 	  Security 2 Command Class, version 1 (5046 clause 4.2.6), joining
-	  node side: S2 bootstrapping and singlecast message encapsulation.
+	  node side: S2 bootstrapping, singlecast message encapsulation and
+	  S2 Multicast reception, plus SmartStart and its QR code.
 	  The cryptography comes from the PSA Crypto API. Needs storage for
 	  the keys.
 

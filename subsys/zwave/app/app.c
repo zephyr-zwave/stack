@@ -235,6 +235,7 @@ static void on_event(struct zwave_nwk *n, enum zwave_nwk_event event)
 		zwave_store_lifeline();
 		zwave_store_s2();
 	} else if (event == ZWAVE_NWK_EVT_INCLUDED) {
+		zwave_ss_included();
 		zwave_s2_included();
 	}
 	if (event != ZWAVE_NWK_EVT_LEARN_TIMEOUT) {
@@ -274,6 +275,9 @@ int zwave_app_init(const struct device *radio, const struct zwave_app_info *info
 		return ret;
 	}
 
+	/* Initializing again: no SmartStart timer may still run. */
+	zwave_nwk_smart_start_stop(&nwk);
+
 	return zwave_nwk_init(&nwk, radio, &nif, &nwk_cb);
 }
 
@@ -291,7 +295,23 @@ int zwave_app_start(uint32_t home_id, uint8_t node_id)
 
 int zwave_app_learn_mode(bool on)
 {
+	if (on) {
+		zwave_ss_classic_learn();
+	}
 	return zwave_nwk_learn_mode(&nwk, on);
+}
+
+void zwave_app_leave(void)
+{
+	reset_ccs();
+	zwave_app_security_changed();
+	(void)zwave_nwk_start(&nwk, 0, 0);
+	zwave_store_lifeline();
+	zwave_store_nwk();
+	zwave_store_s2();
+	if (app_cb->event != NULL) {
+		app_cb->event(ZWAVE_NWK_EVT_EXCLUDED);
+	}
 }
 
 /** Device Reset Locally, run on the application work queue. */

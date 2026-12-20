@@ -9,6 +9,7 @@
 
 #include <zephyr/ztest.h>
 
+#include "app_internal.h"
 #include "s2_crypto.h"
 
 static void *setup(void)
@@ -127,4 +128,27 @@ ZTEST(zwave_s2_crypto, test_drbg)
 	zassert_mem_equal(a, b, sizeof(a));
 	zassert_ok(s2_drbg_generate(&x, c));
 	zassert_true(memcmp(a, c, sizeof(a)) != 0);
+}
+
+/** The Acme Light Dimmer example of 5044 clause 3.3.1. */
+ZTEST(zwave_s2_crypto, test_qr_code)
+{
+	static const uint8_t dsk[] = {0xC9, 0x45, 0x8A, 0x7F, 0xA1, 0xD0, 0x86, 0x8D,
+				      0x7A, 0x5B, 0x82, 0x9B, 0x52, 0xE6, 0x7E, 0xA9};
+	static const struct zwave_app_info acme = {
+		.generic = 0x11,
+		.specific = 0x01,
+		.installer_icon = 0x0601,
+		.manufacturer_id = 0xFFF0,
+		.product_type_id = 0x0064,
+		.product_id = 0x0003,
+		.fw_version = 0x02,
+		.fw_sub_version = 0x42,
+	};
+	static const char expected[] = "9001327820035152535455414243444531323334352122232425"
+				       "00100435301537022065520001000000300578";
+	char qr[ZWAVE_QR_CODE_LEN + 1];
+
+	zassert_equal(zwave_qr_encode(dsk, 0x03, &acme, qr, sizeof(qr)), ZWAVE_QR_CODE_LEN);
+	zassert_str_equal(qr, expected);
 }

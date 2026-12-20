@@ -83,6 +83,8 @@ int zwave_app_init(const struct device *radio, const struct zwave_app_info *info
 /**
  * @brief Start the node; see @ref zwave_nwk_start.
  *
+ * With CONFIG_ZWAVE_APP_S2 the caller computes the S2 public key: give it about 3 KB of stack.
+ *
  * @param home_id Stored HomeID, or 0 for a node in no network.
  * @param node_id Stored NodeID, or 0.
  * @return 0, or an error of @ref zwave_nwk_start.
@@ -95,6 +97,7 @@ int zwave_app_start(uint32_t home_id, uint8_t node_id);
  *
  * Needs CONFIG_ZWAVE_APP_SETTINGS. Call zwave_app_init(), then settings_load(), then this.
  * The node stores them again whenever they change.
+ * As @ref zwave_app_start, it needs about 3 KB of stack with CONFIG_ZWAVE_APP_S2.
  *
  * @return 0, or an error of @ref zwave_nwk_start.
  */
@@ -142,6 +145,30 @@ int zwave_app_reset_locally(void);
  * @retval -EAGAIN The node was not started yet.
  */
 int zwave_app_dsk(uint8_t dsk[ZWAVE_DSK_LEN]);
+
+/** Length of the QR code string (5044): 90 digits with ProductType and ProductID. */
+#define ZWAVE_QR_CODE_LEN 90
+
+/**
+ * @brief Enter SmartStart Learn Mode (5006 clause 4.5.4.3): a node in no network asks to be
+ *	  included by a controller that has its DSK, e.g. from its QR code; a node in a
+ *	  network says once that it is included. Classic learn mode stops it. If S2
+ *	  bootstrapping after a SmartStart inclusion fails, the node leaves the network
+ *	  (an @ref ZWAVE_NWK_EVT_EXCLUDED event) and returns to SmartStart Learn Mode.
+ *
+ * @return 0, or an error.
+ */
+int zwave_app_smart_start(void);
+
+/**
+ * @brief The SmartStart QR code string (5044): requested keys, DSK, ProductType and
+ *	  ProductID. Print it as a QR code, type Text, error correction L.
+ *
+ * @param buf Output, at least @ref ZWAVE_QR_CODE_LEN + 1 bytes.
+ * @param size Size of @p buf.
+ * @return Its length, or a negative errno.
+ */
+int zwave_app_qr_code(char *buf, size_t size);
 
 /**
  * @brief The node's network layer, e.g. for its HomeID and NodeID.

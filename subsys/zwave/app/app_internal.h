@@ -278,6 +278,37 @@ static inline int zwave_s2_start(void)
 }
 #endif
 
+/** Leave the network without telling anyone, as after a failed SmartStart inclusion. */
+void zwave_app_leave(void);
+
+#if defined(CONFIG_ZWAVE_APP_S2)
+/** Classic learn mode starts: SmartStart Learn Mode is over. */
+void zwave_ss_classic_learn(void);
+/** The node was included; by SmartStart if its Learn Mode was on. */
+void zwave_ss_included(void);
+/** S2 bootstrapping succeeded, failed or did not start. */
+void zwave_app_s2_result(bool ok);
+/**
+ * @brief Encode the QR code string (5044).
+ *
+ * @param dsk The DSK.
+ * @param keys Requested Keys.
+ * @param info ProductType and ProductID come from here.
+ * @param out Output, at least ZWAVE_QR_CODE_LEN + 1 bytes.
+ * @param size Size of @p out.
+ * @return The length, or a negative errno.
+ */
+int zwave_qr_encode(const uint8_t dsk[ZWAVE_DSK_LEN], uint8_t keys,
+		    const struct zwave_app_info *info, char *out, size_t size);
+#else
+static inline void zwave_ss_classic_learn(void)
+{
+}
+static inline void zwave_ss_included(void)
+{
+}
+#endif
+
 #if defined(CONFIG_ZWAVE_APP_S2)
 /** Store the Security 2 state. */
 void zwave_store_s2(void);
