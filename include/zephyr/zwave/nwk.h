@@ -124,6 +124,11 @@ struct zwave_nwk {
 	bool learning;
 	bool learn_answered;
 	bool learn_included;
+	bool smart_start;
+	bool smart_start_primed;
+	uint8_t smart_start_requests;
+	uint32_t nwi_home_id;
+	struct k_work_delayable smart_start_work;
 	struct k_work_delayable learn_timeout;
 	uint8_t mac_seq;
 	uint8_t complete_seq;
@@ -178,6 +183,29 @@ int zwave_nwk_start(struct zwave_nwk *nwk, uint32_t home_id, uint8_t node_id);
  * @return 0, or the error of sending the Node Information Frame.
  */
 int zwave_nwk_learn_mode(struct zwave_nwk *nwk, bool on);
+
+/**
+ * @brief Enter SmartStart Learn Mode (5006 clause 4.5.4.3).
+ *
+ * A node in no network sends SmartStart Prime and Inclusion Request Commands, in Inclusion
+ * Request Explore Frames on @p nwi_home_id, on the backoff schedule of 5006 Table 4.75, and
+ * accepts an Assign IDs Command on @p auth_home_id until included, until classic learn mode is
+ * entered or until @ref zwave_nwk_smart_start_stop. A node in a network sends one SmartStart
+ * Included Node Information Command instead.
+ *
+ * @param nwk The network layer; started.
+ * @param nwi_home_id NWI HomeID, from the DSK (5006 Figure 4.11).
+ * @param auth_home_id Auth HomeID, from the DSK (5006 Figure 4.12).
+ * @return 0, or the error of sending.
+ */
+int zwave_nwk_smart_start(struct zwave_nwk *nwk, uint32_t nwi_home_id, uint32_t auth_home_id);
+
+/**
+ * @brief Leave SmartStart Learn Mode.
+ *
+ * @param nwk The network layer.
+ */
+void zwave_nwk_smart_start_stop(struct zwave_nwk *nwk);
 
 /**
  * @brief Send an application frame to a node and wait for its acknowledgement.

@@ -43,6 +43,12 @@ enum zwave_protocol_cmd {
 	ZWAVE_CMD_ASSIGN_RETURN_ROUTE = 0x0C,
 	/** NOP Power. */
 	ZWAVE_CMD_NOP_POWER = 0x18,
+	/** SmartStart Included Node Information (5006 clause 4.3.2.33). */
+	ZWAVE_CMD_INCLUDED_NODE_INFO = 0x26,
+	/** SmartStart Prime (5006 clause 4.3.2.34). */
+	ZWAVE_CMD_SMART_START_PRIME = 0x27,
+	/** SmartStart Inclusion Request (5006 clause 4.3.2.35). */
+	ZWAVE_CMD_SMART_START_INCLUDE = 0x28,
 };
 
 /** A routing header (5006 Table 4.5, channel configurations 1 and 2). */

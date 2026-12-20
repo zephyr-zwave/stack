@@ -79,6 +79,35 @@ LOG_MODULE_REGISTER(zwave_nwk, CONFIG_ZWAVE_NWK_LOG_LEVEL);
 /** Highest MAC sequence number before wrapping to 1 (G.9959 clause 8.1.3.3.7). */
 #define MAC_SEQ_MAX 0xF
 
+/** Explore frame header: Version (5006 clause 4.2.3.1.1). */
+#define EXPLORE_VERSION          GENMASK(7, 5)
+/** Explore frame header: Command. */
+#define EXPLORE_CMD              GENMASK(4, 0)
+/** Explore frame header: TTL. */
+#define EXPLORE_TTL              GENMASK(7, 4)
+/** Explore frame header: Repeater Count. */
+#define EXPLORE_REPEATER_COUNT   GENMASK(3, 0)
+/** The Version a sender sets. */
+#define EXPLORE_VERSION_1        1
+/** Inclusion Request Explore Frame (5006 Table 4.15). */
+#define EXPLORE_INCLUSION_REQUEST 0x01
+/** nwkRecommendedSessionTxRandomInterval. */
+#define EXPLORE_TX_RANDOM_INTERVAL 250
+/** TTL of a new Explore Frame. */
+#define EXPLORE_NEW_TTL          4
+/** General Explore Frame header length (5006 Table 4.14). */
+#define EXPLORE_HDR_LEN          8
+/** Inclusion Request Explore Frame: Network HomeID, 0 from the sender. */
+#define EXPLORE_HOME_ID_LEN      4
+/** nwkSmartStartInclusionRequestDuration. */
+#define SMART_START_GAP          K_SECONDS(4)
+/** Backoff after the first SmartStart request, upper bound in seconds (5006 Table 4.75). */
+#define SMART_START_FIRST_MAX_S  16
+/** From the 8th request: 512 s, also as aNwkSmartStartMaxInclusionRequestInterval (4 * 128 s). */
+#define SMART_START_MAX_S        512
+/** Requests after which the backoff stops growing. */
+#define SMART_START_GROWING      7
+
 /** Thread of every network layer instance. */
 static struct k_work_q nwk_workq;
 K_THREAD_STACK_DEFINE(nwk_stack, CONFIG_ZWAVE_NWK_THREAD_STACK_SIZE);
@@ -169,6 +198,105 @@ static int send_nif(struct zwave_nwk *nwk, uint8_t dst, bool ack, enum zwave_rad
 	}
 
 	return send_direct(nwk, dst, buf, len, ack, rate);
+}
+
+/**
+ * @brief Send a DLPDU in an Inclusion Request Explore Frame to broadcast (5006 clause 4.2.3.3).
+ *
+ * @param nwk The network layer.
+ * @param home_id HomeID of the MPDU, or 0 for the node's.
+ * @param dl The DLPDU.
+ * @param len Its length.
+ */
+static int send_inclusion_request(struct zwave_nwk *nwk, uint32_t home_id, const uint8_t *dl,
+				  uint8_t len)
+{
+	uint8_t buf[ZWAVE_RADIO_MAX_FRAME_SIZE] = {
+		FIELD_PREP(EXPLORE_VERSION, EXPLORE_VERSION_1) |
+			FIELD_PREP(EXPLORE_CMD, EXPLORE_INCLUSION_REQUEST),
+		0, /* Outgoing, not source routed, no stop. */
+		EXPLORE_TX_RANDOM_INTERVAL,
+		/* No repeater yet; each one adds itself (5006 clause 4.2.3.1.4). */
+		FIELD_PREP(EXPLORE_TTL, EXPLORE_NEW_TTL) | FIELD_PREP(EXPLORE_REPEATER_COUNT, 0),
+	};
+	const uint8_t off = EXPLORE_HDR_LEN + EXPLORE_HOME_ID_LEN;
+
+	if (len > sizeof(buf) - off) {
+		return -ENOMEM;
+	}
+	memcpy(&buf[off], dl, len);
+
+	const struct zwave_mac_tx tx = {
+		.dst = ZWAVE_NODE_ID_BROADCAST,
+		.seq = next_seq(nwk),
+		.explore = true,
+		.home_id = home_id,
+		.channel = channel_for(nwk, DEFAULT_RATE),
+		.rate = DEFAULT_RATE,
+		.payload = buf,
+		.payload_len = off + len,
+	};
+
+	return zwave_mac_send(&nwk->mac, &tx);
+}
+
+/** SmartStart Prime or Inclusion Request: the NIF fields with another command. */
+static int send_smart_start(struct zwave_nwk *nwk, uint8_t cmd)
+{
+	uint8_t buf[ZWAVE_RADIO_MAX_FRAME_SIZE];
+	int len = zwave_nwk_nif_encode(nwk->info, buf, sizeof(buf));
+
+	if (len < 0) {
+		return len;
+	}
+	buf[DL_CMD] = cmd;
+
+	return send_inclusion_request(nwk, nwk->nwi_home_id, buf, len);
+}
+
+/** Seconds before SmartStart request @p n + 1 (5006 Table 4.75). */
+static uint32_t smart_start_backoff(uint8_t n)
+{
+	uint32_t lo;
+
+	if (n <= 1) {
+		return sys_rand32_get() % (SMART_START_FIRST_MAX_S + 1);
+	}
+	if (n >= SMART_START_GROWING) {
+		return SMART_START_MAX_S;
+	}
+	/* Request 3 waits 16..32 s, each later one twice as long. */
+	lo = SMART_START_FIRST_MAX_S << (n - 2);
+
+	return lo + sys_rand32_get() % (lo + 1);
+}
+
+/** SmartStart timer: Prime, then the Inclusion Request 4 s later, then back off. */
+static void smart_start_fn(struct k_work *work)
+{
+	struct k_work_delayable *dwork = k_work_delayable_from_work(work);
+	struct zwave_nwk *nwk = CONTAINER_OF(dwork, struct zwave_nwk, smart_start_work);
+	int ret;
+
+	if (!nwk->smart_start) {
+		return;
+	}
+	if (!nwk->smart_start_primed) {
+		ret = send_smart_start(nwk, ZWAVE_CMD_SMART_START_PRIME);
+		nwk->smart_start_primed = true;
+		k_work_reschedule_for_queue(&nwk_workq, dwork, SMART_START_GAP);
+	} else {
+		ret = send_smart_start(nwk, ZWAVE_CMD_SMART_START_INCLUDE);
+		nwk->smart_start_primed = false;
+		if (nwk->smart_start_requests < UINT8_MAX) {
+			nwk->smart_start_requests++;
+		}
+		k_work_reschedule_for_queue(&nwk_workq, dwork,
+					    K_SECONDS(smart_start_backoff(nwk->smart_start_requests)));
+	}
+	if (ret != 0) {
+		LOG_WRN("SmartStart request failed: %d", ret);
+	}
 }
 
 /** Leave learn mode and report @p event, if any. */
@@ -368,7 +496,7 @@ static void handle_dlpdu(struct zwave_nwk *nwk, const struct zwave_mac_frame *f,
 	/* Network commands sent singlecast only are ignored when received otherwise. */
 	switch (p[DL_CMD]) {
 	case ZWAVE_CMD_TRANSFER_PRESENTATION:
-		if (nwk->learning && !nwk->learn_answered && len > DL_PARAM &&
+		if (nwk->learning && !nwk->smart_start && !nwk->learn_answered && len > DL_PARAM &&
 		    (p[DL_PARAM] & (nwk->node_id ? TP_OPT_EXCLUDE : TP_OPT_INCLUDE))) {
 			/* A joining node asks for no MAC ACK (5006 clause 4.5.4.1). */
 			nwk->learn_answered = true;
@@ -385,6 +513,9 @@ static void handle_dlpdu(struct zwave_nwk *nwk, const struct zwave_mac_frame *f,
 				leave_network(nwk);
 				learn_end(nwk, ZWAVE_NWK_EVT_EXCLUDED);
 			} else {
+				/* A SmartStart inclusion ends the requests. */
+				nwk->smart_start = false;
+				k_work_cancel_delayable(&nwk->smart_start_work);
 				set_address(nwk, home, node);
 				nwk->learn_included = true;
 			}
@@ -513,6 +644,10 @@ static void rx_work_fn(struct k_work *work)
 		if (f->src <= ZWAVE_NODE_ID_MAX) {
 			nwk->last_rate[f->src] = f->rate + 1;
 		}
+		/* shortcut: Explore Frames are neither answered nor repeated. */
+		if (f->header_type == ZWAVE_MAC_HDR_EXPLORE) {
+			continue;
+		}
 		if (f->routed) {
 			handle_routed(nwk, f);
 			continue;
@@ -575,6 +710,7 @@ int zwave_nwk_init(struct zwave_nwk *nwk, const struct device *radio,
 		    ARRAY_SIZE(nwk->rxq_buf));
 	k_work_init(&nwk->rx_work, rx_work_fn);
 	k_work_init_delayable(&nwk->learn_timeout, learn_timeout_fn);
+	k_work_init_delayable(&nwk->smart_start_work, smart_start_fn);
 
 	return zwave_mac_init(&nwk->mac, radio, mac_rx, nwk);
 }
@@ -592,6 +728,10 @@ int zwave_nwk_start(struct zwave_nwk *nwk, uint32_t home_id, uint8_t node_id)
 
 int zwave_nwk_learn_mode(struct zwave_nwk *nwk, bool on)
 {
+	if (nwk->smart_start) {
+		/* Classic learn mode stops the SmartStart requests (5006 clause 4.5.4.3.2). */
+		zwave_nwk_smart_start_stop(nwk);
+	}
 	if (!on) {
 		if (nwk->learning) {
 			learn_end(nwk, -1);
@@ -738,4 +878,43 @@ void zwave_nwk_set_routes(struct zwave_nwk *nwk, const struct zwave_nwk_routes *
 	memcpy(nwk->route_dst, routes->dst, sizeof(nwk->route_dst));
 	memcpy(nwk->routes, routes->route, sizeof(nwk->routes));
 	k_mutex_unlock(&nwk->lock);
+}
+
+int zwave_nwk_smart_start(struct zwave_nwk *nwk, uint32_t nwi_home_id, uint32_t auth_home_id)
+{
+	if (nwk->node_id != ZWAVE_NODE_ID_UNINIT) {
+		/* Already in a network: say so once (5006 clause 4.5.4.3.3). */
+		uint8_t info[DL_PARAM + sizeof(uint32_t)] = {ZWAVE_CC_PROTOCOL,
+							     ZWAVE_CMD_INCLUDED_NODE_INFO};
+
+		sys_put_be32(nwi_home_id, &info[DL_PARAM]);
+		return send_inclusion_request(nwk, 0, info, sizeof(info));
+	}
+
+	k_work_cancel_delayable(&nwk->learn_timeout);
+	nwk->nwi_home_id = nwi_home_id;
+	nwk->smart_start_primed = false;
+	nwk->smart_start_requests = 0;
+	nwk->learn_included = false;
+	nwk->learning = true;
+	nwk->smart_start = true;
+	zwave_mac_set_promiscuous(&nwk->mac, false);
+	/* An Assign IDs Command comes on the Auth HomeID (5006 clause 4.3.2.35). */
+	set_address(nwk, auth_home_id, ZWAVE_NODE_ID_UNINIT);
+	k_work_reschedule_for_queue(&nwk_workq, &nwk->smart_start_work, K_NO_WAIT);
+
+	return 0;
+}
+
+void zwave_nwk_smart_start_stop(struct zwave_nwk *nwk)
+{
+	if (!nwk->smart_start) {
+		return;
+	}
+	nwk->smart_start = false;
+	k_work_cancel_delayable(&nwk->smart_start_work);
+	if (!nwk->learn_included) {
+		nwk->learning = false;
+		leave_network(nwk);
+	}
 }
