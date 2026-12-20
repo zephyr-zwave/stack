@@ -102,7 +102,7 @@ struct zwave_mac_tx {
 	const uint8_t *mcast_mask;
 	/** Sequence number, given by higher layers (G.9959 clause 8.1.3.3.7): 0x1..0xF. */
 	uint8_t seq;
-	/** Ask for an ACK; singlecast to a NodeID only. */
+	/** Ask for an ACK; singlecast to a NodeID (0 included) only. */
 	bool ack_req;
 	/** Transmit at low power and mark the frame so (TxOptions 0x04). */
 	bool low_power;
@@ -188,7 +188,9 @@ int zwave_mac_set_region(struct zwave_mac *mac, enum zwave_radio_region region);
 int zwave_mac_set_address(struct zwave_mac *mac, uint32_t home_id, uint8_t node_id);
 
 /**
- * @brief Set macPromiscuousMode (G.9959 Table 8-20): accept every frame, ACK none.
+ * @brief Set macPromiscuousMode (G.9959 Table 8-20): accept every frame.
+ *
+ * Frames addressed to this node on its HomeID are still acknowledged.
  *
  * @param mac The MAC.
  * @param on Whether to accept every frame.

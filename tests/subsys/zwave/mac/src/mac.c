@@ -316,7 +316,7 @@ ZTEST(zwave_mac, test_filtering)
 	zassert_ok(send_a((struct zwave_mac_tx){.dst = NODE_NONE}));
 	zassert_equal(b_rx_len, 0, "B took a frame for another node");
 
-	/* Promiscuous: everything goes up, nothing is acknowledged. */
+	/* Promiscuous: everything goes up; only frames for B on B's HomeID are acknowledged. */
 	zwave_mac_set_promiscuous(&mac_b, true);
 	c_log_len = 0;
 	zassert_ok(zwave_mac_set_address(&mac_a, OTHER_HOME_ID, NODE_A));
@@ -344,7 +344,6 @@ ZTEST(zwave_mac, test_bad_requests)
 			      .dst = NODE_B, .payload = big, .payload_len = sizeof(big)}),
 		      -EMSGSIZE);
 	zassert_equal(send_a((struct zwave_mac_tx){.dst = NODE_B, .seq = 0x10}), -EINVAL);
-	zassert_equal(send_a((struct zwave_mac_tx){.dst = ZWAVE_NODE_ID_UNINIT}), -EINVAL);
 	zassert_equal(zwave_mac_send(&mac_a, &(struct zwave_mac_tx){.dst = NODE_B,
 								    .seq = SEQ,
 								    .channel = 0,
@@ -355,6 +354,30 @@ ZTEST(zwave_mac, test_bad_requests)
 	zassert_ok(zwave_mac_stop(&mac_a));
 	zassert_equal(send_a((struct zwave_mac_tx){.dst = NODE_B}), -ENETDOWN);
 	zassert_equal(zwave_mac_set_region(&mac_a, ZWAVE_RADIO_REGION_JP), -ENOTSUP);
+}
+
+/** 5006 Figure 4.21: a node with NodeID 0 acknowledges a frame to NodeID 0, also promiscuous. */
+ZTEST(zwave_mac, test_node_id_0)
+{
+	zassert_ok(zwave_mac_set_address(&mac_b, HOME_ID, ZWAVE_NODE_ID_UNINIT));
+	zwave_mac_set_promiscuous(&mac_b, true);
+	zassert_ok(send_a((struct zwave_mac_tx){.dst = ZWAVE_NODE_ID_UNINIT, .ack_req = true}));
+	zassert_equal(b_rx_len, 1);
+	zassert_equal(c_log_len, 2, "data and ACK, got %zu frames", c_log_len);
+	zassert_equal(c_log[1].f.src, ZWAVE_NODE_ID_UNINIT);
+}
+
+/** G.9959 8.1.3.3.5: routed MPDUs on B's HomeID reach B's network layer whatever their Dst. */
+ZTEST(zwave_mac, test_routed_up)
+{
+	zassert_ok(send_a((struct zwave_mac_tx){.dst = NODE_NONE, .routed = true}));
+	zassert_equal(b_rx_len, 1);
+	zassert_true(b_rx[0].routed);
+	zassert_equal(c_log_len, 1, "B acknowledged a routed frame for another node");
+
+	zassert_ok(zwave_mac_set_address(&mac_a, OTHER_HOME_ID, NODE_A));
+	zassert_ok(send_a((struct zwave_mac_tx){.dst = NODE_NONE, .routed = true}));
+	zassert_equal(b_rx_len, 1, "B took a routed frame of another domain");
 }
 
 ZTEST_SUITE(zwave_mac, NULL, NULL, before, NULL, NULL);

@@ -163,22 +163,26 @@ static void radio_rx(const struct device *dev, const struct zwave_radio_rx_frame
 		k_sem_give(&mac->ack_sem);
 	}
 
-	if (!mac->promiscuous) {
-		if (f.header_type == ZWAVE_MAC_HDR_ACK || f.home_id != mac->home_id) {
-			return;
-		}
-		if (f.header_type == ZWAVE_MAC_HDR_MULTICAST) {
-			for_us = zwave_mac_mcast_has(&f, mac->node_id);
-		} else {
-			for_us = f.dst == mac->node_id || f.dst == ZWAVE_NODE_ID_BROADCAST;
-		}
-		if (!for_us) {
-			return;
-		}
-		if (f.header_type == ZWAVE_MAC_HDR_SINGLECAST && f.ack_req &&
-		    f.dst == mac->node_id && mac->node_id != ZWAVE_NODE_ID_UNINIT) {
-			send_ack(mac, &f);
-		}
+	if (f.header_type == ZWAVE_MAC_HDR_MULTICAST) {
+		for_us = zwave_mac_mcast_has(&f, mac->node_id);
+	} else {
+		for_us = f.dst == mac->node_id || f.dst == ZWAVE_NODE_ID_BROADCAST;
+	}
+	for_us = for_us && f.home_id == mac->home_id && f.header_type != ZWAVE_MAC_HDR_ACK;
+
+	/*
+	 * Acknowledge what is addressed to this node, also in promiscuous mode and with NodeID 0:
+	 * a node in learn mode listens to every HomeID yet acknowledges its Assign IDs Command.
+	 */
+	if (for_us && f.header_type == ZWAVE_MAC_HDR_SINGLECAST && f.ack_req &&
+	    f.dst == mac->node_id) {
+		send_ack(mac, &f);
+	}
+
+	/* Routed MPDUs go up for the network layer to repeat (G.9959 clause 8.1.3.3.5). */
+	if (!mac->promiscuous && !for_us &&
+	    !(f.routed && f.home_id == mac->home_id && f.header_type != ZWAVE_MAC_HDR_ACK)) {
+		return;
 	}
 
 	if (mac->cb != NULL) {
@@ -305,8 +309,8 @@ int zwave_mac_send(struct zwave_mac *mac, const struct zwave_mac_tx *tx)
 		.payload_len = tx->payload_len,
 	};
 	uint8_t psdu[ZWAVE_RADIO_MAX_FRAME_SIZE];
-	bool to_node = tx->mcast_mask == NULL && tx->dst != ZWAVE_NODE_ID_UNINIT &&
-		       tx->dst <= ZWAVE_NODE_ID_MAX;
+	/* NodeID 0 is a node in learn mode, addressed during inclusion (5006 Figure 4.21). */
+	bool to_node = tx->mcast_mask == NULL && tx->dst <= ZWAVE_NODE_ID_MAX;
 	int len;
 	int ret;
 
