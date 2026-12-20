@@ -206,6 +206,7 @@ static enum zwave_cc_status assoc_handle(const struct zwave_cc_ctx *ctx, const u
 			add((struct zwave_assoc_dest){.node = data[i], .ep = data[i + 1],
 						      .ep_dest = true});
 		}
+		zwave_store_lifeline();
 		return ZWAVE_CC_SUCCESS;
 	case ASSOCIATION_GET: {
 		uint8_t buf[6 + 3 * CONFIG_ZWAVE_APP_LIFELINE_NODES];
@@ -235,6 +236,7 @@ static enum zwave_cc_status assoc_handle(const struct zwave_cc_ctx *ctx, const u
 							  .ep_dest = true},
 			       true);
 		}
+		zwave_store_lifeline();
 		return ZWAVE_CC_SUCCESS;
 	}
 	case ASSOCIATION_GROUPINGS_GET: {
@@ -307,6 +309,12 @@ static enum zwave_cc_status agi_handle(const struct zwave_cc_ctx *ctx, const uin
 	zwave_cc_reply(ctx, buf, n);
 
 	return ZWAVE_CC_SUCCESS;
+}
+
+void zwave_assoc_restore(const struct zwave_assoc_dest *d, size_t n)
+{
+	ndests = MIN(n, ARRAY_SIZE(dests));
+	memcpy(dests, d, ndests * sizeof(*d));
 }
 
 static void reset(void)

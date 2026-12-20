@@ -30,6 +30,15 @@ config ZWAVE_APP_LIFELINE_NODES
 	  Destinations the Lifeline association group holds. Z-Wave Plus v2
 	  recommends 5 (5046 clause 7.2.6.3.1).
 
+config ZWAVE_APP_SETTINGS
+	bool "Keep the network state and Lifeline across reboots"
+	default y
+	depends on SETTINGS
+	help
+	  Store the HomeID, NodeID, return routes and Lifeline destinations
+	  with the settings subsystem. Call settings_load() after
+	  zwave_app_init(), then zwave_app_resume().
+
 module = ZWAVE_APP
 module-str = Z-Wave application layer
 source "subsys/logging/Kconfig.template.log_config"

@@ -172,4 +172,32 @@ const struct zwave_assoc_dest *zwave_assoc_lifeline(size_t *n);
  */
 int zwave_assoc_send(const struct zwave_assoc_dest *d, const uint8_t *data, uint8_t len);
 
+/**
+ * @brief Replace the Lifeline destinations, e.g. with stored ones.
+ *
+ * @param d The destinations.
+ * @param n Their number; extra ones are dropped.
+ */
+void zwave_assoc_restore(const struct zwave_assoc_dest *d, size_t n);
+
+#if defined(CONFIG_ZWAVE_APP_SETTINGS)
+/** Initialize the settings subsystem. */
+int zwave_store_init(void);
+/** Store the HomeID, NodeID and return routes. */
+void zwave_store_nwk(void);
+/** Store the Lifeline destinations. */
+void zwave_store_lifeline(void);
+#else
+static inline int zwave_store_init(void)
+{
+	return 0;
+}
+static inline void zwave_store_nwk(void)
+{
+}
+static inline void zwave_store_lifeline(void)
+{
+}
+#endif
+
 #endif /* ZEPHYR_SUBSYS_ZWAVE_APP_APP_INTERNAL_H_ */

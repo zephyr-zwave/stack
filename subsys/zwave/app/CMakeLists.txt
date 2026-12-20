@@ -12,6 +12,7 @@ zephyr_library_sources(
   version.c
   zwave_plus_info.c
 )
+zephyr_library_sources_ifdef(CONFIG_ZWAVE_APP_SETTINGS storage.c)
 
 zephyr_linker_sources(SECTIONS iterables.ld)
 zephyr_iterable_section(NAME zwave_cc KVMA RAM_REGION GROUP RODATA_REGION)

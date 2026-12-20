@@ -13,6 +13,7 @@
 
 #include <string.h>
 #include <zephyr/kernel.h>
+#include <zephyr/settings/settings.h>
 #include <zephyr/ztest.h>
 #include <zephyr/sys/byteorder.h>
 #include <zephyr/sys/crc.h>
@@ -649,4 +650,82 @@ ZTEST(zwave_app, test_transport_service_send)
 	zassert_ok(zwave_cc_send(CTL, datagram, sizeof(datagram)), "gave up after one retry");
 	k_sleep(SETTLE);
 	CTL_SEND(0x55, 0xE8, (sid + 1) << 4);
+}
+
+/** What the node under test has in flash. */
+struct stored {
+	/** HomeID, then NodeID. */
+	uint8_t id[5];
+	/** Bytes of Lifeline destinations. */
+	size_t lifeline_len;
+};
+
+static int read_stored(const char *key, size_t len, settings_read_cb read_cb, void *cb_arg,
+		       void *param)
+{
+	struct stored *s = param;
+
+	if (settings_name_steq(key, "id", NULL) && len == sizeof(s->id)) {
+		zassert_equal(read_cb(cb_arg, s->id, len), len);
+	} else if (settings_name_steq(key, "lifeline", NULL)) {
+		s->lifeline_len = len;
+	}
+
+	return 0;
+}
+
+/** Read what the node under test has in flash. */
+static struct stored flash_contents(void)
+{
+	struct stored s = {0};
+
+	zassert_ok(settings_load_subtree_direct("zwave", read_stored, &s));
+
+	return s;
+}
+
+/** Reboot the node under test: initialize it again and resume from storage. */
+static void reboot(void)
+{
+	zwave_radio_stop(radio_b);
+	k_sleep(SETTLE);
+	zassert_ok(zwave_app_init(radio_b, &info, &cb));
+	zassert_ok(settings_load());
+	zassert_ok(zwave_app_resume());
+}
+
+/** HomeID, NodeID, return routes and Lifeline survive a reboot; a reset forgets them. */
+ZTEST(zwave_app, test_storage)
+{
+	const struct zwave_nwk_route *r;
+	struct stored s;
+
+	CTL_SEND(0x85, 0x01, 0x01, CTL);
+	/* Assign Return Route to the controller through the other node (5006 4.3.2.12.3). */
+	CTL_SEND(0x01, 0x0C, CTL, 0x01, OTHER, 0, 0, 0, 0x10);
+	s = flash_contents();
+	zassert_equal(sys_get_le32(s.id), HOME_ID);
+	zassert_equal(s.id[4], DUT);
+	zassert_equal(s.lifeline_len, 3, "one destination");
+
+	reboot();
+	zassert_equal(zwave_nwk_home_id(zwave_app_nwk()), HOME_ID);
+	zassert_equal(zwave_nwk_node_id(zwave_app_nwk()), DUT);
+	r = zwave_nwk_return_route(zwave_app_nwk(), CTL, 0);
+	zassert_not_null(r);
+	zassert_equal(r->hops, 1);
+	zassert_equal(r->repeaters[0], OTHER);
+	CTL_SEND(0x85, 0x02, 0x01);
+	EXPECT(&ctl, 0x85, 0x03, 0x01, CONFIG_ZWAVE_APP_LIFELINE_NODES, 0x00, CTL);
+
+	zassert_ok(zwave_app_reset_locally());
+	s = flash_contents();
+	zassert_equal(s.id[4], 0);
+	zassert_equal(s.lifeline_len, 0);
+	reboot();
+	zassert_equal(zwave_nwk_node_id(zwave_app_nwk()), 0);
+	zassert_is_null(zwave_nwk_return_route(zwave_app_nwk(), CTL, 0));
+	zassert_ok(zwave_app_start(HOME_ID, DUT));
+	CTL_SEND(0x85, 0x02, 0x01);
+	EXPECT(&ctl, 0x85, 0x03, 0x01, CONFIG_ZWAVE_APP_LIFELINE_NODES, 0x00);
 }

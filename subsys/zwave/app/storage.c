@@ -1,0 +1,111 @@
+/*
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+/**
+ * @file
+ * @brief Keeps the HomeID, NodeID, return routes and Lifeline across reboots, in settings
+ *	  under "zwave/".
+ */
+
+#include <errno.h>
+#include <string.h>
+#include <zephyr/logging/log.h>
+#include <zephyr/settings/settings.h>
+
+#include "app_internal.h"
+
+LOG_MODULE_DECLARE(zwave_app, CONFIG_ZWAVE_APP_LOG_LEVEL);
+
+/** HomeID and NodeID, as stored. */
+struct stored_id {
+	uint32_t home_id;
+	uint8_t node_id;
+} __packed;
+
+/** What was last stored or loaded; zwave_app_resume() applies it. */
+static struct stored_id id;
+static struct zwave_nwk_routes routes;
+static struct zwave_assoc_dest lifeline[CONFIG_ZWAVE_APP_LIFELINE_NODES];
+static size_t lifeline_len;
+
+static int load(const char *key, size_t len, settings_read_cb read_cb, void *cb_arg)
+{
+	void *dst;
+	size_t size = len;
+	ssize_t ret;
+
+	if (settings_name_steq(key, "id", NULL)) {
+		dst = &id;
+		size = sizeof(id);
+	} else if (settings_name_steq(key, "routes", NULL)) {
+		dst = &routes;
+		size = sizeof(routes);
+	} else if (settings_name_steq(key, "lifeline", NULL)) {
+		dst = lifeline;
+		if (len > sizeof(lifeline) || len % sizeof(lifeline[0]) != 0) {
+			return -EINVAL;
+		}
+	} else {
+		return -ENOENT;
+	}
+	/* A size that differs comes from another build: ignored. */
+	if (len != size) {
+		return -EINVAL;
+	}
+	ret = read_cb(cb_arg, dst, size);
+	if (ret != size) {
+		memset(dst, 0, size);
+		return ret < 0 ? ret : -EIO;
+	}
+	if (dst == lifeline) {
+		lifeline_len = len / sizeof(lifeline[0]);
+	}
+
+	return 0;
+}
+
+SETTINGS_STATIC_HANDLER_DEFINE(zwave, "zwave", NULL, load, NULL, NULL);
+
+int zwave_store_init(void)
+{
+	return settings_subsys_init();
+}
+
+static void save(const char *key, const void *value, size_t len)
+{
+	int ret = settings_save_one(key, value, len);
+
+	if (ret != 0) {
+		LOG_ERR("storing %s failed: %d", key, ret);
+	}
+}
+
+void zwave_store_nwk(void)
+{
+	struct zwave_nwk *nwk = zwave_app_nwk();
+
+	id.home_id = zwave_nwk_home_id(nwk);
+	id.node_id = zwave_nwk_node_id(nwk);
+	zwave_nwk_get_routes(nwk, &routes);
+	save("zwave/id", &id, sizeof(id));
+	save("zwave/routes", &routes, sizeof(routes));
+}
+
+void zwave_store_lifeline(void)
+{
+	const struct zwave_assoc_dest *d = zwave_assoc_lifeline(&lifeline_len);
+
+	memcpy(lifeline, d, lifeline_len * sizeof(*d));
+	save("zwave/lifeline", lifeline, lifeline_len * sizeof(*d));
+}
+
+int zwave_app_resume(void)
+{
+	struct zwave_nwk *nwk = zwave_app_nwk();
+
+	zwave_assoc_restore(lifeline, lifeline_len);
+	zwave_nwk_set_routes(nwk, &routes);
+
+	return zwave_nwk_start(nwk, id.home_id, id.node_id);
+}

@@ -75,7 +75,7 @@ struct zwave_app_cb {
  * @param radio The radio.
  * @param info What the node is; must stay valid.
  * @param cb Callbacks; must stay valid.
- * @return 0, or an error of @ref zwave_nwk_init.
+ * @return 0, an error of settings_subsys_init(), or an error of @ref zwave_nwk_init.
  */
 int zwave_app_init(const struct device *radio, const struct zwave_app_info *info,
 		   const struct zwave_app_cb *cb);
@@ -88,6 +88,17 @@ int zwave_app_init(const struct device *radio, const struct zwave_app_info *info
  * @return 0, or an error of @ref zwave_nwk_start.
  */
 int zwave_app_start(uint32_t home_id, uint8_t node_id);
+
+/**
+ * @brief Start the node with the HomeID, NodeID, return routes and Lifeline that
+ *	  settings_load() found, or as a node in no network if none were stored.
+ *
+ * Needs CONFIG_ZWAVE_APP_SETTINGS. Call zwave_app_init(), then settings_load(), then this.
+ * The node stores them again whenever they change.
+ *
+ * @return 0, or an error of @ref zwave_nwk_start.
+ */
+int zwave_app_resume(void);
 
 /**
  * @brief Enter or leave learn mode; see @ref zwave_nwk_learn_mode.

@@ -200,6 +200,10 @@ static void on_event(struct zwave_nwk *n, enum zwave_nwk_event event)
 
 	if (event == ZWAVE_NWK_EVT_EXCLUDED) {
 		reset_ccs();
+		zwave_store_lifeline();
+	}
+	if (event != ZWAVE_NWK_EVT_LEARN_TIMEOUT) {
+		zwave_store_nwk();
 	}
 	if (app_cb->event != NULL) {
 		app_cb->event(event);
@@ -213,6 +217,7 @@ int zwave_app_init(const struct device *radio, const struct zwave_app_info *info
 {
 	static bool workq_started;
 	size_t n = 0;
+	int ret;
 
 	app_info = info;
 	app_cb = cb;
@@ -240,6 +245,10 @@ int zwave_app_init(const struct device *radio, const struct zwave_app_info *info
 		workq_started = true;
 	}
 	reset_ccs();
+	ret = zwave_store_init();
+	if (ret != 0) {
+		return ret;
+	}
 
 	return zwave_nwk_init(&nwk, radio, &nif, &nwk_cb);
 }
@@ -257,11 +266,15 @@ int zwave_app_learn_mode(bool on)
 int zwave_app_reset_locally(void)
 {
 	static const uint8_t notification[] = {ZWAVE_CC_DEVICE_RESET_LOCALLY, DRL_NOTIFICATION};
+	int ret;
 
 	if (zwave_nwk_node_id(&nwk) != 0) {
 		zwave_cc_lifeline_report(NULL, notification, sizeof(notification));
 	}
 	reset_ccs();
+	ret = zwave_nwk_start(&nwk, 0, 0);
+	zwave_store_lifeline();
+	zwave_store_nwk();
 
-	return zwave_nwk_start(&nwk, 0, 0);
+	return ret;
 }
