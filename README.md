@@ -34,3 +34,22 @@ zwave/tools/docker/run.sh west twister -p native_sim/native/64 -T zwave/tests -T
 ```
 
 On the boards, the `zwave_radio` and `zwave_mac` shell samples drive the radio and the MAC.
+
+## Interop with a Silicon Labs controller
+
+Silicon Labs' prebuilt NCP Serial API Controller is used as a black-box peer. It is in
+`demo-applications.zip` of the [simplicity_sdk](https://github.com/SiliconLabs/simplicity_sdk)
+release v2025.6.3:
+
+- `protocol/z-wave/demos/zwave_ncp_serial_api_controller/zwave_ncp_serial_api_controller-brd4205b-eu.hex`
+- `platform/bootloader/demos/bootloader-uart-xmodem-zwave-otw/bootloader-uart-xmodem-zwave-otw-brd4205b.s37`
+  (the controller starts at 0x08006000 and needs this bootloader)
+
+Flash both with J-Link (`JLinkExe -device EFR32ZG23BxxxF512 -if SWD -speed 4000`: `erase`,
+`loadfile` the bootloader renamed to `.srec`, `loadfile` the controller). Then, with
+`samples/zwave/shell` on the other board:
+
+```
+cd tools/zwave-js && npm install zwave-js
+node zwjs.mjs /dev/cu.usbmodem<controller> include     # on the node: zwave_nwk start; zwave_nwk learn on
+```
