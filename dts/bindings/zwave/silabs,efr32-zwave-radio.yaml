@@ -1,0 +1,6 @@
+# SPDX-License-Identifier: Apache-2.0
+
+description: |
+  Z-Wave radio of Silicon Labs EFR32 Series 2 SoCs, driven through RAIL.
+
+compatible: "silabs,efr32-zwave-radio"

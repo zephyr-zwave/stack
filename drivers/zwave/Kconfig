@@ -29,6 +29,30 @@ config ZWAVE_RADIO_SIM_RX_QUEUE_SIZE
 	default 4
 	depends on ZWAVE_RADIO_SIM
 
+config ZWAVE_RADIO_SILABS_EFR32
+	bool "Silicon Labs EFR32 Z-Wave radio"
+	default y
+	depends on DT_HAS_SILABS_EFR32_ZWAVE_RADIO_ENABLED
+	depends on ZEPHYR_HAL_SILABS_MODULE_BLOBS || BUILD_ONLY_NO_BLOBS
+	depends on SOC_VENDOR_SILABS_HAS_RADIO
+	select SOC_GECKO_USE_RAIL
+	help
+	  The Z-Wave radio of EFR32 Series 2 SoCs, through RAIL.
+
+if ZWAVE_RADIO_SILABS_EFR32
+
+config ZWAVE_RADIO_SILABS_EFR32_RX_QUEUE_SIZE
+	int "Received frames queued for the callback"
+	default 4
+
+config ZWAVE_RADIO_SILABS_EFR32_TX_POWER_DBM
+	int "Transmit power at start-up, in dBm"
+	default 0
+	help
+	  Low by default for bench work; zwave_radio_set_tx_power() changes it.
+
+endif # ZWAVE_RADIO_SILABS_EFR32
+
 config ZWAVE_RADIO_SHELL
 	bool "Z-Wave radio shell"
 	depends on SHELL
