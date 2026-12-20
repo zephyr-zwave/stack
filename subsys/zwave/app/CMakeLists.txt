@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: Apache-2.0
+
+zephyr_library()
+zephyr_library_sources(
+  app.c
+  association.c
+  binary_switch.c
+  indicator.c
+  manufacturer_specific.c
+  powerlevel.c
+  version.c
+  zwave_plus_info.c
+)
+
+zephyr_linker_sources(SECTIONS iterables.ld)
+zephyr_iterable_section(NAME zwave_cc KVMA RAM_REGION GROUP RODATA_REGION)

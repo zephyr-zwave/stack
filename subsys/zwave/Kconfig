@@ -11,5 +11,6 @@ if ZWAVE
 
 rsource "mac/Kconfig"
 rsource "nwk/Kconfig"
+rsource "app/Kconfig"
 
 endif # ZWAVE

@@ -1,0 +1,147 @@
+/*
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+/**
+ * @file
+ * @brief Definitions shared by the application layer's command class sources.
+ */
+
+#ifndef ZEPHYR_SUBSYS_ZWAVE_APP_APP_INTERNAL_H_
+#define ZEPHYR_SUBSYS_ZWAVE_APP_APP_INTERNAL_H_
+
+#include <stdbool.h>
+#include <stdint.h>
+#include <zephyr/kernel.h>
+#include <zephyr/sys/iterable_sections.h>
+#include <zephyr/zwave/app.h>
+
+/** Command Class identifiers (5046). */
+enum zwave_cc_id {
+	ZWAVE_CC_BASIC = 0x20,
+	ZWAVE_CC_SWITCH_BINARY = 0x25,
+	ZWAVE_CC_ASSOCIATION_GRP_INFO = 0x59,
+	ZWAVE_CC_DEVICE_RESET_LOCALLY = 0x5A,
+	ZWAVE_CC_ZWAVEPLUS_INFO = 0x5E,
+	ZWAVE_CC_MULTI_CHANNEL = 0x60,
+	ZWAVE_CC_SUPERVISION = 0x6C,
+	ZWAVE_CC_MANUFACTURER_SPECIFIC = 0x72,
+	ZWAVE_CC_POWERLEVEL = 0x73,
+	ZWAVE_CC_ASSOCIATION = 0x85,
+	ZWAVE_CC_VERSION = 0x86,
+	ZWAVE_CC_INDICATOR = 0x87,
+	ZWAVE_CC_MULTI_CHANNEL_ASSOCIATION = 0x8E,
+};
+
+/** Application status of a command, as Supervision reports it (5046 Table 4.35). */
+enum zwave_cc_status {
+	/** The command is not supported. */
+	ZWAVE_CC_NO_SUPPORT = 0x00,
+	/** Accepted, still being processed. */
+	ZWAVE_CC_WORKING = 0x01,
+	/** Accepted, but the result differs from what was asked. */
+	ZWAVE_CC_FAIL = 0x02,
+	/** Done. */
+	ZWAVE_CC_SUCCESS = 0xFF,
+};
+
+/** Where a command came from. */
+struct zwave_cc_ctx {
+	/** Source NodeID. */
+	uint8_t src;
+	/** Received by multicast or broadcast: no response may be returned. */
+	bool group;
+};
+
+/** A supported command class. */
+struct zwave_cc {
+	/** Command Class identifier. */
+	uint8_t cc;
+	/** Version supported. */
+	uint8_t version;
+	/** Whether it is advertised in the Node Information Frame. */
+	bool in_nif;
+	/** Command sent to the Lifeline (5032 registry), or 0. */
+	uint8_t lifeline_cmd;
+	/**
+	 * @brief Handle a command.
+	 *
+	 * @param ctx Where it came from.
+	 * @param data Command Class, Command and payload; at least 2 bytes.
+	 * @param len Length of @p data.
+	 * @return Its application status.
+	 */
+	enum zwave_cc_status (*handle)(const struct zwave_cc_ctx *ctx, const uint8_t *data,
+				       uint8_t len);
+	/** Return to factory default. Optional. */
+	void (*reset)(void);
+};
+
+/** Define a supported command class. */
+#define ZWAVE_CC_DEFINE(name, ...) STRUCT_SECTION_ITERABLE(zwave_cc, name) = {__VA_ARGS__}
+
+/** Work queue of the application layer, for jobs that send. */
+extern struct k_work_q zwave_app_workq;
+
+/** What the node is. */
+const struct zwave_app_info *zwave_app_get_info(void);
+
+/** The application callbacks. */
+const struct zwave_app_cb *zwave_app_get_cb(void);
+
+/**
+ * @brief Find a supported command class.
+ *
+ * @param cc Command Class identifier.
+ * @return It, or NULL.
+ */
+const struct zwave_cc *zwave_cc_find(uint8_t cc);
+
+/**
+ * @brief Return a response to the sender of a command; nothing if it came by multicast.
+ *
+ * @param ctx Where the command came from.
+ * @param data The response.
+ * @param len Its length.
+ */
+void zwave_cc_reply(const struct zwave_cc_ctx *ctx, const uint8_t *data, uint8_t len);
+
+/**
+ * @brief Report a state change to the Lifeline (5046 clause 7.2.6.3.2).
+ *
+ * @param ctx The command that caused the change, or NULL for a local change.
+ * @param data The report.
+ * @param len Its length.
+ */
+void zwave_cc_lifeline_report(const struct zwave_cc_ctx *ctx, const uint8_t *data, uint8_t len);
+
+/** An association destination. */
+struct zwave_assoc_dest {
+	/** NodeID. */
+	uint8_t node;
+	/** Bit Address and End Point; meaningful if @ref ep_dest. */
+	uint8_t ep;
+	/** Whether it is an End Point destination (Multi Channel Association). */
+	bool ep_dest;
+};
+
+/**
+ * @brief The Lifeline destinations.
+ *
+ * @param n Set to their number.
+ * @return The destinations.
+ */
+const struct zwave_assoc_dest *zwave_assoc_lifeline(size_t *n);
+
+/**
+ * @brief Send a command to an association destination, Multi Channel encapsulated for an
+ *	  End Point (5046 Table 3.136).
+ *
+ * @param d The destination.
+ * @param data The command.
+ * @param len Its length.
+ * @return The result of @ref zwave_nwk_send.
+ */
+int zwave_assoc_send(const struct zwave_assoc_dest *d, const uint8_t *data, uint8_t len);
+
+#endif /* ZEPHYR_SUBSYS_ZWAVE_APP_APP_INTERNAL_H_ */

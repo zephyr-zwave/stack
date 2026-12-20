@@ -2,3 +2,4 @@
 
 add_subdirectory_ifdef(CONFIG_ZWAVE_MAC mac)
 add_subdirectory_ifdef(CONFIG_ZWAVE_NWK nwk)
+add_subdirectory_ifdef(CONFIG_ZWAVE_APP app)

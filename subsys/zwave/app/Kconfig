@@ -1,0 +1,35 @@
+# SPDX-License-Identifier: Apache-2.0
+
+menuconfig ZWAVE_APP
+	bool "Z-Wave application layer (Z-Wave Plus v2 end node)"
+	depends on ZWAVE_NWK
+	select HWINFO
+	help
+	  The command classes of a Z-Wave Plus v2 Binary Switch: Z-Wave Plus
+	  Info, Version, Manufacturer Specific, Association, Multi Channel
+	  Association, Association Group Information, Supervision, Indicator,
+	  Powerlevel, Device Reset Locally, Basic and Binary Switch.
+
+if ZWAVE_APP
+
+config ZWAVE_APP_THREAD_STACK_SIZE
+	int "Application layer work queue stack size"
+	default 2048
+
+config ZWAVE_APP_THREAD_PRIORITY
+	int "Application layer work queue priority"
+	default 8
+
+config ZWAVE_APP_LIFELINE_NODES
+	int "Lifeline destinations"
+	default 5
+	range 1 32
+	help
+	  Destinations the Lifeline association group holds. Z-Wave Plus v2
+	  recommends 5 (5046 clause 7.2.6.3.1).
+
+module = ZWAVE_APP
+module-str = Z-Wave application layer
+source "subsys/logging/Kconfig.template.log_config"
+
+endif # ZWAVE_APP
