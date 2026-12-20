@@ -78,7 +78,7 @@ int zwave_assoc_send(const struct zwave_assoc_dest *d, const uint8_t *data, uint
 
 	/* Root Device to Root Device goes non-encapsulated (5046 Table 3.136). */
 	if (!d->ep_dest || d->ep == 0) {
-		return zwave_cc_send(d->node, data, len);
+		return zwave_cc_send(d->node, zwave_s2_highest(), data, len);
 	}
 	if (len > sizeof(buf) - MULTI_CHANNEL_HDR_LEN) {
 		return -EINVAL;
@@ -89,7 +89,7 @@ int zwave_assoc_send(const struct zwave_assoc_dest *d, const uint8_t *data, uint
 	buf[3] = d->ep;
 	memcpy(&buf[MULTI_CHANNEL_HDR_LEN], data, len);
 
-	return zwave_cc_send(d->node, buf, len + MULTI_CHANNEL_HDR_LEN);
+	return zwave_cc_send(d->node, zwave_s2_highest(), buf, len + MULTI_CHANNEL_HDR_LEN);
 }
 
 /** Whether two destinations are the same. */
@@ -279,7 +279,8 @@ static enum zwave_cc_status agi_handle(const struct zwave_cc_ctx *ctx, const uin
 	case AGI_INFO_GET:
 		buf[n++] = AGI_INFO_REPORT;
 		/* Same List Mode as asked, Dynamic Info 0, Group Count 1. */
-		buf[n++] = (len > 2 && (data[2] & AGI_LIST_MODE_GET) ? AGI_LIST_MODE_REPORT : 0) | 1;
+		buf[n++] = (len > 2 && (data[2] & AGI_LIST_MODE_GET) ? AGI_LIST_MODE_REPORT : 0) |
+			   1;
 		buf[n++] = LIFELINE_GROUP;
 		buf[n++] = 0; /* Mode */
 		buf[n++] = AGI_PROFILE_LIFELINE >> 8;

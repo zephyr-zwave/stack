@@ -14,6 +14,7 @@ if ZWAVE_NWK
 
 config ZWAVE_NWK_THREAD_STACK_SIZE
 	int "Network layer thread stack size"
+	default 4096 if ZWAVE_APP_S2
 	default 2048
 
 config ZWAVE_NWK_THREAD_PRIORITY

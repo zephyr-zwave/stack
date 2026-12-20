@@ -41,6 +41,11 @@ static int load(const char *key, size_t len, settings_read_cb read_cb, void *cb_
 	} else if (settings_name_steq(key, "routes", NULL)) {
 		dst = &routes;
 		size = sizeof(routes);
+#if defined(CONFIG_ZWAVE_APP_S2)
+	} else if (settings_name_steq(key, "s2", NULL)) {
+		dst = zwave_s2_stored();
+		size = sizeof(struct zwave_s2_stored);
+#endif
 	} else if (settings_name_steq(key, "lifeline", NULL)) {
 		dst = lifeline;
 		if (len > sizeof(lifeline) || len % sizeof(lifeline[0]) != 0) {
@@ -100,9 +105,22 @@ void zwave_store_lifeline(void)
 	save("zwave/lifeline", lifeline, lifeline_len * sizeof(*d));
 }
 
+#if defined(CONFIG_ZWAVE_APP_S2)
+void zwave_store_s2(void)
+{
+	save("zwave/s2", zwave_s2_stored(), sizeof(struct zwave_s2_stored));
+}
+#endif
+
 int zwave_app_resume(void)
 {
 	struct zwave_nwk *nwk = zwave_app_nwk();
+	int ret = zwave_s2_start();
+
+	if (ret != 0) {
+		return ret;
+	}
+	zwave_app_security_changed();
 
 	zwave_assoc_restore(lifeline, lifeline_len);
 	zwave_nwk_set_routes(nwk, &routes);

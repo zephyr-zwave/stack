@@ -80,9 +80,23 @@ static enum zwave_cc_status handle(const struct zwave_cc_ctx *ctx, const uint8_t
 	}
 }
 
+/** Report a local change from the application work queue, whose stack fits S2. */
+static void local_report(struct k_work *work)
+{
+	uint8_t buf[5];
+
+	ARG_UNUSED(work);
+
+	report(ZWAVE_CC_SWITCH_BINARY, buf);
+	zwave_cc_lifeline_report(NULL, buf, sizeof(buf));
+}
+
+static K_WORK_DEFINE(local_report_work, local_report);
+
 void zwave_app_switch_update(bool on)
 {
-	apply(NULL, on);
+	state = on;
+	k_work_submit_to_queue(&zwave_app_workq, &local_report_work);
 }
 
 bool zwave_app_switch_get(void)

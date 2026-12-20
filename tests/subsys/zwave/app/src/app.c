@@ -20,6 +20,7 @@
 #include <zephyr/zwave/app.h>
 
 #include "app_internal.h"
+#include "s2_crypto.h"
 
 /** HomeID of the network. */
 #define HOME_ID      0xC0FFEE01
@@ -205,10 +206,11 @@ static void before(void *fixture)
 
 ZTEST_SUITE(zwave_app, NULL, NULL, before, NULL, NULL);
 
-/** The NIF lists Z-Wave Plus Info first and leaves Basic out (5046 clauses 3.2.53.1.1, 2.2.14.1.1). */
+/** The NIF lists Z-Wave Plus Info first, Basic not (5046 clauses 3.2.53.1.1, 2.2.14.1.1). */
 ZTEST(zwave_app, test_nif)
 {
-	static const uint8_t must[] = {0x55, 0x6C, 0x85, 0x8E, 0x59, 0x72, 0x73, 0x86, 0x87, 0x25, 0x5A};
+	static const uint8_t must[] = {0x55, 0x9F, 0x6C, 0x85, 0x8E, 0x59,
+				       0x72, 0x73, 0x86, 0x87, 0x25, 0x5A};
 	const struct logged *l;
 
 	CTL_SEND(0x01, 0x02); /* Request Node Information Frame */
@@ -628,16 +630,16 @@ ZTEST(zwave_app, test_transport_service_send)
 
 	datagram_init();
 	ctl.log_len = 0;
-	zassert_ok(zwave_cc_send(CTL, datagram, sizeof(datagram)));
+	zassert_ok(zwave_cc_send(CTL, ZWAVE_SEC_NONE, datagram, sizeof(datagram)));
 	k_sleep(SETTLE);
 	check_sent(datagram, sizeof(datagram), &sid);
-	zassert_equal(zwave_cc_send(CTL, datagram, sizeof(datagram)), -EBUSY);
+	zassert_equal(zwave_cc_send(CTL, ZWAVE_SEC_NONE, datagram, sizeof(datagram)), -EBUSY);
 
 	CTL_SEND(0x55, 0xC8, sid << 4, 39);
 	zassert_equal(count(&ctl, (const uint8_t[]){0x55, 0xE0, sizeof(datagram), sid << 4, 39}, 5),
 		      1);
 	CTL_SEND(0x55, 0xE8, sid << 4);
-	zassert_ok(zwave_cc_send(CTL, datagram, sizeof(datagram)));
+	zassert_ok(zwave_cc_send(CTL, ZWAVE_SEC_NONE, datagram, sizeof(datagram)));
 	k_sleep(SETTLE);
 	check_sent(datagram, sizeof(datagram), &sid);
 
@@ -646,8 +648,9 @@ ZTEST(zwave_app, test_transport_service_send)
 	zassert_equal(count(&ctl, (const uint8_t[]){0x55, 0xE0, sizeof(datagram), sid << 4, 78}, 5),
 		      1);
 	k_sleep(TS_TX_WAIT);
-	zassert_ok(zwave_cc_send(CTL, datagram, 10), "short commands go unsegmented");
-	zassert_ok(zwave_cc_send(CTL, datagram, sizeof(datagram)), "gave up after one retry");
+	zassert_ok(zwave_cc_send(CTL, ZWAVE_SEC_NONE, datagram, 10), "short ones unsegmented");
+	zassert_ok(zwave_cc_send(CTL, ZWAVE_SEC_NONE, datagram, sizeof(datagram)),
+		   "did not give up after one retry");
 	k_sleep(SETTLE);
 	CTL_SEND(0x55, 0xE8, (sid + 1) << 4);
 }
@@ -728,4 +731,265 @@ ZTEST(zwave_app, test_storage)
 	zassert_ok(zwave_app_start(HOME_ID, DUT));
 	CTL_SEND(0x85, 0x02, 0x01);
 	EXPECT(&ctl, 0x85, 0x03, 0x01, CONFIG_ZWAVE_APP_LIFELINE_NODES, 0x00);
+}
+
+/** The controller's side of Security 2, scripted on the bare MAC. */
+static struct {
+	/** Keys by enum zwave_sec. */
+	struct s2_keys keys[ZWAVE_SEC_TEMP + 1];
+	/** The SPAN shared with the node under test. */
+	struct s2_drbg span;
+	/** Its Security Class, or ZWAVE_SEC_NONE for none. */
+	uint8_t span_sec;
+	/** Our REI, last given in a Nonce Report. */
+	uint8_t rei[S2_EI_LEN];
+	uint8_t seq;
+} cs;
+
+/** A network key for S2 Unauthenticated. */
+static const uint8_t net_key[S2_KEY_LEN] = {0x10, 0x21, 0x32, 0x43, 0x54, 0x65, 0x76, 0x87,
+					    0x98, 0xA9, 0xBA, 0xCB, 0xDC, 0xED, 0xFE, 0x0F};
+
+static size_t cs_aad(uint8_t *aad, uint8_t src, uint8_t dst, const uint8_t *f, uint8_t len,
+		     uint8_t hdr)
+{
+	aad[0] = src;
+	aad[1] = dst;
+	sys_put_be32(HOME_ID, &aad[2]);
+	sys_put_be16(len, &aad[6]);
+	aad[8] = f[2];
+	aad[9] = f[3];
+	memcpy(&aad[10], &f[4], hdr - 4);
+
+	return 10 + hdr - 4;
+}
+
+/** Answer the node's Nonce Get with a fresh REI; our SPAN is then gone. */
+static void cs_nonce_report(void)
+{
+	uint8_t rsp[4 + S2_EI_LEN] = {0x9F, 0x02, ++cs.seq, 0x01};
+
+	for (size_t i = 0; i < S2_EI_LEN; i++) {
+		cs.rei[i] = cs.seq + i;
+	}
+	memcpy(&rsp[4], cs.rei, S2_EI_LEN);
+	cs.span_sec = ZWAVE_SEC_NONE;
+	send_from(&ctl, DUT, rsp, sizeof(rsp));
+}
+
+/**
+ * @brief Decrypt the node's Message Encapsulation in the controller's log.
+ *
+ * @param sec Security Class expected.
+ * @param out Plaintext.
+ * @return Plaintext length.
+ */
+static size_t cs_decrypt(uint8_t sec, uint8_t *out)
+{
+	const struct logged *l = find(&ctl, (const uint8_t[]){0x9F, 0x03}, 2);
+	uint8_t aad[64], nonce[S2_KEY_LEN];
+	uint8_t hdr = 4;
+	size_t aad_len;
+
+	zassert_not_null(l, "no S2 frame");
+	if (l->data[3] & 0x01) {
+		uint8_t mei[S2_SEED_LEN];
+
+		zassert_equal(l->data[4], 18, "not a SPAN Extension");
+		zassert_ok(s2_mei(&l->data[6], cs.rei, mei));
+		zassert_ok(s2_drbg_init(&cs.span, mei, cs.keys[sec].pers));
+		cs.span_sec = sec;
+		hdr += 18;
+	}
+	zassert_equal(cs.span_sec, sec, "no SPAN for this class");
+	aad_len = cs_aad(aad, DUT, CTL, l->data, l->len, hdr);
+	zassert_ok(s2_drbg_generate(&cs.span, nonce));
+	zassert_ok(s2_ccm_decrypt(cs.keys[sec].ccm, nonce, aad, aad_len, &l->data[hdr],
+				  l->len - hdr, out), "not authentic");
+
+	return l->len - hdr - S2_TAG_LEN;
+}
+
+/** Assert the node's last S2 frame to the controller decrypts to these bytes. */
+#define CS_EXPECT(sec, ...)                                                                    \
+	do {                                                                                   \
+		const uint8_t exp_[] = {__VA_ARGS__};                                          \
+		uint8_t pt_[ZWAVE_RADIO_MAX_FRAME_SIZE];                                       \
+		zassert_equal(cs_decrypt(sec, pt_), sizeof(exp_));                             \
+		zassert_mem_equal(pt_, exp_, sizeof(exp_));                                    \
+	} while (0)
+
+/** Send a command from the controller, S2 encapsulated; get a nonce first if needed. */
+static void cs_send(uint8_t sec, const uint8_t *cmd, uint8_t len)
+{
+	uint8_t f[ZWAVE_RADIO_MAX_FRAME_SIZE] = {0x9F, 0x03};
+	uint8_t aad[64], nonce[S2_KEY_LEN];
+	uint8_t n = 4;
+
+	if (cs.span_sec != sec) {
+		const uint8_t get[] = {0x9F, 0x01, ++cs.seq};
+		static const uint8_t sei[S2_EI_LEN] = {0x5E, 0x15};
+		uint8_t mei[S2_SEED_LEN];
+		const struct logged *l;
+
+		send_from(&ctl, DUT, get, sizeof(get));
+		l = find(&ctl, (const uint8_t[]){0x9F, 0x02}, 2);
+		zassert_not_null(l, "no Nonce Report");
+		zassert_equal(l->data[3], 0x01, "no SOS");
+		zassert_ok(s2_mei(sei, &l->data[4], mei));
+		zassert_ok(s2_drbg_init(&cs.span, mei, cs.keys[sec].pers));
+		cs.span_sec = sec;
+		f[3] = 0x01;
+		f[n++] = 18;
+		f[n++] = 0x41;
+		memcpy(&f[n], sei, S2_EI_LEN);
+		n += S2_EI_LEN;
+	}
+	f[2] = ++cs.seq;
+	memcpy(&f[n], cmd, len);
+	zassert_ok(s2_drbg_generate(&cs.span, nonce));
+	zassert_ok(s2_ccm_encrypt(cs.keys[sec].ccm, nonce, aad,
+				  cs_aad(aad, CTL, DUT, f, n + len + S2_TAG_LEN, n), &f[n], len));
+	send_from(&ctl, DUT, f, n + len + S2_TAG_LEN);
+}
+
+#define CS_SEND(sec, ...)                                                                      \
+	do {                                                                                   \
+		const uint8_t cmd_[] = {__VA_ARGS__};                                          \
+		cs_send(sec, cmd_, sizeof(cmd_));                                              \
+	} while (0)
+
+/** Bootstrap the node with S2 Unauthenticated, as the including controller (5046 Figure 4.19). */
+static void s2_bootstrap(void)
+{
+	uint8_t priv_a[S2_X25519_LEN], pub_a[S2_X25519_LEN], pub_b[S2_X25519_LEN];
+	uint8_t shared[S2_X25519_LEN], dsk[ZWAVE_DSK_LEN];
+	uint8_t pkr[3 + S2_X25519_LEN] = {0x9F, 0x08, 0x01};
+	const struct logged *l;
+
+	memset(&cs, 0, sizeof(cs));
+	zassert_ok(s2_network_key_expand(net_key, &cs.keys[ZWAVE_SEC_S2_UNAUTH]));
+	zwave_s2_included();
+
+	CTL_SEND(0x9F, 0x04); /* KEX Get */
+	EXPECT(&ctl, 0x9F, 0x05, 0x00, 0x02, 0x01, 0x03);
+	CTL_SEND(0x9F, 0x06, 0x00, 0x02, 0x01, 0x01); /* KEX Set: S2 Unauthenticated */
+	l = find(&ctl, (const uint8_t[]){0x9F, 0x08, 0x00}, 3);
+	zassert_not_null(l, "no Public Key Report");
+	zassert_equal(l->len, 3 + S2_X25519_LEN);
+	memcpy(pub_b, &l->data[3], S2_X25519_LEN);
+	zassert_ok(zwave_app_dsk(dsk));
+	zassert_mem_equal(pub_b, dsk, ZWAVE_DSK_LEN, "public key is not the DSK");
+
+	for (size_t i = 0; i < sizeof(priv_a); i++) {
+		priv_a[i] = i + 1;
+	}
+	zassert_ok(s2_x25519_public(priv_a, pub_a));
+	zassert_ok(s2_x25519_shared(priv_a, pub_b, shared));
+	zassert_ok(s2_temp_keys(shared, pub_a, pub_b, &cs.keys[ZWAVE_SEC_TEMP]));
+	memcpy(&pkr[3], pub_a, S2_X25519_LEN);
+	send_from(&ctl, DUT, pkr, sizeof(pkr));
+
+	/* The node needs a nonce for the temporary key, then echoes KEX Set. */
+	zassert_not_null(find(&ctl, (const uint8_t[]){0x9F, 0x01}, 2), "no Nonce Get");
+	cs_nonce_report();
+	CS_EXPECT(ZWAVE_SEC_TEMP, 0x9F, 0x06, 0x01, 0x02, 0x01, 0x01);
+
+	CS_SEND(ZWAVE_SEC_TEMP, 0x9F, 0x05, 0x01, 0x02, 0x01, 0x03); /* KEX Report (Echo) */
+	CS_EXPECT(ZWAVE_SEC_TEMP, 0x9F, 0x09, 0x01); /* Network Key Get */
+	{
+		uint8_t nkr[3 + S2_KEY_LEN] = {0x9F, 0x0A, 0x01};
+
+		memcpy(&nkr[3], net_key, S2_KEY_LEN);
+		cs_send(ZWAVE_SEC_TEMP, nkr, sizeof(nkr));
+	}
+	/* Network Key Verify with the new key, after a nonce for it. */
+	zassert_not_null(find(&ctl, (const uint8_t[]){0x9F, 0x01}, 2), "no Nonce Get");
+	cs_nonce_report();
+	CS_EXPECT(ZWAVE_SEC_S2_UNAUTH, 0x9F, 0x0B);
+
+	CS_SEND(ZWAVE_SEC_TEMP, 0x9F, 0x0C, 0x02); /* Transfer End: key verified */
+	CS_EXPECT(ZWAVE_SEC_TEMP, 0x9F, 0x0C, 0x01); /* Transfer End: key request complete */
+	zassert_equal(zwave_s2_highest(), ZWAVE_SEC_S2_UNAUTH);
+}
+
+/** S2 bootstrapping, then commands only at the granted class (5046 clauses 4.2.6.6.4,
+ * 4.2.6.1.3 and 4.2.6.8).
+ */
+ZTEST(zwave_app, test_s2_bootstrap)
+{
+	const struct logged *l;
+
+	s2_bootstrap();
+
+	/* The NIF keeps only the always non-secure command classes. */
+	CTL_SEND(0x01, 0x02);
+	l = find(&ctl, (const uint8_t[]){0x01, 0x01}, 2);
+	zassert_not_null(l);
+	zassert_not_null(memchr(&l->data[7], 0x9F, l->len - 7));
+	zassert_is_null(memchr(&l->data[7], 0x25, l->len - 7), "Binary Switch still non-secure");
+
+	/* Non-secure Binary Switch Set is ignored, the secure one works and is answered. */
+	CTL_SEND(0x25, 0x01, 0xFF);
+	zassert_equal(switch_cb_state, -1);
+	CS_SEND(ZWAVE_SEC_S2_UNAUTH, 0x25, 0x01, 0xFF);
+	zassert_equal(switch_cb_state, 1);
+	CS_SEND(ZWAVE_SEC_S2_UNAUTH, 0x25, 0x02);
+	CS_EXPECT(ZWAVE_SEC_S2_UNAUTH, 0x25, 0x03, 0xFF, 0xFF, 0x00);
+
+	/* Commands Supported Report lists the secure command classes only. */
+	CS_SEND(ZWAVE_SEC_S2_UNAUTH, 0x9F, 0x0D);
+	{
+		uint8_t pt[ZWAVE_RADIO_MAX_FRAME_SIZE];
+		size_t n = cs_decrypt(ZWAVE_SEC_S2_UNAUTH, pt);
+
+		zassert_true(n > 2);
+		zassert_equal(pt[1], 0x0E);
+		zassert_not_null(memchr(&pt[2], 0x25, n - 2));
+		zassert_is_null(memchr(&pt[2], 0x9F, n - 2));
+		zassert_is_null(memchr(&pt[2], 0x55, n - 2));
+	}
+
+	/* A frame that does not authenticate gets a Nonce Report with SOS. */
+	cs.span_sec = ZWAVE_SEC_S2_UNAUTH;
+	memset(&cs.span, 0, sizeof(cs.span));
+	CS_SEND(ZWAVE_SEC_S2_UNAUTH, 0x25, 0x01, 0x00);
+	zassert_not_null(find(&ctl, (const uint8_t[]){0x9F, 0x02}, 2));
+	zassert_equal(switch_cb_state, 1);
+
+	/* The keys survive a reboot; a reset forgets them. */
+	reboot();
+	zassert_equal(zwave_s2_highest(), ZWAVE_SEC_S2_UNAUTH);
+	zassert_ok(zwave_app_reset_locally());
+	zassert_equal(zwave_s2_highest(), ZWAVE_SEC_NONE);
+}
+
+/** Bad KEX Sets are refused; an authenticated grant obfuscates the DSK (5046 4.2.6.6.5). */
+ZTEST(zwave_app, test_s2_kex_checks)
+{
+	const struct logged *l;
+
+	zwave_s2_included();
+	CTL_SEND(0x9F, 0x04);
+	CTL_SEND(0x9F, 0x06, 0x00, 0x02, 0x01, 0x04); /* S2 Access Control: not requested */
+	EXPECT(&ctl, 0x9F, 0x07, 0x01);
+
+	zwave_s2_included();
+	CTL_SEND(0x9F, 0x04);
+	CTL_SEND(0x9F, 0x06, 0x00, 0x03, 0x01, 0x01); /* two schemes */
+	EXPECT(&ctl, 0x9F, 0x07, 0x02);
+
+	zwave_s2_included();
+	CTL_SEND(0x9F, 0x04);
+	CTL_SEND(0x9F, 0x06, 0x00, 0x02, 0x01, 0x02); /* S2 Authenticated */
+	l = find(&ctl, (const uint8_t[]){0x9F, 0x08, 0x00}, 3);
+	zassert_not_null(l);
+	zassert_equal(l->data[3], 0);
+	zassert_equal(l->data[4], 0);
+	CTL_SEND(0x9F, 0x07, 0x06); /* KEX Fail: cancel */
+	zassert_equal(zwave_s2_highest(), ZWAVE_SEC_NONE);
+
+	/* Outside bootstrapping KEX commands get no answer. */
+	CTL_SEND(0x9F, 0x04);
+	EXPECT_NONE(&ctl, 0x9F, 0x05);
 }

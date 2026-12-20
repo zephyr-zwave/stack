@@ -130,6 +130,19 @@ bool zwave_app_switch_get(void);
  */
 int zwave_app_reset_locally(void);
 
+/** Length of the Device Specific Key (5046 clause 4.2.6.6.2). */
+#define ZWAVE_DSK_LEN 16
+
+/**
+ * @brief The Device Specific Key: the first 16 bytes of the S2 public key. Its first two
+ *	  bytes are the PIN a controller asks for when it grants an authenticated class.
+ *
+ * @param dsk Filled with the DSK.
+ * @retval 0 Done.
+ * @retval -EAGAIN The node was not started yet.
+ */
+int zwave_app_dsk(uint8_t dsk[ZWAVE_DSK_LEN]);
+
 /**
  * @brief The node's network layer, e.g. for its HomeID and NodeID.
  *

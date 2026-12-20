@@ -16,6 +16,7 @@ if ZWAVE_APP
 
 config ZWAVE_APP_THREAD_STACK_SIZE
 	int "Application layer work queue stack size"
+	default 3072 if ZWAVE_APP_S2
 	default 2048
 
 config ZWAVE_APP_THREAD_PRIORITY
@@ -38,6 +39,35 @@ config ZWAVE_APP_SETTINGS
 	  Store the HomeID, NodeID, return routes and Lifeline destinations
 	  with the settings subsystem. Call settings_load() after
 	  zwave_app_init(), then zwave_app_resume().
+
+config ZWAVE_APP_S2
+	bool "Security 2 (S2)"
+	default y
+	depends on ZWAVE_APP_SETTINGS
+	select PSA_CRYPTO
+	select PSA_WANT_KEY_TYPE_AES
+	select PSA_WANT_ALG_ECB_NO_PADDING
+	select PSA_WANT_ALG_CMAC
+	select PSA_WANT_ALG_CCM
+	select PSA_WANT_ALG_ECDH
+	select PSA_WANT_ECC_MONTGOMERY_255
+	select PSA_WANT_KEY_TYPE_ECC_KEY_PAIR_IMPORT
+	select PSA_WANT_KEY_TYPE_ECC_PUBLIC_KEY
+	help
+	  Security 2 Command Class, version 1 (5046 clause 4.2.6), joining
+	  node side: S2 bootstrapping and singlecast message encapsulation.
+	  The cryptography comes from the PSA Crypto API. Needs storage for
+	  the keys.
+
+config ZWAVE_APP_S2_KEYS
+	hex "S2 keys requested"
+	default 0x03
+	depends on ZWAVE_APP_S2
+	range 0x01 0x07
+	help
+	  Requested Keys of the KEX Report (5046 Table 4.19): bit 0 S2
+	  Unauthenticated, bit 1 S2 Authenticated, bit 2 S2 Access Control.
+	  Authenticated classes need the DSK, which zwave_app_dsk() returns.
 
 module = ZWAVE_APP
 module-str = Z-Wave application layer

@@ -10,6 +10,7 @@
 #ifndef ZEPHYR_SUBSYS_ZWAVE_APP_APP_INTERNAL_H_
 #define ZEPHYR_SUBSYS_ZWAVE_APP_APP_INTERNAL_H_
 
+#include <errno.h>
 #include <stdbool.h>
 #include <stdint.h>
 #include <zephyr/kernel.h>
@@ -32,6 +33,7 @@ enum zwave_cc_id {
 	ZWAVE_CC_VERSION = 0x86,
 	ZWAVE_CC_INDICATOR = 0x87,
 	ZWAVE_CC_MULTI_CHANNEL_ASSOCIATION = 0x8E,
+	ZWAVE_CC_SECURITY_2 = 0x9F,
 };
 
 /** Application status of a command, as Supervision reports it (5046 Table 4.35). */
@@ -46,12 +48,28 @@ enum zwave_cc_status {
 	ZWAVE_CC_SUCCESS = 0xFF,
 };
 
+/** Security Class a command came with or is sent with. */
+enum zwave_sec {
+	/** Not encrypted. */
+	ZWAVE_SEC_NONE = 0,
+	/** S2 Unauthenticated; Requested Keys bit 0 (5046 Table 4.19). */
+	ZWAVE_SEC_S2_UNAUTH,
+	/** S2 Authenticated; bit 1. */
+	ZWAVE_SEC_S2_AUTH,
+	/** S2 Access Control; bit 2. */
+	ZWAVE_SEC_S2_ACCESS,
+	/** The temporary key of S2 bootstrapping. */
+	ZWAVE_SEC_TEMP,
+};
+
 /** Where a command came from. */
 struct zwave_cc_ctx {
 	/** Source NodeID. */
 	uint8_t src;
 	/** Received by multicast or broadcast: no response may be returned. */
 	bool group;
+	/** Security Class it came with; responses go back with the same. */
+	uint8_t sec;
 };
 
 /** A supported command class. */
@@ -62,6 +80,11 @@ struct zwave_cc {
 	uint8_t version;
 	/** Whether it is advertised in the Node Information Frame. */
 	bool in_nif;
+	/**
+	 * Supported at every Security Class, also non-securely, and kept in the NIF after S2
+	 * bootstrapping (5046 clause 4.2.6.1.3). Otherwise only the highest granted class.
+	 */
+	bool insecure;
 	/** Command sent to the Lifeline (5032 registry), or 0. */
 	uint8_t lifeline_cmd;
 	/**
@@ -123,7 +146,19 @@ enum zwave_cc_status zwave_cc_dispatch(const struct zwave_cc_ctx *ctx, const uin
  * @retval -EMSGSIZE Too long, or too long for a broadcast.
  * @return Otherwise, the error of @ref zwave_nwk_send.
  */
-int zwave_cc_send(uint8_t dst, const uint8_t *data, uint8_t len);
+int zwave_ts_send(uint8_t dst, const uint8_t *data, uint8_t len);
+
+/**
+ * @brief Send a command with a Security Class: S2 encapsulated unless @ref ZWAVE_SEC_NONE,
+ *	  then segmented if needed.
+ *
+ * @param dst Destination NodeID.
+ * @param sec Security Class.
+ * @param data The command.
+ * @param len Its length.
+ * @return 0, or the error of @ref zwave_s2_send or @ref zwave_ts_send.
+ */
+int zwave_cc_send(uint8_t dst, uint8_t sec, const uint8_t *data, uint8_t len);
 
 /**
  * @brief Return a response to the sender of a command; nothing if it came by multicast.
@@ -179,6 +214,78 @@ int zwave_assoc_send(const struct zwave_assoc_dest *d, const uint8_t *data, uint
  * @param n Their number; extra ones are dropped.
  */
 void zwave_assoc_restore(const struct zwave_assoc_dest *d, size_t n);
+
+/** The NIF content depends on the keys granted: rebuild it. */
+void zwave_app_security_changed(void);
+
+/** Security 2 state kept across reboots. */
+struct zwave_s2_stored {
+	/** Private key of the learn mode key pair. */
+	uint8_t priv[32];
+	/** Keys granted, as Requested Keys bits. */
+	uint8_t granted;
+	/** Network keys of S2 Unauthenticated, Authenticated and Access Control. */
+	uint8_t keys[3][16];
+};
+
+#if defined(CONFIG_ZWAVE_APP_S2)
+/** The highest Security Class granted, or @ref ZWAVE_SEC_NONE. */
+uint8_t zwave_s2_highest(void);
+
+/**
+ * @brief Send a command S2 encapsulated; held back for a nonce first if needed.
+ *
+ * @param dst Destination NodeID.
+ * @param sec Security Class; its key must be known.
+ * @param data The command.
+ * @param len Its length.
+ * @retval 0 Sent, or held back until the Nonce Report.
+ * @retval -EACCES No key for @p sec.
+ * @retval -EBUSY Another frame waits for a nonce.
+ * @return Otherwise, the error of @ref zwave_ts_send.
+ */
+int zwave_s2_send(uint8_t dst, uint8_t sec, const uint8_t *data, uint8_t len);
+
+/** Wait until a frame held back for a nonce was sent, or gave up. */
+void zwave_s2_flush(void);
+
+/** Network inclusion done: wait for S2 bootstrapping. */
+void zwave_s2_included(void);
+
+/** Start Security 2 after the stored state was loaded; creates the key pair once. */
+int zwave_s2_start(void);
+
+/** The state to store. */
+struct zwave_s2_stored *zwave_s2_stored(void);
+#else
+static inline uint8_t zwave_s2_highest(void)
+{
+	return ZWAVE_SEC_NONE;
+}
+static inline int zwave_s2_send(uint8_t dst, uint8_t sec, const uint8_t *data, uint8_t len)
+{
+	return -ENOTSUP;
+}
+static inline void zwave_s2_included(void)
+{
+}
+static inline void zwave_s2_flush(void)
+{
+}
+static inline int zwave_s2_start(void)
+{
+	return 0;
+}
+#endif
+
+#if defined(CONFIG_ZWAVE_APP_S2)
+/** Store the Security 2 state. */
+void zwave_store_s2(void);
+#else
+static inline void zwave_store_s2(void)
+{
+}
+#endif
 
 #if defined(CONFIG_ZWAVE_APP_SETTINGS)
 /** Initialize the settings subsystem. */

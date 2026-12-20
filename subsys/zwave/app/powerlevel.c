@@ -45,6 +45,8 @@ static int64_t level_until;
 static struct {
 	/** Node that asked for it. */
 	uint8_t requester;
+	/** Security Class of the request, for the report. */
+	uint8_t sec;
 	/** Test NodeID, 0 if none. */
 	uint8_t node;
 	/** Power level of the test frames. */
@@ -86,7 +88,7 @@ static void test_report(uint8_t report[6])
 static void test_run(struct k_work *work)
 {
 	static const uint8_t nop[] = {NOP_CC};
-	const struct zwave_cc_ctx ctx = {.src = test.requester};
+	const struct zwave_cc_ctx ctx = {.src = test.requester, .sec = test.sec};
 	uint8_t report[6];
 
 	ARG_UNUSED(work);
@@ -131,6 +133,7 @@ static enum zwave_cc_status handle(const struct zwave_cc_ctx *ctx, const uint8_t
 			return ZWAVE_CC_FAIL;
 		}
 		test.requester = ctx->src;
+		test.sec = ctx->sec;
 		test.node = data[2];
 		test.level = data[3];
 		test.count = sys_get_be16(&data[4]);

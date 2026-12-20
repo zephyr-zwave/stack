@@ -40,4 +40,4 @@ static enum zwave_cc_status handle(const struct zwave_cc_ctx *ctx, const uint8_t
 }
 
 ZWAVE_CC_DEFINE(zwave_cc_zwave_plus_info, .cc = ZWAVE_CC_ZWAVEPLUS_INFO, .version = 2,
-		.in_nif = true, .handle = handle);
+		.in_nif = true, .insecure = true, .handle = handle);

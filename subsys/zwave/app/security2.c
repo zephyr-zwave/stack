@@ -1,0 +1,947 @@
+/*
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+/**
+ * @file
+ * @brief Security 2 Command Class, version 1 (5046 clause 4.2.6), joining node side: SPAN
+ *	  management, singlecast message encapsulation and S2 bootstrapping.
+ *
+ * Received frames are handled in the network layer's thread, timers on the application work
+ * queue; @ref s2_lock serializes them and the senders.
+ */
+
+#include <errno.h>
+#include <string.h>
+#include <zephyr/logging/log.h>
+#include <zephyr/random/random.h>
+#include <zephyr/sys/byteorder.h>
+#include <zephyr/sys/util.h>
+
+#include "app_internal.h"
+#include "s2_crypto.h"
+
+LOG_MODULE_DECLARE(zwave_app, CONFIG_ZWAVE_APP_LOG_LEVEL);
+
+/** Security 2 commands (5046 clauses 4.2.6.5 and 4.2.6.7). */
+enum s2_cmd {
+	S2_NONCE_GET = 0x01,
+	S2_NONCE_REPORT = 0x02,
+	S2_MSG_ENCAP = 0x03,
+	S2_KEX_GET = 0x04,
+	S2_KEX_REPORT = 0x05,
+	S2_KEX_SET = 0x06,
+	S2_KEX_FAIL = 0x07,
+	S2_PUBLIC_KEY_REPORT = 0x08,
+	S2_NETWORK_KEY_GET = 0x09,
+	S2_NETWORK_KEY_REPORT = 0x0A,
+	S2_NETWORK_KEY_VERIFY = 0x0B,
+	S2_TRANSFER_END = 0x0C,
+	S2_COMMANDS_SUPPORTED_GET = 0x0D,
+	S2_COMMANDS_SUPPORTED_REPORT = 0x0E,
+};
+
+/** KEX Fail Types (5046 Table 4.20). */
+enum kex_fail {
+	KEX_FAIL_KEX_KEY = 0x01,
+	KEX_FAIL_KEX_SCHEME = 0x02,
+	KEX_FAIL_KEX_CURVES = 0x03,
+	KEX_FAIL_DECRYPT = 0x05,
+	KEX_FAIL_AUTH = 0x07,
+	KEX_FAIL_KEY_REPORT = 0x0A,
+};
+
+/** Nonce Report: SPAN Out of Sync. */
+#define NONCE_SOS          BIT(0)
+/** Nonce Report: MPAN Out of Sync. */
+#define NONCE_MOS          BIT(1)
+/** Message Encapsulation: unencrypted extensions follow. */
+#define ENCAP_EXT          BIT(0)
+/** Message Encapsulation: encrypted extensions follow. */
+#define ENCAP_ENC_EXT      BIT(1)
+/** Message Encapsulation header: Command Class, Command, Sequence Number, flags. */
+#define ENCAP_HDR_LEN      4
+/** Extension: More to follow. */
+#define EXT_MORE           BIT(7)
+/** Extension: Critical. */
+#define EXT_CRITICAL       BIT(6)
+/** Extension: Type. */
+#define EXT_TYPE           GENMASK(5, 0)
+/** Extension types (5046 Table 4.12). */
+#define EXT_SPAN           0x01
+#define EXT_MPAN           0x02
+#define EXT_MGRP           0x03
+#define EXT_MOS            0x04
+/** SPAN Extension length: Length, Type, Sender's Entropy Input. */
+#define EXT_SPAN_LEN       (2 + S2_EI_LEN)
+/** Smallest extension: Length and Type. */
+#define EXT_MIN_LEN        2
+/** AAD: Sender, Destination Tag, HomeID, Message Length, Sequence Number, flags. */
+#define AAD_FIXED_LEN      10
+/** KEX Report and KEX Set: Echo flag. */
+#define KEX_ECHO           BIT(0)
+/** KEX Report and KEX Set: Request CSA flag. */
+#define KEX_CSA            BIT(1)
+/** KEX Scheme 1 (5046 Table 4.17). */
+#define KEX_SCHEME_1       BIT(1)
+/** ECDH profile Curve25519 (5046 Table 4.18). */
+#define KEX_CURVE_25519    BIT(0)
+/** KEX Report and KEX Set length. */
+#define KEX_LEN            6
+/** Public Key Report: Including Node flag. */
+#define PUBKEY_INCLUDING   BIT(0)
+/** DSK bytes obfuscated in the Public Key Report when authentication is used. */
+#define PUBKEY_OBFUSCATED  2
+/** Transfer End: Key Request Complete. */
+#define TE_KEY_REQ_COMPLETE BIT(0)
+/** Transfer End: Key Verified. */
+#define TE_KEY_VERIFIED    BIT(1)
+/** Security Classes that need authentication (5046 Table 4.19). */
+#define AUTH_KEYS          (BIT(ZWAVE_SEC_S2_AUTH - 1) | BIT(ZWAVE_SEC_S2_ACCESS - 1))
+/** Keys this node can be granted: the S2 classes. */
+#define S2_KEYS            GENMASK(ZWAVE_SEC_S2_ACCESS - 1, 0)
+/** SPAN table entries: at least 5 for an always listening node (5046 clause 4.2.6.5.2). */
+#define SPAN_ENTRIES       8
+/** Nonces tried ahead of the SPAN state before giving up (1..5 allowed). */
+#define SPAN_TRIES         2
+/** Longest command encapsulated. */
+#define PAYLOAD_MAX        96
+/** How long a frame waits for a Nonce Report: 250 ms plus a round trip. */
+#define NONCE_WAIT_MS      1000
+/** Poll period of zwave_s2_flush(). */
+#define FLUSH_POLL_MS      10
+/** TB1, for a node supporting S2 only. */
+#define TB1                K_SECONDS(30)
+/** TB2. */
+#define TB2                K_SECONDS(240)
+/** TB3, TB4 and TB5. */
+#define TB_SHORT           K_SECONDS(10)
+/** KEX Set (Echo) is repeated this often... */
+#define ECHO_INTERVAL      K_SECONDS(10)
+/** ...this many times (240 s in total, 5046 clause 4.2.6.6.4 step 16). */
+#define ECHO_REPEATS       24
+
+/** What a SPAN table entry holds (5046 Table 4.8). */
+enum span_type {
+	SPAN_FREE,
+	/** Our Receiver's Entropy Input, awaiting the peer's SPAN Extension. */
+	SPAN_LOCAL_REI,
+	/** The peer's Receiver's Entropy Input, for our next frame to it. */
+	SPAN_PEER_REI,
+	/** An established SPAN. */
+	SPAN_ESTABLISHED,
+};
+
+/** A SPAN table entry. One per peer and Security Class once established. */
+struct span {
+	enum span_type type;
+	uint8_t peer;
+	/** Security Class, for an established SPAN. */
+	uint8_t sec;
+	uint8_t rei[S2_EI_LEN];
+	struct s2_drbg drbg;
+	/** Last use, for replacing the least recently used entry. */
+	uint32_t used;
+};
+
+/** S2 bootstrapping state of the joining node (5046 Figure 4.19). */
+enum boot_state {
+	BOOT_IDLE,
+	BOOT_WAIT_KEX_GET,
+	BOOT_WAIT_KEX_SET,
+	BOOT_WAIT_PUBKEY,
+	BOOT_WAIT_KEX_ECHO,
+	BOOT_WAIT_KEY_REPORT,
+	BOOT_WAIT_TRANSFER_END,
+};
+
+static K_MUTEX_DEFINE(s2_lock);
+
+/** What is kept across reboots. */
+static struct zwave_s2_stored st;
+/** Keys derived per Security Class, by enum zwave_sec; ZWAVE_SEC_TEMP holds the temporary keys. */
+static struct s2_keys keys[ZWAVE_SEC_TEMP + 1];
+/** Classes whose keys are in @ref keys. */
+static uint8_t have_keys;
+/** The PRNG (5046 clause 4.2.6.4.8). */
+static struct s2_drbg prng;
+static bool started;
+static struct span spans[SPAN_ENTRIES];
+static uint32_t span_clock;
+/** Our Sequence Number, random at start (5046 clause 4.2.6.5.17). */
+static uint8_t tx_seq;
+/** Last Sequence Number from each node, plus one; 0 for none. */
+static uint16_t rx_seq[ZWAVE_NODE_ID_MAX + 1];
+
+/** A frame held back until the peer's Nonce Report comes (5046 clause 4.2.6.5.1 step 1.c). */
+static struct {
+	uint8_t data[PAYLOAD_MAX];
+	uint8_t len;
+	uint8_t dst;
+	uint8_t sec;
+	int64_t since;
+	bool busy;
+} pending;
+
+static struct {
+	enum boot_state state;
+	uint8_t includer;
+	/** Our KEX Report, to compare with its echo. */
+	uint8_t report[KEX_LEN];
+	/** The KEX Set we got, to echo. */
+	uint8_t set[KEX_LEN];
+	uint8_t granted;
+	/** Keys received and verified. */
+	uint8_t done;
+	/** Class of the key being exchanged. */
+	uint8_t current;
+	uint8_t echoes;
+} boot;
+
+static void boot_timeout(struct k_work *work);
+
+/** Bootstrapping timer. */
+static K_WORK_DELAYABLE_DEFINE(boot_work, boot_timeout);
+
+/** Key bit of a Security Class (5046 Table 4.19). */
+static uint8_t key_bit(uint8_t sec)
+{
+	return BIT(sec - ZWAVE_SEC_S2_UNAUTH);
+}
+
+static void random_bytes(uint8_t *out, size_t len)
+{
+	uint8_t block[S2_KEY_LEN];
+
+	while (len > 0) {
+		size_t n = MIN(len, sizeof(block));
+
+		(void)s2_drbg_generate(&prng, block);
+		memcpy(out, block, n);
+		out += n;
+		len -= n;
+	}
+}
+
+uint8_t zwave_s2_highest(void)
+{
+	for (uint8_t sec = ZWAVE_SEC_S2_ACCESS; sec >= ZWAVE_SEC_S2_UNAUTH; sec--) {
+		if (st.granted & key_bit(sec)) {
+			return sec;
+		}
+	}
+
+	return ZWAVE_SEC_NONE;
+}
+
+/** Derive the keys of a class from its network key. Lock held. */
+static int derive(uint8_t sec)
+{
+	int ret = s2_network_key_expand(st.keys[sec - ZWAVE_SEC_S2_UNAUTH], &keys[sec]);
+
+	if (ret == 0) {
+		have_keys |= BIT(sec);
+	}
+
+	return ret;
+}
+
+/* SPAN table, lock held. */
+
+static struct span *span_find(uint8_t peer, enum span_type type, uint8_t sec)
+{
+	for (size_t i = 0; i < ARRAY_SIZE(spans); i++) {
+		struct span *s = &spans[i];
+
+		if (s->type == type && s->peer == peer &&
+		    (type != SPAN_ESTABLISHED || s->sec == sec)) {
+			return s;
+		}
+	}
+
+	return NULL;
+}
+
+/** A free entry, or the least recently used one. */
+static struct span *span_alloc(void)
+{
+	struct span *lru = &spans[0];
+
+	for (size_t i = 0; i < ARRAY_SIZE(spans); i++) {
+		if (spans[i].type == SPAN_FREE) {
+			lru = &spans[i];
+			break;
+		}
+		if (spans[i].used < lru->used) {
+			lru = &spans[i];
+		}
+	}
+	memset(lru, 0, sizeof(*lru));
+	lru->used = ++span_clock;
+
+	return lru;
+}
+
+/** Forget everything about a peer except, optionally, one entry. */
+static void span_forget(uint8_t peer, const struct span *keep)
+{
+	for (size_t i = 0; i < ARRAY_SIZE(spans); i++) {
+		if (spans[i].peer == peer && &spans[i] != keep) {
+			memset(&spans[i], 0, sizeof(spans[i]));
+		}
+	}
+}
+
+/** Fill the AAD (5046 clause 4.2.6.4.6); @p ext is the unencrypted extension data. */
+static size_t build_aad(uint8_t *aad, uint8_t src, uint8_t dst, uint16_t msg_len, uint8_t seq,
+			uint8_t flags, const uint8_t *ext, size_t ext_len)
+{
+	aad[0] = src;
+	aad[1] = dst;
+	sys_put_be32(zwave_nwk_home_id(zwave_app_nwk()), &aad[2]);
+	sys_put_be16(msg_len, &aad[6]);
+	aad[8] = seq;
+	aad[9] = flags;
+	memcpy(&aad[AAD_FIXED_LEN], ext, ext_len);
+
+	return AAD_FIXED_LEN + ext_len;
+}
+
+/** Send a non-secure Security 2 command. Lock held. */
+static void send_plain(uint8_t dst, const uint8_t *data, uint8_t len)
+{
+	int ret = zwave_ts_send(dst, data, len);
+
+	if (ret != 0) {
+		LOG_WRN("S2 command %02x to %u failed: %d", data[1], dst, ret);
+	}
+}
+
+/** Nonce Report with SOS and a fresh REI, replacing what we had with @p peer. Lock held. */
+static void send_nonce_report(uint8_t peer)
+{
+	struct span *s;
+	uint8_t rsp[4 + S2_EI_LEN] = {ZWAVE_CC_SECURITY_2, S2_NONCE_REPORT, ++tx_seq, NONCE_SOS};
+
+	span_forget(peer, NULL);
+	s = span_alloc();
+	s->type = SPAN_LOCAL_REI;
+	s->peer = peer;
+	random_bytes(s->rei, S2_EI_LEN);
+	memcpy(&rsp[4], s->rei, S2_EI_LEN);
+	send_plain(peer, rsp, sizeof(rsp));
+}
+
+/** Encrypt and send now; a SPAN or the peer's REI exists. Lock held. */
+static int encap_send(uint8_t dst, uint8_t sec, const uint8_t *data, uint8_t len)
+{
+	uint8_t f[ENCAP_HDR_LEN + EXT_SPAN_LEN + PAYLOAD_MAX + S2_TAG_LEN];
+	uint8_t aad[AAD_FIXED_LEN + EXT_SPAN_LEN];
+	uint8_t nonce[S2_KEY_LEN];
+	struct span *s = span_find(dst, SPAN_PEER_REI, 0);
+	uint8_t n = ENCAP_HDR_LEN;
+	size_t aad_len;
+	int ret;
+
+	f[0] = ZWAVE_CC_SECURITY_2;
+	f[1] = S2_MSG_ENCAP;
+	f[2] = ++tx_seq;
+	f[3] = 0;
+	if (s != NULL) {
+		/* Start a SPAN with the peer's REI and ours (5046 clause 4.2.6.5.1 step 1.b). */
+		uint8_t sei[S2_EI_LEN], mei[S2_SEED_LEN];
+
+		random_bytes(sei, sizeof(sei));
+		ret = s2_mei(sei, s->rei, mei);
+		if (ret == 0) {
+			ret = s2_drbg_init(&s->drbg, mei, keys[sec].pers);
+		}
+		if (ret != 0) {
+			return ret;
+		}
+		span_forget(dst, s);
+		s->type = SPAN_ESTABLISHED;
+		s->sec = sec;
+		f[3] |= ENCAP_EXT;
+		f[n++] = EXT_SPAN_LEN;
+		f[n++] = EXT_CRITICAL | EXT_SPAN;
+		memcpy(&f[n], sei, S2_EI_LEN);
+		n += S2_EI_LEN;
+	} else {
+		s = span_find(dst, SPAN_ESTABLISHED, sec);
+	}
+	s->used = ++span_clock;
+
+	memcpy(&f[n], data, len);
+	aad_len = build_aad(aad, zwave_nwk_node_id(zwave_app_nwk()), dst, n + len + S2_TAG_LEN,
+			    f[2], f[3], &f[ENCAP_HDR_LEN], n - ENCAP_HDR_LEN);
+	ret = s2_drbg_generate(&s->drbg, nonce);
+	if (ret == 0) {
+		ret = s2_ccm_encrypt(keys[sec].ccm, nonce, aad, aad_len, &f[n], len);
+	}
+	if (ret != 0) {
+		return ret;
+	}
+
+	return zwave_ts_send(dst, f, n + len + S2_TAG_LEN);
+}
+
+int zwave_s2_send(uint8_t dst, uint8_t sec, const uint8_t *data, uint8_t len)
+{
+	int ret;
+
+	if (len > PAYLOAD_MAX || dst == ZWAVE_NODE_ID_BROADCAST) {
+		/* shortcut: no S2 Multicast. */
+		return -EMSGSIZE;
+	}
+
+	k_mutex_lock(&s2_lock, K_FOREVER);
+	if (!(have_keys & BIT(sec))) {
+		ret = -EACCES;
+	} else if (span_find(dst, SPAN_PEER_REI, 0) != NULL ||
+		   span_find(dst, SPAN_ESTABLISHED, sec) != NULL) {
+		ret = encap_send(dst, sec, data, len);
+	} else if (pending.busy && k_uptime_get() - pending.since < NONCE_WAIT_MS) {
+		ret = -EBUSY;
+	} else {
+		/* Hold the frame back and ask for a nonce (5046 clause 4.2.6.5.1 step 1.c). */
+		const uint8_t get[] = {ZWAVE_CC_SECURITY_2, S2_NONCE_GET, ++tx_seq};
+
+		memcpy(pending.data, data, len);
+		pending.len = len;
+		pending.dst = dst;
+		pending.sec = sec;
+		pending.since = k_uptime_get();
+		pending.busy = true;
+		ret = zwave_ts_send(dst, get, sizeof(get));
+	}
+	k_mutex_unlock(&s2_lock);
+
+	return ret;
+}
+
+/** Whether a Sequence Number from @p src is new; remembers it. Lock held. */
+static bool new_seq(uint8_t src, uint8_t seq)
+{
+	if (rx_seq[src] == seq + 1U) {
+		return false;
+	}
+	rx_seq[src] = seq + 1U;
+
+	return true;
+}
+
+/** Try to decrypt with the next nonces of @p d; on success, @p d is advanced. */
+static bool try_span(struct s2_drbg *d, uint8_t sec, const uint8_t *aad, size_t aad_len,
+		     const uint8_t *ct, size_t ct_len, uint8_t *out, int tries)
+{
+	for (int i = 0; i < tries; i++) {
+		uint8_t nonce[S2_KEY_LEN];
+
+		if (s2_drbg_generate(d, nonce) != 0) {
+			return false;
+		}
+		if (s2_ccm_decrypt(keys[sec].ccm, nonce, aad, aad_len, ct, ct_len, out) == 0) {
+			return true;
+		}
+	}
+
+	return false;
+}
+
+/**
+ * @brief Message Encapsulation: authenticate, decrypt and dispatch (5046 clause 4.2.6.5.1
+ *	  step 4).
+ */
+static void decap(const struct zwave_cc_ctx *ctx, const uint8_t *data, uint8_t len)
+{
+	uint8_t aad[AAD_FIXED_LEN + UINT8_MAX];
+	uint8_t pt[ZWAVE_RADIO_MAX_FRAME_SIZE + UINT8_MAX];
+	const uint8_t *sei = NULL;
+	struct zwave_cc_ctx inner = *ctx;
+	uint8_t off = ENCAP_HDR_LEN;
+	uint8_t sec = ZWAVE_SEC_NONE;
+	size_t aad_len, pt_len;
+	bool more = data[3] & ENCAP_EXT;
+
+	/* Unencrypted extensions. */
+	while (more) {
+		uint8_t elen, type;
+
+		if (off + EXT_MIN_LEN > len || data[off] < EXT_MIN_LEN || off + data[off] > len) {
+			return;
+		}
+		elen = data[off];
+		type = FIELD_GET(EXT_TYPE, data[off + 1]);
+		more = data[off + 1] & EXT_MORE;
+		if (type == EXT_SPAN && elen == EXT_SPAN_LEN) {
+			sei = &data[off + 2];
+		} else if (data[off + 1] & EXT_CRITICAL) {
+			/* shortcut: no S2 Multicast, so MGRP frames are discarded. */
+			return;
+		}
+		off += elen;
+	}
+	if (off + S2_TAG_LEN > len) {
+		return;
+	}
+	aad_len = build_aad(aad, ctx->src, zwave_nwk_node_id(zwave_app_nwk()), len, data[2],
+			    data[3], &data[ENCAP_HDR_LEN], off - ENCAP_HDR_LEN);
+	pt_len = len - off - S2_TAG_LEN;
+
+	if (sei != NULL) {
+		struct span *s = span_find(ctx->src, SPAN_LOCAL_REI, 0);
+		uint8_t mei[S2_SEED_LEN];
+
+		/* The class is not said: try each key we have (5046 clause 4.2.6.5.1 step 4.b). */
+		if (s != NULL && s2_mei(sei, s->rei, mei) == 0) {
+			for (uint8_t c = ZWAVE_SEC_S2_UNAUTH; c <= ZWAVE_SEC_TEMP; c++) {
+				struct s2_drbg d;
+
+				if (!(have_keys & BIT(c)) ||
+				    s2_drbg_init(&d, mei, keys[c].pers) != 0 ||
+				    !try_span(&d, c, aad, aad_len, &data[off], len - off, pt, 1)) {
+					continue;
+				}
+				span_forget(ctx->src, s);
+				s->type = SPAN_ESTABLISHED;
+				s->sec = c;
+				s->drbg = d;
+				s->used = ++span_clock;
+				sec = c;
+				break;
+			}
+		}
+	} else {
+		for (size_t i = 0; i < ARRAY_SIZE(spans) && sec == ZWAVE_SEC_NONE; i++) {
+			struct span *s = &spans[i];
+			struct s2_drbg d = s->drbg;
+
+			if (s->type != SPAN_ESTABLISHED || s->peer != ctx->src ||
+			    !try_span(&d, s->sec, aad, aad_len, &data[off], len - off, pt,
+				      SPAN_TRIES)) {
+				continue;
+			}
+			s->drbg = d;
+			s->used = ++span_clock;
+			sec = s->sec;
+		}
+	}
+
+	if (sec == ZWAVE_SEC_NONE) {
+		LOG_DBG("S2 frame from %u not authentic", ctx->src);
+		if (!ctx->group) {
+			send_nonce_report(ctx->src);
+		}
+		return;
+	}
+	if (!new_seq(ctx->src, data[2])) {
+		return;
+	}
+
+	/* Encrypted extensions. */
+	off = 0;
+	more = data[3] & ENCAP_ENC_EXT;
+	while (more) {
+		if (off + EXT_MIN_LEN > pt_len || pt[off] < EXT_MIN_LEN || off + pt[off] > pt_len) {
+			return;
+		}
+		/* shortcut: an MPAN Extension is accepted and ignored; no S2 Multicast. */
+		if (FIELD_GET(EXT_TYPE, pt[off + 1]) != EXT_MPAN && (pt[off + 1] & EXT_CRITICAL)) {
+			return;
+		}
+		more = pt[off + 1] & EXT_MORE;
+		off += pt[off];
+	}
+	if (pt_len - off < 2) {
+		return;
+	}
+
+	inner.sec = sec;
+	k_mutex_unlock(&s2_lock);
+	(void)zwave_cc_dispatch(&inner, &pt[off], pt_len - off);
+	k_mutex_lock(&s2_lock, K_FOREVER);
+}
+
+/* Bootstrapping, lock held. */
+
+/** Abort bootstrapping; the node stays included without the keys of this attempt. */
+static void boot_abort(void)
+{
+	k_work_cancel_delayable(&boot_work);
+	boot.state = BOOT_IDLE;
+	have_keys &= ~BIT(ZWAVE_SEC_TEMP);
+	for (uint8_t c = ZWAVE_SEC_S2_UNAUTH; c <= ZWAVE_SEC_S2_ACCESS; c++) {
+		if (!(st.granted & key_bit(c))) {
+			have_keys &= ~BIT(c);
+		}
+	}
+}
+
+static void kex_fail(uint8_t type, uint8_t sec)
+{
+	const uint8_t fail[] = {ZWAVE_CC_SECURITY_2, S2_KEX_FAIL, type};
+
+	LOG_WRN("S2 bootstrapping failed: %u", type);
+	if (sec == ZWAVE_SEC_NONE) {
+		send_plain(boot.includer, fail, sizeof(fail));
+	} else {
+		(void)zwave_s2_send(boot.includer, sec, fail, sizeof(fail));
+	}
+	boot_abort();
+}
+
+static void boot_wait(enum boot_state state, k_timeout_t timeout)
+{
+	boot.state = state;
+	k_work_reschedule_for_queue(&zwave_app_workq, &boot_work, timeout);
+}
+
+static void send_kex_echo(void)
+{
+	uint8_t echo[KEX_LEN];
+
+	memcpy(echo, boot.set, sizeof(echo));
+	echo[2] |= KEX_ECHO;
+	(void)zwave_s2_send(boot.includer, ZWAVE_SEC_TEMP, echo, sizeof(echo));
+}
+
+/** Ask for the next granted key, highest first, or finish (5046 clause 4.2.6.6.4 step 20). */
+static void request_next_key(void)
+{
+	for (uint8_t c = ZWAVE_SEC_S2_ACCESS; c >= ZWAVE_SEC_S2_UNAUTH; c--) {
+		if ((boot.granted & key_bit(c)) && !(boot.done & key_bit(c))) {
+			const uint8_t get[] = {ZWAVE_CC_SECURITY_2, S2_NETWORK_KEY_GET, key_bit(c)};
+
+			boot.current = c;
+			(void)zwave_s2_send(boot.includer, ZWAVE_SEC_TEMP, get, sizeof(get));
+			boot_wait(BOOT_WAIT_KEY_REPORT, TB_SHORT);
+			return;
+		}
+	}
+
+	const uint8_t end[] = {ZWAVE_CC_SECURITY_2, S2_TRANSFER_END, TE_KEY_REQ_COMPLETE};
+
+	(void)zwave_s2_send(boot.includer, ZWAVE_SEC_TEMP, end, sizeof(end));
+	st.granted = boot.done;
+	boot_abort();
+	LOG_INF("S2 bootstrapping done, keys %02x", st.granted);
+	zwave_store_s2();
+	zwave_app_security_changed();
+}
+
+static void boot_timeout(struct k_work *work)
+{
+	ARG_UNUSED(work);
+
+	k_mutex_lock(&s2_lock, K_FOREVER);
+	if (boot.state == BOOT_WAIT_KEX_ECHO && ++boot.echoes < ECHO_REPEATS) {
+		send_kex_echo();
+		k_work_reschedule_for_queue(&zwave_app_workq, &boot_work, ECHO_INTERVAL);
+	} else if (boot.state != BOOT_IDLE) {
+		/* Timeouts abort silently (5046 clause 4.2.6.6.4). */
+		LOG_WRN("S2 bootstrapping timed out in state %d", boot.state);
+		boot_abort();
+	}
+	k_mutex_unlock(&s2_lock);
+}
+
+/** KEX Set from the including node: check it, then send our public key (steps 6 and 7). */
+static void kex_set(const uint8_t *data, uint8_t len)
+{
+	uint8_t rsp[3 + S2_X25519_LEN] = {ZWAVE_CC_SECURITY_2, S2_PUBLIC_KEY_REPORT, 0};
+	uint8_t granted = data[5];
+
+	if (data[2] & KEX_ECHO) {
+		return;
+	}
+	if (data[3] != KEX_SCHEME_1) {
+		kex_fail(KEX_FAIL_KEX_SCHEME, ZWAVE_SEC_NONE);
+		return;
+	}
+	if (data[4] != KEX_CURVE_25519) {
+		kex_fail(KEX_FAIL_KEX_CURVES, ZWAVE_SEC_NONE);
+		return;
+	}
+	/* CSA was not requested; S0 is not supported. */
+	if ((granted & ~boot.report[5]) || (data[2] & KEX_CSA)) {
+		kex_fail(KEX_FAIL_KEX_KEY, ZWAVE_SEC_NONE);
+		return;
+	}
+	memcpy(boot.set, data, KEX_LEN);
+	boot.granted = granted;
+	boot.done = 0;
+
+	(void)s2_x25519_public(st.priv, &rsp[3]);
+	if (granted & AUTH_KEYS) {
+		memset(&rsp[3], 0, PUBKEY_OBFUSCATED);
+	}
+	send_plain(boot.includer, rsp, sizeof(rsp));
+	boot_wait(BOOT_WAIT_PUBKEY, TB_SHORT);
+}
+
+/** The including node's public key: derive the temporary keys (steps 11 to 16). */
+static void public_key(const uint8_t *data, uint8_t len)
+{
+	uint8_t pub[S2_X25519_LEN], shared[S2_X25519_LEN];
+
+	if (len < 3 + S2_X25519_LEN || !(data[2] & PUBKEY_INCLUDING)) {
+		boot_abort();
+		return;
+	}
+	if (s2_x25519_public(st.priv, pub) != 0 ||
+	    s2_x25519_shared(st.priv, &data[3], shared) != 0 ||
+	    s2_temp_keys(shared, &data[3], pub, &keys[ZWAVE_SEC_TEMP]) != 0) {
+		boot_abort();
+		return;
+	}
+	have_keys |= BIT(ZWAVE_SEC_TEMP);
+	span_forget(boot.includer, NULL);
+	boot.echoes = 0;
+	boot.state = BOOT_WAIT_KEX_ECHO;
+	send_kex_echo();
+	k_work_reschedule_for_queue(&zwave_app_workq, &boot_work, ECHO_INTERVAL);
+}
+
+/** A bootstrapping command from the including node, at Security Class @p sec. */
+static void bootstrap(const struct zwave_cc_ctx *ctx, const uint8_t *data, uint8_t len)
+{
+	uint8_t cmd = data[1];
+
+	if (boot.state == BOOT_IDLE || ctx->group ||
+	    (boot.state != BOOT_WAIT_KEX_GET && ctx->src != boot.includer)) {
+		/* No error indication outside bootstrapping (5046 clause 4.2.6.6.5). */
+		return;
+	}
+	if (cmd == S2_KEX_FAIL) {
+		LOG_WRN("S2 bootstrapping cancelled: %u", len > 2 ? data[2] : 0);
+		boot_abort();
+		return;
+	}
+
+	switch (boot.state) {
+	case BOOT_WAIT_KEX_GET:
+	case BOOT_WAIT_KEX_SET:
+		if (cmd == S2_KEX_GET && ctx->sec == ZWAVE_SEC_NONE) {
+			boot.includer = ctx->src;
+			boot.report[0] = ZWAVE_CC_SECURITY_2;
+			boot.report[1] = S2_KEX_REPORT;
+			boot.report[2] = 0;
+			boot.report[3] = KEX_SCHEME_1;
+			boot.report[4] = KEX_CURVE_25519;
+			boot.report[5] = CONFIG_ZWAVE_APP_S2_KEYS & S2_KEYS;
+			send_plain(ctx->src, boot.report, KEX_LEN);
+			boot_wait(BOOT_WAIT_KEX_SET, TB2);
+		} else if (cmd == S2_KEX_SET && boot.state == BOOT_WAIT_KEX_SET &&
+			   ctx->sec == ZWAVE_SEC_NONE && len >= KEX_LEN) {
+			kex_set(data, len);
+		}
+		break;
+	case BOOT_WAIT_PUBKEY:
+		if (cmd == S2_PUBLIC_KEY_REPORT && ctx->sec == ZWAVE_SEC_NONE) {
+			public_key(data, len);
+		}
+		break;
+	case BOOT_WAIT_KEX_ECHO:
+		if (cmd != S2_KEX_REPORT || len < KEX_LEN || !(data[2] & KEX_ECHO)) {
+			break;
+		}
+		if (ctx->sec != ZWAVE_SEC_TEMP || (data[2] & ~KEX_ECHO) != boot.report[2] ||
+		    memcmp(&data[3], &boot.report[3], KEX_LEN - 3) != 0) {
+			kex_fail(KEX_FAIL_AUTH, ZWAVE_SEC_TEMP);
+			break;
+		}
+		request_next_key();
+		break;
+	case BOOT_WAIT_KEY_REPORT:
+		if (cmd != S2_NETWORK_KEY_REPORT || ctx->sec != ZWAVE_SEC_TEMP) {
+			break;
+		}
+		if (len < 3 + S2_KEY_LEN || data[2] != key_bit(boot.current)) {
+			kex_fail(KEX_FAIL_KEY_REPORT, ZWAVE_SEC_TEMP);
+			break;
+		}
+		memcpy(st.keys[boot.current - ZWAVE_SEC_S2_UNAUTH], &data[3], S2_KEY_LEN);
+		if (derive(boot.current) != 0) {
+			boot_abort();
+			break;
+		}
+		{
+			const uint8_t verify[] = {ZWAVE_CC_SECURITY_2, S2_NETWORK_KEY_VERIFY};
+
+			(void)zwave_s2_send(boot.includer, boot.current, verify, sizeof(verify));
+		}
+		boot_wait(BOOT_WAIT_TRANSFER_END, TB_SHORT);
+		break;
+	case BOOT_WAIT_TRANSFER_END:
+		if (cmd != S2_TRANSFER_END || ctx->sec != ZWAVE_SEC_TEMP || len < 3) {
+			break;
+		}
+		if (!(data[2] & TE_KEY_VERIFIED)) {
+			boot_abort();
+			break;
+		}
+		boot.done |= key_bit(boot.current);
+		request_next_key();
+		break;
+	default:
+		break;
+	}
+}
+
+/** Commands Supported Report: the secure command classes, at the highest class only. */
+static void commands_supported(const struct zwave_cc_ctx *ctx)
+{
+	uint8_t rsp[2 + ZWAVE_NWK_MAX_NIF_CCS] = {ZWAVE_CC_SECURITY_2,
+						  S2_COMMANDS_SUPPORTED_REPORT};
+	uint8_t n = 2;
+
+	if (ctx->sec == zwave_s2_highest()) {
+		STRUCT_SECTION_FOREACH(zwave_cc, c) {
+			if (c->in_nif && !c->insecure && n < sizeof(rsp)) {
+				rsp[n++] = c->cc;
+			}
+		}
+	}
+	zwave_cc_reply(ctx, rsp, n);
+}
+
+static enum zwave_cc_status handle(const struct zwave_cc_ctx *ctx, const uint8_t *data,
+				   uint8_t len)
+{
+	if (!started) {
+		return ZWAVE_CC_NO_SUPPORT;
+	}
+
+	k_mutex_lock(&s2_lock, K_FOREVER);
+	switch (data[1]) {
+	case S2_NONCE_GET:
+		if (!ctx->group && ctx->sec == ZWAVE_SEC_NONE && len >= 3 &&
+		    new_seq(ctx->src, data[2])) {
+			send_nonce_report(ctx->src);
+		}
+		break;
+	case S2_NONCE_REPORT:
+		if (ctx->sec != ZWAVE_SEC_NONE || len < 4 || !new_seq(ctx->src, data[2]) ||
+		    !(data[3] & NONCE_SOS) || len < 4 + S2_EI_LEN) {
+			break;
+		}
+		{
+			struct span *s;
+
+			span_forget(ctx->src, NULL);
+			s = span_alloc();
+			s->type = SPAN_PEER_REI;
+			s->peer = ctx->src;
+			memcpy(s->rei, &data[4], S2_EI_LEN);
+		}
+		if (pending.busy && pending.dst == ctx->src) {
+			pending.busy = false;
+			(void)encap_send(pending.dst, pending.sec, pending.data, pending.len);
+		}
+		break;
+	case S2_MSG_ENCAP:
+		if (ctx->sec == ZWAVE_SEC_NONE && len >= ENCAP_HDR_LEN + S2_TAG_LEN) {
+			decap(ctx, data, len);
+		}
+		break;
+	case S2_COMMANDS_SUPPORTED_GET:
+		if (ctx->sec != ZWAVE_SEC_NONE && ctx->sec != ZWAVE_SEC_TEMP && !ctx->group) {
+			commands_supported(ctx);
+		}
+		break;
+	default:
+		if (len >= 2) {
+			bootstrap(ctx, data, len);
+		}
+		break;
+	}
+	k_mutex_unlock(&s2_lock);
+
+	return ZWAVE_CC_SUCCESS;
+}
+
+void zwave_s2_flush(void)
+{
+	int64_t end = k_uptime_get() + NONCE_WAIT_MS;
+
+	while (pending.busy && k_uptime_get() < end) {
+		k_sleep(K_MSEC(FLUSH_POLL_MS));
+	}
+}
+
+void zwave_s2_included(void)
+{
+	k_mutex_lock(&s2_lock, K_FOREVER);
+	boot_wait(BOOT_WAIT_KEX_GET, TB1);
+	k_mutex_unlock(&s2_lock);
+}
+
+int zwave_s2_start(void)
+{
+	static const uint8_t zero[S2_SEED_LEN];
+	uint8_t entropy[S2_SEED_LEN];
+	int ret;
+
+	k_mutex_lock(&s2_lock, K_FOREVER);
+	ret = s2_crypto_init();
+	if (ret == 0 && !started) {
+		sys_csrand_get(entropy, sizeof(entropy));
+		ret = s2_drbg_init(&prng, entropy, zero);
+	}
+	if (ret == 0) {
+		started = true;
+		random_bytes(&tx_seq, 1);
+		if (memcmp(st.priv, zero, sizeof(st.priv)) == 0) {
+			/* The learn mode key pair, kept for life (5046 clause 4.2.6.6.2). */
+			random_bytes(st.priv, sizeof(st.priv));
+			zwave_store_s2();
+		}
+		have_keys = 0;
+		for (uint8_t c = ZWAVE_SEC_S2_UNAUTH; c <= ZWAVE_SEC_S2_ACCESS && ret == 0; c++) {
+			if (st.granted & key_bit(c)) {
+				ret = derive(c);
+			}
+		}
+	}
+	k_mutex_unlock(&s2_lock);
+
+	return ret;
+}
+
+int zwave_app_dsk(uint8_t dsk[ZWAVE_DSK_LEN])
+{
+	uint8_t pub[S2_X25519_LEN];
+	int ret;
+
+	k_mutex_lock(&s2_lock, K_FOREVER);
+	ret = started ? s2_x25519_public(st.priv, pub) : -EAGAIN;
+	k_mutex_unlock(&s2_lock);
+	if (ret == 0) {
+		memcpy(dsk, pub, ZWAVE_DSK_LEN);
+	}
+
+	return ret;
+}
+
+struct zwave_s2_stored *zwave_s2_stored(void)
+{
+	return &st;
+}
+
+/** Forget the network keys, SPANs and bootstrapping; the key pair stays. */
+static void reset(void)
+{
+	k_mutex_lock(&s2_lock, K_FOREVER);
+	boot_abort();
+	st.granted = 0;
+	memset(st.keys, 0, sizeof(st.keys));
+	have_keys = 0;
+	memset(spans, 0, sizeof(spans));
+	memset(rx_seq, 0, sizeof(rx_seq));
+	pending.busy = false;
+	k_mutex_unlock(&s2_lock);
+}
+
+ZWAVE_CC_DEFINE(zwave_cc_security_2, .cc = ZWAVE_CC_SECURITY_2, .version = 1, .in_nif = true,
+		.insecure = true, .handle = handle, .reset = reset);

@@ -84,7 +84,7 @@ void zwave_cc_reply(const struct zwave_cc_ctx *ctx, const uint8_t *data, uint8_t
 	if (ctx->group) {
 		return;
 	}
-	ret = zwave_cc_send(ctx->src, data, len);
+	ret = zwave_cc_send(ctx->src, ctx->sec, data, len);
 	if (ret != 0) {
 		LOG_WRN("response to %u failed: %d", ctx->src, ret);
 	}
@@ -108,6 +108,15 @@ void zwave_cc_lifeline_report(const struct zwave_cc_ctx *ctx, const uint8_t *dat
 	}
 }
 
+int zwave_cc_send(uint8_t dst, uint8_t sec, const uint8_t *data, uint8_t len)
+{
+	if (sec == ZWAVE_SEC_NONE) {
+		return zwave_ts_send(dst, data, len);
+	}
+
+	return zwave_s2_send(dst, sec, data, len);
+}
+
 enum zwave_cc_status zwave_cc_dispatch(const struct zwave_cc_ctx *ctx, const uint8_t *data,
 				       uint8_t len)
 {
@@ -118,6 +127,10 @@ enum zwave_cc_status zwave_cc_dispatch(const struct zwave_cc_ctx *ctx, const uin
 	}
 	cc = zwave_cc_find(data[0]);
 	if (cc == NULL || cc->handle == NULL) {
+		return ZWAVE_CC_NO_SUPPORT;
+	}
+	/* Only at the highest granted Security Class, unless always non-secure (5046 7.2.6.8.1). */
+	if (!cc->insecure && ctx->sec != zwave_s2_highest()) {
 		return ZWAVE_CC_NO_SUPPORT;
 	}
 
@@ -163,7 +176,7 @@ static enum zwave_cc_status supervision_handle(const struct zwave_cc_ctx *ctx,
 }
 
 ZWAVE_CC_DEFINE(zwave_cc_supervision, .cc = ZWAVE_CC_SUPERVISION, .version = 2, .in_nif = true,
-		.handle = supervision_handle);
+		.insecure = true, .handle = supervision_handle);
 
 /* Only sent, never received. */
 ZWAVE_CC_DEFINE(zwave_cc_device_reset_locally, .cc = ZWAVE_CC_DEVICE_RESET_LOCALLY,
@@ -193,6 +206,24 @@ static void reset_ccs(void)
 	memset(last_session, 0, sizeof(last_session));
 }
 
+void zwave_app_security_changed(void)
+{
+	bool secure = zwave_s2_highest() != ZWAVE_SEC_NONE;
+	size_t n = 0;
+
+	/* Z-Wave Plus Info first (5046 clause 3.2.53.1.1); once secure, only the always
+	 * non-secure command classes (5046 clause 2.1.4.3).
+	 */
+	nif_ccs[n++] = ZWAVE_CC_ZWAVEPLUS_INFO;
+	STRUCT_SECTION_FOREACH(zwave_cc, c) {
+		if (c->in_nif && c->cc != ZWAVE_CC_ZWAVEPLUS_INFO && (!secure || c->insecure) &&
+		    n < ARRAY_SIZE(nif_ccs)) {
+			nif_ccs[n++] = c->cc;
+		}
+	}
+	nif.cmd_classes_len = n;
+}
+
 /** Network layer event callback. */
 static void on_event(struct zwave_nwk *n, enum zwave_nwk_event event)
 {
@@ -200,7 +231,11 @@ static void on_event(struct zwave_nwk *n, enum zwave_nwk_event event)
 
 	if (event == ZWAVE_NWK_EVT_EXCLUDED) {
 		reset_ccs();
+		zwave_app_security_changed();
 		zwave_store_lifeline();
+		zwave_store_s2();
+	} else if (event == ZWAVE_NWK_EVT_INCLUDED) {
+		zwave_s2_included();
 	}
 	if (event != ZWAVE_NWK_EVT_LEARN_TIMEOUT) {
 		zwave_store_nwk();
@@ -216,25 +251,13 @@ int zwave_app_init(const struct device *radio, const struct zwave_app_info *info
 		   const struct zwave_app_cb *cb)
 {
 	static bool workq_started;
-	size_t n = 0;
 	int ret;
 
 	app_info = info;
 	app_cb = cb;
-
-	/* Z-Wave Plus Info first (5046 clause 3.2.53.1.1). */
-	nif_ccs[n++] = ZWAVE_CC_ZWAVEPLUS_INFO;
-	STRUCT_SECTION_FOREACH(zwave_cc, c) {
-		if (c->in_nif && c->cc != ZWAVE_CC_ZWAVEPLUS_INFO && n < ARRAY_SIZE(nif_ccs)) {
-			nif_ccs[n++] = c->cc;
-		}
-	}
-	nif = (struct zwave_nwk_node_info){
-		.generic = info->generic,
-		.specific = info->specific,
-		.cmd_classes = nif_ccs,
-		.cmd_classes_len = n,
-	};
+	nif.generic = info->generic;
+	nif.specific = info->specific;
+	nif.cmd_classes = nif_ccs;
 
 	if (!workq_started) {
 		const struct k_work_queue_config cfg = {.name = "zwave_app"};
@@ -245,6 +268,7 @@ int zwave_app_init(const struct device *radio, const struct zwave_app_info *info
 		workq_started = true;
 	}
 	reset_ccs();
+	zwave_app_security_changed();
 	ret = zwave_store_init();
 	if (ret != 0) {
 		return ret;
@@ -255,6 +279,13 @@ int zwave_app_init(const struct device *radio, const struct zwave_app_info *info
 
 int zwave_app_start(uint32_t home_id, uint8_t node_id)
 {
+	int ret = zwave_s2_start();
+
+	if (ret != 0) {
+		return ret;
+	}
+	zwave_app_security_changed();
+
 	return zwave_nwk_start(&nwk, home_id, node_id);
 }
 
@@ -263,18 +294,50 @@ int zwave_app_learn_mode(bool on)
 	return zwave_nwk_learn_mode(&nwk, on);
 }
 
-int zwave_app_reset_locally(void)
+/** Device Reset Locally, run on the application work queue. */
+static struct {
+	struct k_work work;
+	struct k_sem done;
+	int ret;
+} drl;
+
+static int reset_locally(void)
 {
 	static const uint8_t notification[] = {ZWAVE_CC_DEVICE_RESET_LOCALLY, DRL_NOTIFICATION};
 	int ret;
 
 	if (zwave_nwk_node_id(&nwk) != 0) {
 		zwave_cc_lifeline_report(NULL, notification, sizeof(notification));
+		zwave_s2_flush();
 	}
 	reset_ccs();
+	zwave_app_security_changed();
 	ret = zwave_nwk_start(&nwk, 0, 0);
 	zwave_store_lifeline();
 	zwave_store_nwk();
+	zwave_store_s2();
 
 	return ret;
+}
+
+static void reset_locally_work(struct k_work *work)
+{
+	ARG_UNUSED(work);
+
+	drl.ret = reset_locally();
+	k_sem_give(&drl.done);
+}
+
+int zwave_app_reset_locally(void)
+{
+	if (k_current_get() == k_work_queue_thread_get(&zwave_app_workq)) {
+		return reset_locally();
+	}
+	/* The work queue's stack fits S2 encryption. */
+	k_work_init(&drl.work, reset_locally_work);
+	k_sem_init(&drl.done, 0, 1);
+	k_work_submit_to_queue(&zwave_app_workq, &drl.work);
+	k_sem_take(&drl.done, K_FOREVER);
+
+	return drl.ret;
 }

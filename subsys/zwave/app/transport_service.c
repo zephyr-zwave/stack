@@ -61,7 +61,7 @@ LOG_MODULE_DECLARE(zwave_app, CONFIG_ZWAVE_APP_LOG_LEVEL);
 #define RX_TIMEOUT        K_MSEC(800)
 /** Wait for Segment Complete (aSarSegmentCompleteTimeoutR2; at least the R3 value too). */
 #define COMPLETE_TIMEOUT  K_MSEC(1000)
-/** Datagrams of more segments than this are sent with relaxed timing (aSarRelaxedTimingMacFrames). */
+/** Longer datagrams, in segments, get relaxed timing (aSarRelaxedTimingMacFrames). */
 #define RELAXED_SEGMENTS  2
 /** Pause between relaxed segments (aSarRelaxedTimingDelayR2; at least the R3 value too). */
 #define RELAXED_DELAY     K_MSEC(35)
@@ -452,7 +452,7 @@ out:
 	k_mutex_unlock(&ts_lock);
 }
 
-int zwave_cc_send(uint8_t dst, const uint8_t *data, uint8_t len)
+int zwave_ts_send(uint8_t dst, const uint8_t *data, uint8_t len)
 {
 	if (len <= UNSEGMENTED_MAX) {
 		return zwave_nwk_send(zwave_app_nwk(), dst, data, len);
@@ -512,4 +512,4 @@ static void reset(void)
 
 /* shortcut: no tie-breaking between two nodes sending to each other (G.9959 10.1.3.6.4). */
 ZWAVE_CC_DEFINE(zwave_cc_transport_service, .cc = ZWAVE_CC_TRANSPORT_SERVICE, .version = 2,
-		.in_nif = true, .handle = handle, .reset = reset);
+		.in_nif = true, .insecure = true, .handle = handle, .reset = reset);
