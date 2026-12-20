@@ -8,6 +8,7 @@ zephyr_library_sources(
   indicator.c
   manufacturer_specific.c
   powerlevel.c
+  transport_service.c
   version.c
   zwave_plus_info.c
 )

@@ -20,6 +20,7 @@
 enum zwave_cc_id {
 	ZWAVE_CC_BASIC = 0x20,
 	ZWAVE_CC_SWITCH_BINARY = 0x25,
+	ZWAVE_CC_TRANSPORT_SERVICE = 0x55,
 	ZWAVE_CC_ASSOCIATION_GRP_INFO = 0x59,
 	ZWAVE_CC_DEVICE_RESET_LOCALLY = 0x5A,
 	ZWAVE_CC_ZWAVEPLUS_INFO = 0x5E,
@@ -98,6 +99,33 @@ const struct zwave_app_cb *zwave_app_get_cb(void);
 const struct zwave_cc *zwave_cc_find(uint8_t cc);
 
 /**
+ * @brief Pass a command to its command class.
+ *
+ * @param ctx Where it came from.
+ * @param data Command Class, Command and payload.
+ * @param len Length of @p data.
+ * @return Its application status; NO_SUPPORT for an unknown command class.
+ */
+enum zwave_cc_status zwave_cc_dispatch(const struct zwave_cc_ctx *ctx, const uint8_t *data,
+				       uint8_t len);
+
+/**
+ * @brief Send a command to a node, segmented with Transport Service if it is longer than
+ *	  one frame (5046 clause 4.2.11).
+ *
+ * A segmented datagram is sent in the background; its delivery is not reported.
+ *
+ * @param dst Destination NodeID.
+ * @param data The command.
+ * @param len Its length.
+ * @retval 0 Delivered, or segmentation started.
+ * @retval -EBUSY Another segmented datagram is being sent.
+ * @retval -EMSGSIZE Too long, or too long for a broadcast.
+ * @return Otherwise, the error of @ref zwave_nwk_send.
+ */
+int zwave_cc_send(uint8_t dst, const uint8_t *data, uint8_t len);
+
+/**
  * @brief Return a response to the sender of a command; nothing if it came by multicast.
  *
  * @param ctx Where the command came from.
@@ -140,7 +168,7 @@ const struct zwave_assoc_dest *zwave_assoc_lifeline(size_t *n);
  * @param d The destination.
  * @param data The command.
  * @param len Its length.
- * @return The result of @ref zwave_nwk_send.
+ * @return The result of @ref zwave_cc_send.
  */
 int zwave_assoc_send(const struct zwave_assoc_dest *d, const uint8_t *data, uint8_t len);
 

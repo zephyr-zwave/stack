@@ -84,7 +84,7 @@ void zwave_cc_reply(const struct zwave_cc_ctx *ctx, const uint8_t *data, uint8_t
 	if (ctx->group) {
 		return;
 	}
-	ret = zwave_nwk_send(&nwk, ctx->src, data, len);
+	ret = zwave_cc_send(ctx->src, data, len);
 	if (ret != 0) {
 		LOG_WRN("response to %u failed: %d", ctx->src, ret);
 	}
@@ -108,9 +108,8 @@ void zwave_cc_lifeline_report(const struct zwave_cc_ctx *ctx, const uint8_t *dat
 	}
 }
 
-/** Pass a command to its command class. */
-static enum zwave_cc_status dispatch(const struct zwave_cc_ctx *ctx, const uint8_t *data,
-				     uint8_t len)
+enum zwave_cc_status zwave_cc_dispatch(const struct zwave_cc_ctx *ctx, const uint8_t *data,
+				       uint8_t len)
 {
 	const struct zwave_cc *cc;
 
@@ -150,7 +149,7 @@ static enum zwave_cc_status supervision_handle(const struct zwave_cc_ctx *ctx,
 		}
 		status = last_status[ctx->src];
 	} else {
-		status = dispatch(ctx, &data[SUPERVISION_GET_HDR_LEN], inner_len);
+		status = zwave_cc_dispatch(ctx, &data[SUPERVISION_GET_HDR_LEN], inner_len);
 	}
 	last_session[ctx->src] = SESSION_SEEN | (ctx->group ? SESSION_GROUP : 0) | sid;
 	last_status[ctx->src] = status;
@@ -180,7 +179,7 @@ static void on_rx(struct zwave_nwk *n, const struct zwave_nwk_rx *rx)
 	if (rx->src > ZWAVE_NODE_ID_MAX) {
 		return;
 	}
-	(void)dispatch(&ctx, rx->data, rx->len);
+	(void)zwave_cc_dispatch(&ctx, rx->data, rx->len);
 }
 
 /** Return every command class to factory default. */

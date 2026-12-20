@@ -4,11 +4,13 @@ menuconfig ZWAVE_APP
 	bool "Z-Wave application layer (Z-Wave Plus v2 end node)"
 	depends on ZWAVE_NWK
 	select HWINFO
+	select CRC
 	help
 	  The command classes of a Z-Wave Plus v2 Binary Switch: Z-Wave Plus
 	  Info, Version, Manufacturer Specific, Association, Multi Channel
 	  Association, Association Group Information, Supervision, Indicator,
-	  Powerlevel, Device Reset Locally, Basic and Binary Switch.
+	  Powerlevel, Device Reset Locally, Transport Service, Basic and
+	  Binary Switch.
 
 if ZWAVE_APP
 

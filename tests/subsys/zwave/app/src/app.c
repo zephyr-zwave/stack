@@ -14,7 +14,11 @@
 #include <string.h>
 #include <zephyr/kernel.h>
 #include <zephyr/ztest.h>
+#include <zephyr/sys/byteorder.h>
+#include <zephyr/sys/crc.h>
 #include <zephyr/zwave/app.h>
+
+#include "app_internal.h"
 
 /** HomeID of the network. */
 #define HOME_ID      0xC0FFEE01
@@ -203,7 +207,7 @@ ZTEST_SUITE(zwave_app, NULL, NULL, before, NULL, NULL);
 /** The NIF lists Z-Wave Plus Info first and leaves Basic out (5046 clauses 3.2.53.1.1, 2.2.14.1.1). */
 ZTEST(zwave_app, test_nif)
 {
-	static const uint8_t must[] = {0x6C, 0x85, 0x8E, 0x59, 0x72, 0x73, 0x86, 0x87, 0x25, 0x5A};
+	static const uint8_t must[] = {0x55, 0x6C, 0x85, 0x8E, 0x59, 0x72, 0x73, 0x86, 0x87, 0x25, 0x5A};
 	const struct logged *l;
 
 	CTL_SEND(0x01, 0x02); /* Request Node Information Frame */
@@ -234,6 +238,8 @@ ZTEST(zwave_app, test_version)
 	EXPECT(&ctl, 0x86, 0x14, 0x86, 3);
 	CTL_SEND(0x86, 0x13, 0x8E);
 	EXPECT(&ctl, 0x86, 0x14, 0x8E, 3);
+	CTL_SEND(0x86, 0x13, 0x55);
+	EXPECT(&ctl, 0x86, 0x14, 0x55, 2);
 	CTL_SEND(0x86, 0x13, 0x31); /* not supported */
 	EXPECT(&ctl, 0x86, 0x14, 0x31, 0);
 	CTL_SEND(0x86, 0x15);
@@ -426,4 +432,221 @@ ZTEST(zwave_app, test_device_reset_locally)
 	zassert_ok(zwave_app_reset_locally());
 	EXPECT(&ctl, 0x5A, 0x01);
 	zassert_equal(zwave_nwk_node_id(zwave_app_nwk()), 0);
+}
+
+/** Transport Service FCS initial value (G.9959 Table 10-1). */
+#define TS_FCS_INIT 0x1D0F
+/** Segment payload the tests send. */
+#define TS_SEG      39
+/** Time for a segment to arrive and be answered. */
+#define TS_SETTLE   K_MSEC(50)
+/** A little longer than aSarTransferTimeoutR2. */
+#define TS_RX_WAIT  K_MSEC(900)
+/** A little longer than aSarSegmentCompleteTimeoutR2. */
+#define TS_TX_WAIT  K_MSEC(1100)
+
+/** A 100-byte datagram, 3 segments: Supervision Get (Session 5) of Basic Set 0xFF, padded. */
+static uint8_t datagram[100];
+
+static void datagram_init(void)
+{
+	static const uint8_t head[] = {0x6C, 0x01, 0x05, 0x03, 0x20, 0x01, 0xFF};
+
+	for (size_t i = 0; i < sizeof(datagram); i++) {
+		datagram[i] = i;
+	}
+	memcpy(datagram, head, sizeof(head));
+}
+
+/** Send the segment of @ref datagram at @p off from the controller, without clearing its log. */
+static void send_segment(uint8_t sid, uint16_t off, bool bad_fcs)
+{
+	uint8_t f[TS_SEG + 7];
+	uint8_t plen = MIN(TS_SEG, sizeof(datagram) - off);
+	uint8_t n = 0;
+
+	f[n++] = 0x55;
+	f[n++] = off == 0 ? 0xC0 : 0xE0;
+	f[n++] = sizeof(datagram);
+	f[n++] = sid << 4;
+	if (off != 0) {
+		f[n++] = off;
+	}
+	memcpy(&f[n], &datagram[off], plen);
+	n += plen;
+	sys_put_be16(crc16_itu_t(TS_FCS_INIT, f, n) ^ (bad_fcs ? 1 : 0), &f[n]);
+	n += 2;
+
+	const struct zwave_mac_tx tx = {
+		.dst = DUT,
+		.seq = (ctl.seq++ % 0xF) + 1,
+		.ack_req = true,
+		.channel = EU_CH_R1_R2,
+		.rate = ZWAVE_RADIO_RATE_R2,
+		.payload = f,
+		.payload_len = n,
+	};
+
+	zassert_ok(zwave_mac_send(&ctl.mac, &tx));
+	k_sleep(TS_SETTLE);
+}
+
+/** Frames from the node under test that start with these bytes. */
+static int count(const struct peer *p, const uint8_t *data, uint8_t len)
+{
+	int n = 0;
+
+	for (size_t i = 0; i < p->log_len; i++) {
+		n += p->log[i].src == DUT && p->log[i].len >= len &&
+		     memcmp(p->log[i].data, data, len) == 0;
+	}
+
+	return n;
+}
+
+/** The FCS test vector of G.9959 Figure 10-4. */
+ZTEST(zwave_app, test_transport_service_fcs)
+{
+	static const uint8_t frame[] = {0xC2, 0xA2, 0x15, 0x0D, 0x03, 0x03, 0x02, 0x0B, 0x01};
+
+	zassert_equal(crc16_itu_t(TS_FCS_INIT, frame, sizeof(frame)), 0x2C66);
+}
+
+/** All segments arrive (5046 clause 4.2.11.2.1); a repeat of the last is completed again. */
+ZTEST(zwave_app, test_transport_service_receive)
+{
+	datagram_init();
+	ctl.log_len = 0;
+	send_segment(3, 0, false);
+	send_segment(3, 39, false);
+	zassert_equal(count(&ctl, (const uint8_t[]){0x55}, 1), 0, "answered early");
+	send_segment(3, 78, false);
+	EXPECT(&ctl, 0x55, 0xE8, 0x30);
+	EXPECT(&ctl, 0x6C, 0x02, 0x05, 0xFF, 0x00);
+	zassert_equal(switch_cb_state, 1);
+
+	/* Segment Complete lost (5046 clause 4.2.11.2.5): no second delivery. */
+	ctl.log_len = 0;
+	send_segment(3, 78, false);
+	EXPECT(&ctl, 0x55, 0xE8, 0x30);
+	zassert_equal(count(&ctl, (const uint8_t[]){0x6C, 0x02}, 2), 0);
+}
+
+/** A lost or corrupted middle segment is requested (5046 clause 4.2.11.2.3). */
+ZTEST(zwave_app, test_transport_service_lost_segment)
+{
+	datagram_init();
+	ctl.log_len = 0;
+	send_segment(4, 0, false);
+	send_segment(4, 39, true);
+	send_segment(4, 78, false);
+	EXPECT(&ctl, 0x55, 0xC8, 0x40, 39);
+	zassert_equal(switch_cb_state, -1);
+	ctl.log_len = 0;
+	send_segment(4, 39, false);
+	EXPECT(&ctl, 0x55, 0xE8, 0x40);
+	zassert_equal(switch_cb_state, 1);
+}
+
+/** Without the First Segment there is no session: Segment Wait (5046 clause 4.2.11.2.2). */
+ZTEST(zwave_app, test_transport_service_lost_first)
+{
+	datagram_init();
+	ctl.log_len = 0;
+	send_segment(5, 0, true);
+	send_segment(5, 39, false);
+	EXPECT(&ctl, 0x55, 0xF0, 0x00);
+}
+
+/** A lost last segment is requested after the timeout, then the datagram is dropped (5046
+ * clause 4.2.11.2.4).
+ */
+ZTEST(zwave_app, test_transport_service_lost_last)
+{
+	datagram_init();
+	ctl.log_len = 0;
+	send_segment(6, 0, false);
+	send_segment(6, 39, false);
+	k_sleep(TS_RX_WAIT);
+	EXPECT(&ctl, 0x55, 0xC8, 0x60, 78);
+	k_sleep(TS_RX_WAIT);
+	ctl.log_len = 0;
+	send_segment(6, 78, false);
+	EXPECT(&ctl, 0x55, 0xF0, 0x00);
+	zassert_equal(switch_cb_state, -1);
+}
+
+/** A segment from another node during a transfer gets Segment Wait with the pending count. */
+ZTEST(zwave_app, test_transport_service_busy)
+{
+	static const uint8_t first[] = {0x55, 0xC0, 0x40, 0x10, 0xAA};
+	uint8_t f[sizeof(first) + 2];
+
+	datagram_init();
+	ctl.log_len = 0;
+	send_segment(7, 0, false);
+	memcpy(f, first, sizeof(first));
+	sys_put_be16(crc16_itu_t(TS_FCS_INIT, f, sizeof(first)), &f[sizeof(first)]);
+	send_from(&other, DUT, f, sizeof(f));
+	EXPECT(&other, 0x55, 0xF0, 0x02);
+}
+
+/** Collect the segments the node sent to the controller and check them against @p data. */
+static void check_sent(const uint8_t *data, uint8_t len, uint8_t *sid)
+{
+	uint8_t got[sizeof(datagram)] = {0};
+	int segments = 0;
+
+	for (size_t i = 0; i < ctl.log_len; i++) {
+		const struct logged *l = &ctl.log[i];
+		bool first = l->data[1] == 0xC0;
+		uint8_t hdr = first ? 4 : 5;
+		uint16_t off = first ? 0 : l->data[4];
+
+		if (l->src != DUT || l->data[0] != 0x55 || (l->data[1] & 0xD8) != 0xC0) {
+			continue;
+		}
+		zassert_equal(sys_get_be16(&l->data[l->len - 2]),
+			      crc16_itu_t(TS_FCS_INIT, l->data, l->len - 2), "bad FCS");
+		zassert_equal(l->data[2], len);
+		zassert_true(l->len - hdr - 2 <= TS_SEG);
+		memcpy(&got[off], &l->data[hdr], l->len - hdr - 2);
+		*sid = l->data[3] >> 4;
+		segments++;
+	}
+	zassert_equal(segments, 3);
+	zassert_mem_equal(got, data, len);
+}
+
+/** A long command is segmented; requests are answered and the last segment is sent again
+ * once without Segment Complete (5046 clauses 4.2.11.2.3 to 4.2.11.2.5).
+ */
+ZTEST(zwave_app, test_transport_service_send)
+{
+	uint8_t sid = 0;
+
+	datagram_init();
+	ctl.log_len = 0;
+	zassert_ok(zwave_cc_send(CTL, datagram, sizeof(datagram)));
+	k_sleep(SETTLE);
+	check_sent(datagram, sizeof(datagram), &sid);
+	zassert_equal(zwave_cc_send(CTL, datagram, sizeof(datagram)), -EBUSY);
+
+	CTL_SEND(0x55, 0xC8, sid << 4, 39);
+	zassert_equal(count(&ctl, (const uint8_t[]){0x55, 0xE0, sizeof(datagram), sid << 4, 39}, 5),
+		      1);
+	CTL_SEND(0x55, 0xE8, sid << 4);
+	zassert_ok(zwave_cc_send(CTL, datagram, sizeof(datagram)));
+	k_sleep(SETTLE);
+	check_sent(datagram, sizeof(datagram), &sid);
+
+	ctl.log_len = 0;
+	k_sleep(TS_TX_WAIT);
+	zassert_equal(count(&ctl, (const uint8_t[]){0x55, 0xE0, sizeof(datagram), sid << 4, 78}, 5),
+		      1);
+	k_sleep(TS_TX_WAIT);
+	zassert_ok(zwave_cc_send(CTL, datagram, 10), "short commands go unsegmented");
+	zassert_ok(zwave_cc_send(CTL, datagram, sizeof(datagram)), "gave up after one retry");
+	k_sleep(SETTLE);
+	CTL_SEND(0x55, 0xE8, (sid + 1) << 4);
 }
