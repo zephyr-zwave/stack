@@ -1,0 +1,10 @@
+sample:
+  name: Z-Wave light
+common:
+  tags: zwave
+  filter: dt_chosen_enabled("zephyr,zwave-radio") and dt_alias_exists("led0")
+tests:
+  sample.zwave.light:
+    build_only: true
+    integration_platforms:
+      - zgm230_rb4205b

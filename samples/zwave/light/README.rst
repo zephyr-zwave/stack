@@ -1,0 +1,22 @@
+.. zephyr:code-sample:: zwave-light
+   :name: Z-Wave light
+
+   A Z-Wave Plus v2 Binary Switch that drives an LED.
+
+Overview
+********
+
+The node is a Z-Wave Plus v2 Binary Switch Device Type. ``led0`` is the light, ``led1`` the
+Identify indicator. Button ``sw0`` toggles the light and reports it to the Lifeline, ``sw1``
+starts learn mode for inclusion or exclusion. The ``light`` shell command does the same from a
+console: ``light learn``, ``light toggle``, ``light reset`` and ``light info``.
+
+The network state is not stored yet: after a reset the node is in no network.
+
+Building and Running
+********************
+
+.. zephyr-app-commands::
+   :zephyr-app: samples/zwave/light
+   :board: zgm230_rb4205b
+   :goals: build flash
