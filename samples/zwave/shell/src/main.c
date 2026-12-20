@@ -4,7 +4,7 @@
 
 /**
  * @file
- * @brief Z-Wave MAC sample: everything happens in the zwave_mac shell command.
+ * @brief Z-Wave shell sample: everything happens in the zwave_mac and zwave_nwk shell commands.
  */
 
 /** Nothing to do; the shell runs in its own thread. */

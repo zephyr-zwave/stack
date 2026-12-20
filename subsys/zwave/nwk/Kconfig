@@ -49,6 +49,14 @@ config ZWAVE_NWK_RETURN_ROUTES
 	  nwkRecommendedNumberOfReturnRoutes is 4 (5006 Table 4.73); Route
 	  Number has 3 bits.
 
+config ZWAVE_NWK_SHELL
+	bool "Z-Wave network layer shell"
+	depends on SHELL
+	help
+	  The zwave_nwk shell command: one end node on the radio chosen as
+	  zephyr,zwave-radio, with learn mode, its addresses and return
+	  routes, and sending. Events and application frames are printed.
+
 module = ZWAVE_NWK
 module-str = Z-Wave NWK
 source "subsys/logging/Kconfig.template.log_config"

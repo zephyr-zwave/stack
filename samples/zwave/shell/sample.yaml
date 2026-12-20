@@ -1,10 +1,10 @@
 sample:
-  name: Z-Wave MAC shell
+  name: Z-Wave shell
 common:
   tags: zwave
   filter: dt_chosen_enabled("zephyr,zwave-radio")
 tests:
-  sample.zwave.mac:
+  sample.zwave.shell:
     build_only: true
     integration_platforms:
       - zgm230_rb4205b
