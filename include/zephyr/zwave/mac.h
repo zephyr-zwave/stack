@@ -110,6 +110,10 @@ struct zwave_mac_tx {
 	bool routed;
 	/** Set the Speed modified subfield. */
 	bool speed_modified;
+	/** Send with @ref src as source NodeID: a repeater keeps the original source. */
+	bool keep_src;
+	/** Source NodeID used when @ref keep_src is set. */
+	uint8_t src;
 	/** Channel to use. */
 	uint8_t channel;
 	/** Data rate to use. */

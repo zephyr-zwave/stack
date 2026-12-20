@@ -295,7 +295,7 @@ int zwave_mac_send(struct zwave_mac *mac, const struct zwave_mac_tx *tx)
 {
 	const struct zwave_mac_frame f = {
 		.home_id = mac->home_id,
-		.src = mac->node_id,
+		.src = tx->keep_src ? tx->src : mac->node_id,
 		.dst = tx->dst,
 		.header_type =
 			tx->mcast_mask != NULL ? ZWAVE_MAC_HDR_MULTICAST : ZWAVE_MAC_HDR_SINGLECAST,
