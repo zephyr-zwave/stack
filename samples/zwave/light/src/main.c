@@ -55,10 +55,26 @@ static const char *const event_names[] = {
 	[ZWAVE_NWK_EVT_ROUTES_CHANGED] = "return routes changed",
 };
 
+static void smart_start(struct k_work *work)
+{
+	int ret = zwave_app_smart_start();
+
+	if (ret != 0) {
+		printk("SmartStart failed: %d\n", ret);
+	}
+}
+
+/** Enters SmartStart Learn Mode. */
+static K_WORK_DEFINE(smart_start_work, smart_start);
+
 static void on_event(enum zwave_nwk_event event)
 {
 	printk("%s: home %08x node %u\n", event_names[event], zwave_nwk_home_id(zwave_app_nwk()),
 	       zwave_nwk_node_id(zwave_app_nwk()));
+	/* Out of a network, the light asks for SmartStart inclusion again. */
+	if (event == ZWAVE_NWK_EVT_EXCLUDED || event == ZWAVE_NWK_EVT_LEARN_TIMEOUT) {
+		k_work_submit(&smart_start_work);
+	}
 }
 
 static void on_switch(bool on)
@@ -135,6 +151,7 @@ static int cmd_reset(const struct shell *sh, size_t argc, char **argv)
 	int ret = zwave_app_reset_locally();
 
 	shell_print(sh, "reset: %d", ret);
+	k_work_submit(&smart_start_work);
 	return ret;
 }
 
@@ -164,6 +181,22 @@ static int cmd_dsk(const struct shell *sh, size_t argc, char **argv)
 	return 0;
 }
 
+static int cmd_qr(const struct shell *sh, size_t argc, char **argv)
+{
+	char qr[ZWAVE_QR_CODE_LEN + 1];
+	int ret = zwave_app_qr_code(qr, sizeof(qr));
+
+	if (ret < 0) {
+		return ret;
+	}
+	if (sh != NULL) {
+		shell_print(sh, "QR %s", qr);
+	} else {
+		printk("QR %s\n", qr);
+	}
+	return 0;
+}
+
 static int cmd_info(const struct shell *sh, size_t argc, char **argv)
 {
 	shell_print(sh, "home %08x node %u light %s", zwave_nwk_home_id(zwave_app_nwk()),
@@ -177,6 +210,7 @@ SHELL_STATIC_SUBCMD_SET_CREATE(light_cmds,
 	SHELL_CMD_ARG(reset, NULL, "Reset to factory default", cmd_reset, 1, 0),
 	SHELL_CMD_ARG(info, NULL, "HomeID, NodeID and light state", cmd_info, 1, 0),
 	SHELL_CMD_ARG(dsk, NULL, "DSK; its first 5 digits are the PIN", cmd_dsk, 1, 0),
+	SHELL_CMD_ARG(qr, NULL, "SmartStart QR code string", cmd_qr, 1, 0),
 	SHELL_SUBCMD_SET_END);
 
 SHELL_CMD_REGISTER(light, &light_cmds, "Z-Wave light", NULL);
@@ -198,6 +232,10 @@ int main(void)
 	printk("Z-Wave light: %d, home %08x node %u\n", ret, zwave_nwk_home_id(zwave_app_nwk()),
 	       zwave_nwk_node_id(zwave_app_nwk()));
 	print_dsk(NULL);
+	cmd_qr(NULL, 0, NULL);
+	if (ret == 0) {
+		k_work_submit(&smart_start_work);
+	}
 
 	return 0;
 }

@@ -18,6 +18,10 @@ The light joins with Security 2, asking for the S2 Unauthenticated and S2 Authen
 keys. It prints its Device Specific Key (DSK) at boot and on ``light dsk``; a controller
 granting S2 Authenticated asks for the PIN, the first 5 digits of the DSK.
 
+Out of a network the light is in SmartStart Learn Mode: a controller that was given its QR
+code (``light qr``, printed at boot) includes it without any button press. In a network it
+says so once at boot. ``light learn`` switches to classic learn mode.
+
 Building and Running
 ********************
 

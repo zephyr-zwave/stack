@@ -63,3 +63,8 @@ controller hears, e.g. a Lifeline report after `light toggle` or the node's remo
 Unauthenticated and Authenticated keys it requests, using the PIN the light prints at boot
 (`light dsk`, the first 5 digits of its DSK). Without the PIN only S2 Unauthenticated is
 granted. zwave-js keeps its network keys in `cache/keys.json`.
+
+`smartstart <seconds> <QR>` provisions the light from the QR code string it prints at boot
+(`light qr`) and enables SmartStart; the light, out of a network, then joins by itself with
+S2. `multicast <seconds> 10,9` switches a group of nodes, with S2 Multicast when they are
+secure.

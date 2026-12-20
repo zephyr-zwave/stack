@@ -1,19 +1,26 @@
 // SPDX-License-Identifier: Apache-2.0
 //
-// Drive a Silicon Labs Serial API controller with zwave-js to include or // Usage: node zwjs.mjs <serial port> include|include-s2|exclude|listen [seconds] [PIN]
-// include-s2 grants the S2 classes the node asks for; S2 Authenticated and Access Control
-// only with the PIN (the first 5 digits of the DSK). Network keys are made once in cache/. a node.
-// Usage: node zwjs.mjs <serial port> include|exclude|listen [seconds]
-// Needs `npm install zwave-js` in this folder. The debug log goes to zwave-<date>.log here.
+// Drive a Silicon Labs Serial API controller with zwave-js to include or exclude a node.
+// Usage: node zwjs.mjs <serial port> <mode> [seconds] [PIN|QR|nodes]
+//   include     classic inclusion, no security
+//   include-s2  grants the S2 classes the node asks for; S2 Authenticated and Access
+//               Control only with the PIN (the first 5 digits of the DSK)
+//   smartstart  provisions the node from its QR code string and waits for it to join; the
+//               entry is removed again on exit
+//   multicast   switches a group of nodes, e.g. 10,9, on and off (S2 Multicast if secure)
+//   exclude, listen
+// Network keys are made once in cache/. Needs `npm install zwave-js` in this folder. The
+// debug log goes to zwave-<date>.log here.
 
 import { randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { SecurityClass } from "@zwave-js/core";
+import { parseQRCodeString, SecurityClass } from "@zwave-js/core";
 import { Driver, InclusionStrategy, RFRegion } from "zwave-js";
 
 const [port, mode, seconds = "120", pin] = process.argv.slice(2);
-if (!port || !["include", "include-s2", "exclude", "listen"].includes(mode)) {
-	console.error("usage: node zwjs.mjs <serial port> include|include-s2|exclude|listen [seconds] [PIN]");
+if (!port || !["include", "include-s2", "smartstart", "multicast", "exclude", "listen"].includes(mode)) {
+	console.error("usage: node zwjs.mjs <port> include|include-s2|smartstart|multicast|exclude|listen " +
+		      "[seconds] [PIN|QR|node,node]");
 	process.exit(2);
 }
 const here = (f) => new URL(f, import.meta.url).pathname;
@@ -106,12 +113,33 @@ d.once("driver ready", async () => {
 				abort: () => log("S2 bootstrapping aborted"),
 			},
 		}));
+	} else if (mode === "smartstart") {
+		const info = await parseQRCodeString(pin);
+
+		log("provisioning", info.dsk, "classes", JSON.stringify(info.securityClasses));
+		c.provisionSmartStartNode(info);
+		log("SmartStart listening", await c.enableSmartStart());
+	} else if (mode === "multicast") {
+		const g = c.getMulticastGroup(pin.split(",").map(Number));
+
+		for (const on of [true, false, true, false]) {
+			try {
+				log("multicast set", on,
+				    JSON.stringify(await g.commandClasses["Binary Switch"].set(on)));
+			} catch (e) {
+				log("multicast set", on, "failed:", e.message);
+			}
+			await new Promise((r) => setTimeout(r, 2000));
+		}
 	} else if (mode === "exclude") {
 		log(mode, await c.beginExclusion());
 	}
 });
 await d.start();
 setTimeout(async () => {
+	if (mode === "smartstart") {
+		d.controller.unprovisionSmartStartNode((await parseQRCodeString(pin)).dsk);
+	}
 	await d.destroy();
 	process.exit(0);
 }, Number(seconds) * 1000);
