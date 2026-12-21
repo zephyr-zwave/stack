@@ -40,8 +40,8 @@ Labs' Serial API controller driven by zwave-js 15.34.1.
 | ITU-T G.9959 clause 10 | SAR (Transport Service) | Yes | As the Transport Service Command Class, below. |
 | 5006 chapter 4, 5012 | Classic network layer | Partial | End node only; see the network layer table. The 5012 test cases were not run as such. |
 | 5006 chapter 6, 5009, 5007, 5008, 5010 | Z-Wave Long Range | No | |
-| 5046 chapters 2 to 6 | Command classes | Partial | 17 of 137 in part or in full, the No Operation and Z-Wave Protocol classes included; see the command class table. |
-| 5046 chapter 7 | Z-Wave Plus v2 device types | Partial | Binary Switch (`samples/zwave/light`). Every command class Z-Wave Plus v2 requires is there except Firmware Update Meta Data. |
+| 5046 chapters 2 to 6 | Command classes | Partial | 18 of 137 in part or in full, the No Operation and Z-Wave Protocol classes included; see the command class table. |
+| 5046 chapter 7 | Z-Wave Plus v2 device types | Partial | Binary Switch (`samples/zwave/light`). Every command class Z-Wave Plus v2 requires is there, some in part. |
 | 5046 clauses 4.2.5 to 4.2.7 | Security | Partial | S2 version 2 for a joining node; see the security table. No S0. |
 | 5044, 5043 | SmartStart QR code, provisioning information | Partial | QR code version 1 with the ProductType and ProductID TLVs; none of the other 5043 types. |
 | 5023 | Host API (Serial API) | No | |
@@ -192,7 +192,7 @@ light: the node never requests the S0 key, and refuses a KEX Set granting it (KE
 | 0x77 | Node Naming | v1 | — | No |  |
 | 0x78 | Node Provisioning | v1 | — | No |  |
 | 0x79 | Sound Switch | v2 | — | No |  |
-| 0x7A | Firmware Update Meta Data | v8 | — | No | **Required for Z-Wave Plus v2.** Needs a bootloader on the boards |
+| 0x7A | Firmware Update Meta Data | v8 | v8 | Yes | **Required for Z-Wave Plus v2.** With MCUboot; one firmware target, one report per Get, no resuming, no reading the firmware back |
 | 0x7B | Grouping Name | v1 | — | No | Spec: deprecated. |
 | 0x7C | Remote Association Activate | v1 | — | No | Spec: obsoleted. |
 | 0x7D | Remote Association | v1 | — | No | Spec: obsoleted. |
@@ -278,5 +278,6 @@ granted. zwave-js keeps its network keys in `cache/keys.json`.
 
 `smartstart <seconds> <QR>` provisions the light from the QR code string it prints at boot
 (`light qr`) and enables SmartStart; the light, out of a network, then joins by itself with
-S2. `multicast <seconds> 10,9` switches a group of nodes, with S2 Multicast when they are
+S2. `update <seconds> 11,<zephyr.signed.bin>` sends node 11 a new firmware image; allow 3000 s,
+the light's 192 KB took 42 minutes. `multicast <seconds> 10,9` switches a group of nodes, with S2 Multicast when they are
 secure.
