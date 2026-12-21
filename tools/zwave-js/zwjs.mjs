@@ -1,13 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 // Drive a Silicon Labs Serial API controller with zwave-js to include or exclude a node.
-// Usage: node zwjs.mjs <serial port> <mode> [seconds] [PIN|QR|nodes]
+// Usage: node zwjs.mjs <serial port> <mode> [seconds] [PIN|QR|nodes|node,file]
 //   include     classic inclusion, no security
 //   include-s2  grants the S2 classes the node asks for; S2 Authenticated and Access
 //               Control only with the PIN (the first 5 digits of the DSK)
 //   smartstart  provisions the node from its QR code string and waits for it to join; the
 //               entry is removed again on exit
 //   multicast   switches a group of nodes, e.g. 10,9, on and off (S2 Multicast if secure)
+//   remove-failed  removes nodes that no longer answer, e.g. 3,4, from the controller
+//   update      interviews a node again and sends it a signed image, e.g. 11,zephyr.signed.bin
 //   exclude, listen
 // Network keys are made once in cache/. Needs `npm install zwave-js` in this folder. The
 // debug log goes to zwave-<date>.log here.
@@ -18,9 +20,11 @@ import { parseQRCodeString, SecurityClass } from "@zwave-js/core";
 import { Driver, InclusionStrategy, RFRegion } from "zwave-js";
 
 const [port, mode, seconds = "120", pin] = process.argv.slice(2);
-if (!port || !["include", "include-s2", "smartstart", "multicast", "exclude", "listen"].includes(mode)) {
-	console.error("usage: node zwjs.mjs <port> include|include-s2|smartstart|multicast|exclude|listen " +
-		      "[seconds] [PIN|QR|node,node]");
+const modes = ["include", "include-s2", "smartstart", "multicast", "remove-failed", "update",
+	       "exclude", "listen"];
+if (!port || !modes.includes(mode)) {
+	console.error(`usage: node zwjs.mjs <port> ${modes.join("|")} [seconds] ` +
+		      "[PIN|QR|node,node|node,file]");
 	process.exit(2);
 }
 const here = (f) => new URL(f, import.meta.url).pathname;
@@ -131,6 +135,35 @@ d.once("driver ready", async () => {
 			}
 			await new Promise((r) => setTimeout(r, 2000));
 		}
+	} else if (mode === "remove-failed") {
+		for (const id of pin.split(",").map(Number)) {
+			try {
+				/* The controller refuses if the node answers a NOP. */
+				await c.removeFailedNode(id);
+			} catch (e) {
+				log("remove failed node", id, "failed:", e.message);
+			}
+		}
+		log("nodes", JSON.stringify([...c.nodes.keys()]));
+	} else if (mode === "update") {
+		const [id, file] = pin.split(",");
+		const n = c.nodes.getOrThrow(Number(id));
+		const cc = n.commandClasses["Firmware Update Meta Data"];
+		const interviewed = new Promise((r) => n.once("interview completed", r));
+
+		await n.refreshInfo();
+		await interviewed;
+		log("firmware", n.firmwareVersion, JSON.stringify(await cc.getMetaData()));
+		n.on("firmware update progress", (_n, p) => {
+			if (p.sentFragments % 200 === 0) {
+				log("fragments", p.sentFragments, "of", p.totalFragments);
+			}
+		});
+		const result = await n.updateFirmware([{ data: readFileSync(file),
+							 firmwareTarget: 0 }]);
+
+		log("update", JSON.stringify(result));
+		n.once("interview completed", () => log("firmware now", n.firmwareVersion));
 	} else if (mode === "exclude") {
 		log(mode, await c.beginExclusion());
 	}
