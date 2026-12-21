@@ -22,6 +22,17 @@ Out of a network the light is in SmartStart Learn Mode: a controller that was gi
 code (``light qr``, printed at boot) includes it without any button press. In a network it
 says so once at boot. ``light learn`` switches to classic learn mode.
 
+The firmware can be updated over Z-Wave with the Firmware Update Meta Data command class.
+MCUboot, built along with the sample, checks the signature of the new image and swaps it in. The
+light confirms it once it has started and resumed its network; otherwise MCUboot goes back to
+the old one at the next reset. Give the controller ``build/light/zephyr/zephyr.signed.bin`` of
+a build with a higher version in the ``VERSION`` file, for Firmware Target 0.
+
+.. warning::
+
+   The images are signed with MCUboot's example key, which anybody has. Set
+   ``SB_CONFIG_BOOT_SIGNATURE_KEY_FILE`` to your own key in a product.
+
 Building and Running
 ********************
 
@@ -29,3 +40,4 @@ Building and Running
    :zephyr-app: samples/zwave/light
    :board: zgm230_rb4205b
    :goals: build flash
+   :west-args: --sysbuild

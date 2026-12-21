@@ -10,6 +10,8 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <zephyr/app_version.h>
+#include <zephyr/dfu/mcuboot.h>
 #include <zephyr/drivers/gpio.h>
 #include <zephyr/input/input.h>
 #include <zephyr/kernel.h>
@@ -28,6 +30,8 @@
 #define ICON_ON_OFF_SWITCH_PLUGIN  0x0701
 /** No Manufacturer ID is assigned to this project. */
 #define MANUFACTURER_ID_NONE       0xFFFF
+/** Firmware ID; prj.conf puts it in the image, after the Manufacturer ID. */
+#define FIRMWARE_ID                0x0001
 
 static const struct gpio_dt_spec light_led = GPIO_DT_SPEC_GET(DT_ALIAS(led0), gpios);
 static const struct gpio_dt_spec identify_led = GPIO_DT_SPEC_GET(DT_ALIAS(led1), gpios);
@@ -42,8 +46,9 @@ static const struct zwave_app_info info = {
 	.manufacturer_id = MANUFACTURER_ID_NONE,
 	.product_type_id = 0x0001,
 	.product_id = 0x0001,
-	.fw_version = 0,
-	.fw_sub_version = 1,
+	.firmware_id = FIRMWARE_ID,
+	.fw_version = APP_VERSION_MAJOR,
+	.fw_sub_version = APP_VERSION_MINOR,
 	.hw_version = 1,
 };
 
@@ -229,8 +234,12 @@ int main(void)
 	if (ret == 0) {
 		ret = zwave_app_resume();
 	}
-	printk("Z-Wave light: %d, home %08x node %u\n", ret, zwave_nwk_home_id(zwave_app_nwk()),
-	       zwave_nwk_node_id(zwave_app_nwk()));
+	if (ret == 0 && !boot_is_img_confirmed()) {
+		/* The updated firmware is back on the network: MCUboot shall keep it. */
+		printk("new firmware confirmed: %d\n", boot_write_img_confirmed());
+	}
+	printk("Z-Wave light " APP_VERSION_STRING ": %d, home %08x node %u\n", ret,
+	       zwave_nwk_home_id(zwave_app_nwk()), zwave_nwk_node_id(zwave_app_nwk()));
 	print_dsk(NULL);
 	cmd_qr(NULL, 0, NULL);
 	if (ret == 0) {

@@ -6,5 +6,6 @@ common:
 tests:
   sample.zwave.light:
     build_only: true
+    sysbuild: true
     integration_platforms:
       - zgm230_rb4205b
