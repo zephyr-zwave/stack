@@ -7,3 +7,6 @@ project(zwave_app)
 target_sources(app PRIVATE src/app.c src/s2_crypto.c)
 # The Transport Service test sends through the internal zwave_cc_send().
 target_include_directories(app PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../../../../subsys/zwave/app)
+target_link_libraries(app PRIVATE MCUBOOT_BOOTUTIL)
+# The firmware update tests catch the reboot.
+target_link_options(app PUBLIC -Wl,--wrap=sys_reboot)

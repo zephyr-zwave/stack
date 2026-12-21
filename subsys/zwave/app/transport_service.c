@@ -53,8 +53,8 @@ LOG_MODULE_DECLARE(zwave_app, CONFIG_ZWAVE_APP_LOG_LEVEL);
 #define FCS_INIT          0x1D0F
 /** Longest segment payload sent (5046 clause 4.2.11.1). */
 #define SEG_PAYLOAD_MAX   39
-/** Longest datagram accepted: the 3 segments 5046 clause 4.2.11.1 requires. */
-#define DATAGRAM_MAX      (3 * SEG_PAYLOAD_MAX)
+/** Longest datagram sent and accepted. */
+#define DATAGRAM_MAX      ZWAVE_DATAGRAM_MAX
 /** Longest frame sent without segmentation: a whole segment frame fits any route. */
 #define UNSEGMENTED_MAX   (SUBSEQUENT_HDR_LEN + SEG_PAYLOAD_MAX + FCS_LEN)
 /** Wait for missing segments (aSarTransferTimeoutR2; at least the R3 value too). */

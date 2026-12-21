@@ -12,6 +12,8 @@ zephyr_library_sources(
   version.c
   zwave_plus_info.c
 )
+zephyr_library_sources_ifdef(CONFIG_ZWAVE_APP_FIRMWARE_UPDATE firmware_update.c)
+zephyr_library_link_libraries_ifdef(CONFIG_ZWAVE_APP_FIRMWARE_UPDATE MCUBOOT_BOOTUTIL)
 zephyr_library_sources_ifdef(CONFIG_ZWAVE_APP_SETTINGS storage.c)
 zephyr_library_sources_ifdef(CONFIG_ZWAVE_APP_S2 s2_crypto.c security2.c smart_start.c)
 

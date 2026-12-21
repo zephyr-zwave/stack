@@ -30,12 +30,16 @@ enum zwave_cc_id {
 	ZWAVE_CC_SUPERVISION = 0x6C,
 	ZWAVE_CC_MANUFACTURER_SPECIFIC = 0x72,
 	ZWAVE_CC_POWERLEVEL = 0x73,
+	ZWAVE_CC_FIRMWARE_UPDATE_MD = 0x7A,
 	ZWAVE_CC_ASSOCIATION = 0x85,
 	ZWAVE_CC_VERSION = 0x86,
 	ZWAVE_CC_INDICATOR = 0x87,
 	ZWAVE_CC_MULTI_CHANNEL_ASSOCIATION = 0x8E,
 	ZWAVE_CC_SECURITY_2 = 0x9F,
 };
+
+/** Longest command, encapsulation included: the 3 segments 5046 clause 4.2.11.1 requires. */
+#define ZWAVE_DATAGRAM_MAX 117
 
 /** Application status of a command, as Supervision reports it (5046 Table 4.35). */
 enum zwave_cc_status {

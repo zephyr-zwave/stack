@@ -10,7 +10,7 @@ menuconfig ZWAVE_APP
 	  Info, Version, Manufacturer Specific, Association, Multi Channel
 	  Association, Association Group Information, Supervision, Indicator,
 	  Powerlevel, Device Reset Locally, Transport Service, Basic and
-	  Binary Switch.
+	  Binary Switch. Security 2 and Firmware Update are options.
 
 if ZWAVE_APP
 
@@ -70,6 +70,28 @@ config ZWAVE_APP_S2_KEYS
 	  Requested Keys of the KEX Report (5046 Table 4.19): bit 0 S2
 	  Unauthenticated, bit 1 S2 Authenticated, bit 2 S2 Access Control.
 	  Authenticated classes need the DSK, which zwave_app_dsk() returns.
+
+config ZWAVE_APP_FIRMWARE_UPDATE
+	bool "Firmware Update Meta Data"
+	default y if BOOTLOADER_MCUBOOT
+	depends on MCUBOOT_IMG_MANAGER
+	depends on IMG_ERASE_PROGRESSIVELY
+	depends on REBOOT
+	help
+	  Firmware Update Meta Data Command Class, version 8 (5046 clause
+	  3.2.22): firmware updates over Z-Wave, installed by MCUboot. Images
+	  carry the Manufacturer ID and Firmware ID in the protected TLV
+	  ZWAVE_FW_TLV_ID. The application confirms a new image with
+	  boot_write_img_confirmed(), or MCUboot reverts it at the next boot.
+
+config ZWAVE_APP_FIRMWARE_UPDATE_WAIT_TIME
+	int "Seconds until the node is back after an update"
+	default 30
+	range 1 65534
+	depends on ZWAVE_APP_FIRMWARE_UPDATE
+	help
+	  WaitTime of the Firmware Update Meta Data Status Report: how long
+	  MCUboot takes to swap the images and the node to start again.
 
 module = ZWAVE_APP
 module-str = Z-Wave application layer

@@ -7,8 +7,9 @@
  * @brief Z-Wave application layer: the command classes of a Z-Wave Plus v2 end node.
  *
  * Implements the Root Device command classes every Z-Wave Plus v2 node supports (5046 clause
- * 7.2.2.1), except Security 2, Transport Service and Firmware Update Meta Data, and the Binary
- * Switch Device Type (5046 clause 7.3.5.9). There is one node per image.
+ * 7.2.2.1) and the Binary Switch Device Type (5046 clause 7.3.5.9). There is one node per image.
+ * Security 2 needs CONFIG_ZWAVE_APP_S2, Firmware Update Meta Data MCUboot and
+ * CONFIG_ZWAVE_APP_FIRMWARE_UPDATE.
  */
 
 #ifndef ZEPHYR_INCLUDE_ZWAVE_APP_H_
@@ -51,6 +52,8 @@ struct zwave_app_info {
 	uint16_t product_type_id;
 	/** Product ID. */
 	uint16_t product_id;
+	/** Firmware 0 ID, chosen by the manufacturer; an update must have the same. */
+	uint16_t firmware_id;
 	/** Firmware 0 Version. */
 	uint8_t fw_version;
 	/** Firmware 0 Sub Version. */
@@ -58,6 +61,14 @@ struct zwave_app_info {
 	/** Hardware Version; 0 should not be used. */
 	uint8_t hw_version;
 };
+
+/**
+ * MCUboot image TLV that says which product a firmware update is for: Manufacturer ID and
+ * Firmware ID, big endian. It must be protected; imgtool's --custom-tlv adds it.
+ */
+#define ZWAVE_FW_TLV_ID  0x00A0
+/** Length of @ref ZWAVE_FW_TLV_ID. */
+#define ZWAVE_FW_TLV_LEN 4
 
 /** Callbacks into the application, called from the stack's threads. */
 struct zwave_app_cb {
