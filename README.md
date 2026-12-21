@@ -24,6 +24,23 @@ Twister needs it in the environment instead: `ZEPHYR_EXTRA_MODULES=<path>/zwave 
   libraries, which upstream hal_silabs does not have yet: the local `zgm230s` branch of
   `modules/hal/silabs` adds them from Simplicity SDK 2026.6.1.
 
+## Security
+
+The application layer supports Security 2, version 2, as a joining node: S2 bootstrapping
+(Unauthenticated, Authenticated and Access Control), singlecast encapsulation, S2 Multicast
+reception, Network Layer Security and SmartStart with its QR code. The cryptography comes from
+Zephyr's PSA Crypto API.
+
+Security 0 (`COMMAND_CLASS_SECURITY`, 0x98) is not implemented, on purpose. The stack is
+written from the Z-Wave Alliance specifications only, and the Security 0 chapter of the 2026A
+package (5046 clause 4.2.5) does not specify its cryptography. It defines the commands, the
+frame flows, the timers and the all-zero temporary key, and says commands are encapsulated
+"using AES-128", but not the AES mode, how the message authentication code is computed or
+which bytes it covers, nor how the encryption and authentication keys are derived from the
+network key. No other document in the package defines them either. Rather than take them from
+another source, S0 was left out. S2 replaces it, and Z-Wave Plus v2 does not require S0 for the
+light: the node never requests the S0 key, and refuses a KEX Set granting it (KEX Fail, key).
+
 ## Tests
 
 The native_sim tests run in a Linux container (`tools/docker`), on the host's architecture,
