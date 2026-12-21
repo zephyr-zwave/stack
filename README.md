@@ -24,12 +24,63 @@ Twister needs it in the environment instead: `ZEPHYR_EXTRA_MODULES=<path>/zwave 
   libraries, which upstream hal_silabs does not have yet: the local `zgm230s` branch of
   `modules/hal/silabs` adds them from Simplicity SDK 2026.6.1.
 
-## Security
+## Support status
 
-The application layer supports Security 2, version 2, as a joining node: S2 bootstrapping
-(Unauthenticated, Authenticated and Access Control), singlecast encapsulation, S2 Multicast
-reception, Network Layer Security and SmartStart with its QR code. The cryptography comes from
-Zephyr's PSA Crypto API.
+What the stack implements against the 2026A specification package and ITU-T G.9959. Status:
+**Yes** done, **Partial** done with the gaps listed, **No** not started, **N/A** does not
+apply. Hardware tests ran on two BRD4205B boards in the EU region, one of them running Silicon
+Labs' Serial API controller driven by zwave-js 15.34.1.
+
+### By specification
+
+| Specification | Area | Status | Notes |
+|---------------|------|--------|-------|
+| ITU-T G.9959 clause 7, 5005, 5013 | PHY and frequency plans | Partial | Radio driver API, simulated and EFR32 (RAIL) drivers; R1, R2 and R3; the frequency plans of all 10 regions are in the drivers, only EU is tested on hardware. The 5013 test cases were not run as such. |
+| ITU-T G.9959 clause 8, 5004, 5011 | MAC | Partial | Singlecast, multicast, broadcast, ACK, retransmission, LBT and random backoff, HomeID filtering, Explore MPDUs (sending), channel configurations 1 and 2. Missing: channel configuration 3 (JP, KR), wake-up beams (FLiRS), CCA finding the channel busy is untested. Sim tests follow 5011. |
+| ITU-T G.9959 clause 10 | SAR (Transport Service) | Yes | As the Transport Service Command Class, below. |
+| 5006 chapter 4, 5012 | Classic network layer | Partial | End node only; see the network layer table. The 5012 test cases were not run as such. |
+| 5006 chapter 6, 5009, 5007, 5008, 5010 | Z-Wave Long Range | No | |
+| 5046 chapters 2 to 6 | Command classes | Partial | 17 of 137 in part or in full, the No Operation and Z-Wave Protocol classes included; see the command class table. |
+| 5046 chapter 7 | Z-Wave Plus v2 device types | Partial | Binary Switch (`samples/zwave/light`). Every command class Z-Wave Plus v2 requires is there except Firmware Update Meta Data. |
+| 5046 clauses 4.2.5 to 4.2.7 | Security | Partial | S2 version 2 for a joining node; see the security table. No S0. |
+| 5044, 5043 | SmartStart QR code, provisioning information | Partial | QR code version 1 with the ProductType and ProductID TLVs; none of the other 5043 types. |
+| 5023 | Host API (Serial API) | No | |
+| 5032, 5037, 5042 | Registries | Yes | Lifeline commands, icon types and indicator IDs come from them. |
+
+### Network layer (5006 chapter 4)
+
+| Feature | End node | Controller |
+|---------|----------|------------|
+| Classic inclusion and exclusion (learn mode) | Yes | No |
+| SmartStart inclusion, Included Node Information | Yes | No |
+| Network Wide Inclusion and Exclusion, Set NWI Mode, Exclude Request | No | No |
+| Node Information, Request Node Information | Yes | No |
+| Neighbour discovery: Find and Get Nodes in Range, NOP Power, Range Info, Command Complete | Yes, without NOP Power dampening | No |
+| Return routes: Assign Return Route | Yes | No |
+| Priority and SUC return routes | No | No |
+| Routed frames: sending, repeating, Routed ACK | Yes | No |
+| Routed Error, silent ACK | No | No |
+| Explore frames | Inclusion Request sending only; no Normal or Search Result frames, no repeating, no route discovery | No |
+| Lost, Accept Lost | No | No |
+| Network Layer Security (covered commands only S2 encrypted) | Yes | No |
+| Keeping HomeID, NodeID and return routes across reboots | Yes | No |
+| Controller role: add and remove nodes, routing table, SUC and SIS, controller replication, network updates | N/A | No |
+| Sleeping and FLiRS nodes (wake-up beams) | No: always listening only | No |
+
+### Security (5046 clauses 4.2.5 to 4.2.7)
+
+| Feature | Status | Notes |
+|---------|--------|-------|
+| S2 bootstrapping, joining node: S2 Unauthenticated, Authenticated, Access Control | Yes | DSK PIN or QR code; the KEX checks, timeouts and KEX Fail of 4.2.6.6.5, also for commands at the wrong class. |
+| S2 bootstrapping, including node | No | Comes with the controller role. |
+| S2 singlecast encapsulation (SPAN) | Yes | |
+| S2 Multicast | Partial | Receiving, with MPAN, MGRP and MOS; no sending, which an end node does not need. |
+| Network Layer Security (S2 version 2) | Partial | NLS State Get, Set and Report and the covered network commands; no NLS Node List, which the SIS answers. Tested in simulation only: zwave-js 15.34 has no NLS. |
+| Client-Side Authentication | N/A | For devices without a DSK label; the light has one. |
+| SmartStart | Yes | Learn mode, retries after a failed S2 bootstrapping, QR code string. |
+| Security 0 | No | Skipped, see below. |
+
+The cryptography comes from Zephyr's PSA Crypto API.
 
 Security 0 (`COMMAND_CLASS_SECURITY`, 0x98) is not implemented, on purpose. The stack is
 written from the Z-Wave Alliance specifications only, and the Security 0 chapter of the 2026A
@@ -40,6 +91,150 @@ which bytes it covers, nor how the encryption and authentication keys are derive
 network key. No other document in the package defines them either. Rather than take them from
 another source, S0 was left out. S2 replaces it, and Z-Wave Plus v2 does not require S0 for the
 light: the node never requests the S0 key, and refuses a KEX Set granting it (KEX Fail, key).
+
+### Command classes (5046, versions from the `zwave_5030_1.xml` registry)
+
+"Spec" is the latest version defined, "Supported" the version the stack implements.
+
+| ID | Command Class | Spec | Supported | Status | Notes |
+|----|---------------|------|-----------|--------|-------|
+| 0x00 | No Operation | v1 | v1 | Yes |  |
+| 0x01 | Z-Wave Protocol | v1 | v1 | Partial | End node network commands; see the network layer table |
+| 0x02 | Zensor Net | v1 | — | No |  |
+| 0x04 | Z-Wave Long Range | v1 | — | No |  |
+| 0x20 | Basic | v2 | v2 | Yes | Required for the Binary Switch device type. Mapped to Binary Switch; never in the NIF |
+| 0x21 | Controller Replication | v1 | — | No |  |
+| 0x22 | Application Status | v1 | — | No |  |
+| 0x23 | Z/IP | v4 | — | No |  |
+| 0x24 | Security Panel Mode | v1 | — | No |  |
+| 0x25 | Switch Binary | v2 | v2 | Yes | Required for the Binary Switch device type. Instant changes; Duration ignored |
+| 0x26 | Switch Multilevel | v4 | — | No |  |
+| 0x27 | Switch All | v1 | — | No |  |
+| 0x28 | Switch Toggle Binary | v1 | — | No | Spec: deprecated. |
+| 0x29 | Switch Toggle Multilevel | v1 | — | No | Spec: deprecated. |
+| 0x2A | Chimney Fan | v1 | — | No |  |
+| 0x2B | Scene Activation | v1 | — | No |  |
+| 0x2C | Scene Actuator Conf | v1 | — | No |  |
+| 0x2D | Scene Controller Conf | v1 | — | No |  |
+| 0x2E | Security Panel Zone | v1 | — | No |  |
+| 0x2F | Security Panel Zone Sensor | v1 | — | No |  |
+| 0x30 | Sensor Binary | v2 | — | No | Spec: deprecated. |
+| 0x31 | Sensor Multilevel | v11 | — | No |  |
+| 0x32 | Meter | v6 | — | No |  |
+| 0x33 | Switch Color | v3 | — | No |  |
+| 0x34 | Network Management Inclusion | v4 | — | No |  |
+| 0x35 | Meter Pulse | v1 | — | No | Spec: deprecated. |
+| 0x36 | Basic Tariff Info | v1 | — | No |  |
+| 0x37 | HRV Status | v1 | — | No |  |
+| 0x38 | Thermostat Heating | v1 | — | No |  |
+| 0x39 | HRV Control | v1 | — | No |  |
+| 0x3A | DCP Config | v1 | — | No |  |
+| 0x3B | DCP Monitor | v1 | — | No |  |
+| 0x3C | Meter Table Config | v1 | — | No |  |
+| 0x3D | Meter Table Monitor | v3 | — | No |  |
+| 0x3E | Meter Table Push | v1 | — | No |  |
+| 0x3F | Prepayment | v1 | — | No |  |
+| 0x40 | Thermostat Mode | v3 | — | No |  |
+| 0x41 | Prepayment Encapsulation | v1 | — | No |  |
+| 0x42 | Thermostat Operating State | v2 | — | No |  |
+| 0x43 | Thermostat Setpoint | v3 | — | No |  |
+| 0x44 | Thermostat Fan Mode | v5 | — | No |  |
+| 0x45 | Thermostat Fan State | v2 | — | No |  |
+| 0x46 | Climate Control Schedule | v1 | — | No | Spec: deprecated. |
+| 0x47 | Thermostat Setback | v1 | — | No |  |
+| 0x48 | Rate Table Config | v1 | — | No |  |
+| 0x49 | Rate Table Monitor | v1 | — | No |  |
+| 0x4A | Tariff Config | v1 | — | No |  |
+| 0x4B | Tariff Table Monitor | v1 | — | No |  |
+| 0x4C | Door Lock Logging | v1 | — | No |  |
+| 0x4D | Network Management Basic | v2 | — | No |  |
+| 0x4E | Schedule Entry Lock | v4 | — | No |  |
+| 0x4F | Z/IP 6LoWPAN | v1 | — | No |  |
+| 0x50 | Basic Window Covering | v1 | — | No | Spec: obsoleted. |
+| 0x51 | Mtp Window Covering | v1 | — | No | Spec: obsoleted. |
+| 0x52 | Network Management Proxy | v4 | — | No |  |
+| 0x53 | Schedule | v4 | — | No |  |
+| 0x54 | Network Management Primary | v1 | — | No |  |
+| 0x55 | Transport Service | v2 | v2 | Yes | **Required for Z-Wave Plus v2.** Up to 117-byte datagrams; no tie-breaking, no segmented multicast |
+| 0x56 | CRC 16 Encap | v1 | — | No |  |
+| 0x57 | Application Capability | v1 | — | No | Spec: obsoleted. |
+| 0x58 | Z/IP ND | v2 | — | No |  |
+| 0x59 | Association Group Info | v3 | v3 | Yes | **Required for Z-Wave Plus v2.** Lifeline group only |
+| 0x5A | Device Reset Locally | v1 | v1 | Yes | **Required for Z-Wave Plus v2.** |
+| 0x5B | Central Scene | v3 | — | No |  |
+| 0x5C | IP Association | v1 | — | No |  |
+| 0x5D | Antitheft | v3 | — | No | Spec: deprecated. |
+| 0x5E | Z-Wave Plus Info | v2 | v2 | Yes | **Required for Z-Wave Plus v2.** |
+| 0x5F | Z/IP Gateway | v1 | — | No |  |
+| 0x60 | Multi Channel | v4 | — | Partial | No End Points; only sends Multi Channel encapsulation to End Point Lifeline destinations |
+| 0x61 | Z/IP Portal | v1 | — | No |  |
+| 0x62 | Door Lock | v4 | — | No |  |
+| 0x63 | User Code | v2 | — | No |  |
+| 0x64 | Humidity Control Setpoint | v2 | — | No |  |
+| 0x65 | DMX | v1 | — | No |  |
+| 0x66 | Barrier Operator | v1 | — | No |  |
+| 0x67 | Network Management Installation Maintenance | v4 | — | No |  |
+| 0x68 | Z/IP Naming | v1 | — | No |  |
+| 0x69 | Mailbox | v2 | — | No |  |
+| 0x6A | Window Covering | v1 | — | No |  |
+| 0x6B | Irrigation | v1 | — | No |  |
+| 0x6C | Supervision | v2 | v2 | Yes | **Required for Z-Wave Plus v2.** Commands complete at once: never WORKING |
+| 0x6D | Humidity Control Mode | v2 | — | No |  |
+| 0x6E | Humidity Control Operating State | v1 | — | No |  |
+| 0x6F | Entry Control | v1 | — | No |  |
+| 0x70 | Configuration | v4 | — | No |  |
+| 0x71 | Notification | v8 | — | No |  |
+| 0x72 | Manufacturer Specific | v2 | v2 | Yes | **Required for Z-Wave Plus v2.** Device Specific Report: serial number from hwinfo |
+| 0x73 | Powerlevel | v1 | v1 | Partial | **Required for Z-Wave Plus v2.** Test frames work; the set level does not lower the radio power yet |
+| 0x74 | Inclusion Controller | v1 | — | No |  |
+| 0x75 | Protection | v2 | — | No |  |
+| 0x76 | Lock | v1 | — | No | Spec: deprecated. |
+| 0x77 | Node Naming | v1 | — | No |  |
+| 0x78 | Node Provisioning | v1 | — | No |  |
+| 0x79 | Sound Switch | v2 | — | No |  |
+| 0x7A | Firmware Update Meta Data | v8 | — | No | **Required for Z-Wave Plus v2.** Needs a bootloader on the boards |
+| 0x7B | Grouping Name | v1 | — | No | Spec: deprecated. |
+| 0x7C | Remote Association Activate | v1 | — | No | Spec: obsoleted. |
+| 0x7D | Remote Association | v1 | — | No | Spec: obsoleted. |
+| 0x7E | Antitheft Unlock | v1 | — | No |  |
+| 0x80 | Battery | v3 | — | No |  |
+| 0x81 | Clock | v1 | — | No | Spec: deprecated. |
+| 0x82 | Hail | v1 | — | No | Spec: obsoleted. |
+| 0x83 | User Credential | v2 | — | No |  |
+| 0x84 | Wake Up | v3 | — | No |  |
+| 0x85 | Association | v4 | v2 | Yes | **Required for Z-Wave Plus v2.** Lifeline group, 5 destinations by default |
+| 0x86 | Version | v4 | v3 | Yes | **Required for Z-Wave Plus v2.** |
+| 0x87 | Indicator | v4 | v3 | Partial | **Required for Z-Wave Plus v2.** Identify indicator (0x50) only |
+| 0x88 | Proprietary | v1 | — | No | Spec: obsoleted. |
+| 0x89 | Language | v1 | — | No |  |
+| 0x8A | Time | v3 | — | No |  |
+| 0x8B | Time Parameters | v1 | — | No |  |
+| 0x8C | Geographic Location | v2 | — | No |  |
+| 0x8E | Multi Channel Association | v5 | v3 | Yes | **Required for Z-Wave Plus v2.** Lifeline group |
+| 0x8F | Multi Command | v1 | — | No |  |
+| 0x90 | Energy Production | v1 | — | No |  |
+| 0x91 | Manufacturer Proprietary | v1 | — | No |  |
+| 0x92 | Screen Meta Data | v2 | — | No |  |
+| 0x93 | Screen Attributes | v2 | — | No |  |
+| 0x94 | Simple AV Control | v4 | — | No |  |
+| 0x95 | AV Content Directory Meta Data | v1 | — | No |  |
+| 0x96 | AV Renderer Status | v1 | — | No |  |
+| 0x97 | AV Content Search Meta Data | v1 | — | No |  |
+| 0x98 | Security | v1 | — | No | Skipped: its cryptography is not in the specifications, see Security |
+| 0x99 | AV Tagging Meta Data | v1 | — | No |  |
+| 0x9A | IP Configuration | v1 | — | No | Spec: obsoleted. |
+| 0x9B | Association Command Configuration | v1 | — | No |  |
+| 0x9C | Sensor Alarm | v1 | — | No |  |
+| 0x9D | Silence Alarm | v1 | — | No |  |
+| 0x9E | Sensor Configuration | v1 | — | No | Spec: obsoleted. |
+| 0x9F | Security 2 | v2 | v2 | Partial | **Required for Z-Wave Plus v2.** Joining node only; see the security table |
+| 0xA0 | IR Repeater | v1 | — | No |  |
+| 0xA1 | Authentication | v1 | — | No |  |
+| 0xA2 | Authentication Media Write | v1 | — | No |  |
+| 0xA3 | Generic Schedule | v1 | — | No |  |
+| 0xA4 | Active Schedule | v1 | — | No |  |
+| 0xEF | Mark | v1 |  | N/A | A list separator, not a command class |
+| 0xF0 | Non Interoperable | v1 | — | No |  |
 
 ## Tests
 
