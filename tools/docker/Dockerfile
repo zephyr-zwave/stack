@@ -24,7 +24,8 @@ RUN npm install --prefix /opt/zwjs --no-audit --no-fund \
 	ln -s /opt/zwjs/node_modules /node_modules && \
 	ln -s /opt/zwjs/node_modules/node-linux-x64/bin/node /usr/local/bin/node
 
-# The west workspace is mounted at /work.
+# The west workspace is mounted at /work; its owner need not be this container's user.
+RUN git config --system --add safe.directory '*'
 ENV ZEPHYR_BASE=/work/zephyr \
 	ZEPHYR_TOOLCHAIN_VARIANT=host \
 	ZEPHYR_EXTRA_MODULES="/work/zwave;/work/modules/bsim_hw_models/rail_hw_models" \

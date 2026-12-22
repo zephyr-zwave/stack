@@ -1,0 +1,96 @@
+# SPDX-License-Identifier: Apache-2.0
+# Regression checks: the code is formatted, the on-target images build, and the BabbleSim tests
+# pass in the container of tools/docker.
+#
+# west.yml names private repositories. The secret WEST_TOKEN is a fine-grained personal access
+# token that can read their contents, and nothing else.
+name: Build and test
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  format:
+    name: Code format
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # Zephyr's .clang-format, with the clang-format its CI pins.
+      - name: Install clang-format
+        run: pip install clang-format==23.1.5
+
+      - name: Check
+        run: git ls-files '*.c' '*.h' | xargs clang-format --dry-run --Werror
+
+  build:
+    name: Build on-target images
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: zwave
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: 3.12
+
+      - name: Allow access to the private repositories
+        env:
+          WEST_TOKEN: ${{ secrets.WEST_TOKEN }}
+        run: git config --global url."https://x-access-token:${WEST_TOKEN}@github.com/Yagoor/".insteadOf git@github.com:Yagoor/
+
+      - name: Setup Zephyr project
+        uses: zephyrproject-rtos/action-zephyr-setup@be8136a8bba01580485d98b7ad2d32477c36a49a # v1.0.15
+        with:
+          app-path: zwave
+          toolchains: arm-zephyr-eabi
+          ccache-cache-key: build
+
+      - name: Fetch the radio library
+        run: west blobs fetch hal_silabs
+
+      - name: Build
+        run: west twister -p zgm230_rb4205b -T zwave/samples -v --inline-logs --integration
+
+  bsim:
+    name: BabbleSim tests
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: zwave
+          persist-credentials: false
+
+      - name: Allow access to the private repositories
+        env:
+          WEST_TOKEN: ${{ secrets.WEST_TOKEN }}
+        run: git config --global url."https://x-access-token:${WEST_TOKEN}@github.com/Yagoor/".insteadOf git@github.com:Yagoor/
+
+      - name: Get the workspace
+        run: |
+          pip install west
+          west init -l zwave
+          west config manifest.group-filter -- +babblesim
+          west update --narrow --fetch-opt=--depth=1
+
+      - name: Build BabbleSim
+        run: zwave/tools/docker/run.sh zwave/tools/docker/build_bsim.sh
+
+      - name: Run the tests
+        run: >
+          zwave/tools/docker/run.sh west twister -p efr32zg23_bsim --fixture bsim_multi_test
+          --inline-logs -T zwave/tests -T zwave/samples -O /out/twister
