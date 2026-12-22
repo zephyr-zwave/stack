@@ -69,9 +69,9 @@ exclusion and waking a sleeping node; routing is tested in simulation only.
 | SmartStart inclusion, Included Node Information | Yes | No |
 | Network Wide Inclusion and Exclusion, Set NWI Mode, Exclude Request | Yes: joins and leaves over repeaters, and repeats for others; simulation only | No |
 | Node Information, Request Node Information | Yes | Yes |
-| Neighbour discovery: Find and Get Nodes in Range, NOP Power, Range Info, Command Complete | Yes, without NOP Power dampening | Yes, at inclusion and on request, for always listening and FLiRS nodes; bad links are not measured |
+| Neighbour discovery: Find and Get Nodes in Range, NOP Power, Range Info, Command Complete | Yes | Yes, at inclusion and on request, for always listening and FLiRS nodes; bad links are not measured |
 | Return routes: Assign Return Route | Yes | Yes; deleting them assigns empty ones, as 5006 describes no other way |
-| Priority and SUC return routes | No | No |
+| Priority and SUC return routes, passing on Lost | Yes; simulation only | No |
 | Routed frames: sending, repeating, Routed ACK | Yes | Yes: the last working route, direct range, then the shortest ones over the known neighbours |
 | Routed Error, silent ACK | Yes | Yes |
 | Explore frames | Yes: Normal, Inclusion Request and Search Result, repeating, and finding a route when all others fail; simulation only. FLiRS nodes do not repeat | Repeats and answers them; takes no Inclusion Request |
@@ -135,10 +135,10 @@ The release is the reference for size, in bytes on `zgm230_rb4205b`, without the
 
 | Sample | Release flash | Release RAM | Debug flash | Debug RAM |
 |--------|---------------|-------------|-------------|-----------|
-| Light | 136,652 | 34,368 | 189,192 | 41,712 |
-| Siren | 150,984 | 35,320 | 194,016 | 42,184 |
-| Door lock | 153,748 | 35,976 | 197,252 | 42,840 |
-| Serial API controller | 123,936 | 35,658 | 137,628 | 39,338 |
+| Light | 139,980 | 36,952 | 192,632 | 44,320 |
+| Siren | 154,308 | 37,904 | 197,440 | 44,792 |
+| Door lock | 157,104 | 38,560 | 200,652 | 45,448 |
+| Serial API controller | 126,688 | 38,138 | 140,548 | 41,850 |
 
 ### Command classes (5046, versions from the `zwave_5030_1.xml` registry)
 
@@ -233,7 +233,7 @@ The release is the reference for size, in bytes on `zgm230_rb4205b`, without the
 | 0x70 | Configuration | v4 | — | No |  |
 | 0x71 | Notification | v8 | — | No |  |
 | 0x72 | Manufacturer Specific | v2 | v2 | Yes | **Required for Z-Wave Plus v2.** Device Specific Report: serial number from hwinfo |
-| 0x73 | Powerlevel | v1 | v1 | Partial | **Required for Z-Wave Plus v2.** Test frames work; the set level does not lower the radio power yet |
+| 0x73 | Powerlevel | v1 | v1 | Partial | **Required for Z-Wave Plus v2.** Test frames go out at the level asked for; Powerlevel Set is reported but does not lower the radio power, which 5046 allows |
 | 0x74 | Inclusion Controller | v1 | — | No |  |
 | 0x75 | Protection | v2 | — | No |  |
 | 0x76 | Lock | v1 | — | No | Spec: deprecated. |
@@ -323,6 +323,10 @@ frames, and zwave-js, which adds the light with S2, switches it and removes it. 
 (`host/sim_pace.c`) lets the host set the pace: a simulated millisecond passes only when the host
 has nothing left to do, and zwave-js's clock and timers are replaced, so its timeouts are in
 simulated time too. The container has zwave-js for this.
+
+GitHub runs the format check, the on-target builds and these tests on every push to `main` and on
+every pull request (`.github/workflows/build.yml`). It needs the repository secret `WEST_TOKEN`: a
+fine-grained token that can read the contents of the private repositories in `west.yml`.
 
 On the boards, the `zwave_radio` and `zwave_mac` shell samples drive the radio and the MAC.
 
