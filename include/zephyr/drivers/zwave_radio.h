@@ -115,6 +115,14 @@ struct zwave_radio_rx_frame {
 	int8_t rssi_dbm;
 };
 
+/** A received beam fragment (G.9959 clause 8.1.3.10). */
+struct zwave_radio_beam {
+	/** NodeID the beam wakes, 0xFF for all. */
+	uint8_t node_id;
+	/** HomeID hash, or 0x0A, 0x4A or 0x55 if the beam has none. */
+	uint8_t home_id_hash;
+};
+
 /**
  * @brief Called for each received frame, in thread context.
  *
@@ -133,6 +141,8 @@ __subsystem struct zwave_radio_driver_api {
 	int (*stop)(const struct device *dev);
 	int (*tx)(const struct device *dev, uint8_t channel, enum zwave_radio_rate rate,
 		  const uint8_t *psdu, uint8_t len, uint32_t flags);
+	int (*receive_beam)(const struct device *dev, uint8_t node_id,
+			    struct zwave_radio_beam *beam);
 };
 /** @endcond */
 
@@ -224,6 +234,26 @@ static inline int zwave_radio_tx(const struct device *dev, uint8_t channel,
 				 uint32_t flags)
 {
 	return DEVICE_API_GET(zwave_radio, dev)->tx(dev, channel, rate, psdu, len, flags);
+}
+
+/**
+ * @brief Listen once, as briefly as the radio can, for a beam (G.9959 clause 8.1.3.12).
+ *
+ * The radio must be stopped, after having been started at least once, and is off again
+ * afterwards. The HomeID hash is not checked.
+ *
+ * @param dev The radio.
+ * @param node_id NodeID to listen for; a beam to 0xFF counts too.
+ * @param beam Filled in with the beam.
+ * @retval 0 A beam to @p node_id or 0xFF is on air.
+ * @retval -ENOMSG None.
+ * @retval -EBUSY The radio is started.
+ * @retval -EIO The radio failed.
+ */
+static inline int zwave_radio_receive_beam(const struct device *dev, uint8_t node_id,
+					   struct zwave_radio_beam *beam)
+{
+	return DEVICE_API_GET(zwave_radio, dev)->receive_beam(dev, node_id, beam);
 }
 
 /**

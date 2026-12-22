@@ -52,6 +52,22 @@ LOG_MODULE_REGISTER(zwave_radio_efr32, CONFIG_ZWAVE_RADIO_LOG_LEVEL);
 /** Longest a transmission can take before it is deemed lost. */
 #define TX_TIMEOUT K_MSEC(200)
 
+/** Longest a beam check can take before it is deemed failed. */
+#define BEAM_TIMEOUT K_MSEC(200)
+
+/** Events handled whenever the radio is up. */
+#define EVENTS_NORMAL                                                                              \
+	(SL_RAIL_EVENT_RX_PACKET_RECEIVED | SL_RAIL_EVENTS_TX_COMPLETION | SL_RAIL_EVENT_CAL_NEEDED)
+
+/** Events that end a beam check; hopping ends all the time in normal reception. */
+#define EVENTS_BEAM (SL_RAIL_EVENT_ZWAVE_BEAM | SL_RAIL_EVENT_RX_CHANNEL_HOPPING_COMPLETE)
+
+/** Back to receiving after each packet. */
+static const sl_rail_state_transitions_t to_rx = {
+	.success = SL_RAIL_RF_STATE_RX,
+	.error = SL_RAIL_RF_STATE_RX,
+};
+
 /** A frame copied out of RAIL in the event handler. */
 struct efr32_frame {
 	/** The PSDU without FCS. */
@@ -86,6 +102,16 @@ struct efr32_data {
 	struct k_sem tx_sem;
 	/** Result of the last transmission. */
 	int tx_status;
+	/** A beam check is running. */
+	bool beam_check;
+	/** A beam check changed RAIL's setup; @ref efr32_start must restore it. */
+	bool beam_setup;
+	/** Given when a beam check ends. */
+	struct k_sem beam_sem;
+	/** Result of the beam check. */
+	int beam_status;
+	/** The beam it heard. */
+	struct zwave_radio_beam beam;
 	/** Frames received but not yet given to @ref cb. */
 	struct k_msgq rxq;
 	/** Storage of @ref rxq. */
@@ -150,12 +176,34 @@ static void efr32_rx_event(struct efr32_data *data)
 	k_work_submit(&data->rx_work);
 }
 
+/** End a beam check on the first event that settles it; from the RAIL event handler. */
+static void efr32_beam_event(struct efr32_data *data, sl_rail_events_t events)
+{
+	sl_rail_zwave_beam_details_t details;
+
+	if (events & SL_RAIL_EVENT_ZWAVE_BEAM) {
+		if (sl_rail_zwave_get_rx_beam_details(data->handle, &details) ==
+		    SL_RAIL_STATUS_NO_ERROR) {
+			data->beam.node_id = details.node_id;
+			data->beam.home_id_hash = details.home_id_hash;
+			data->beam_status = 0;
+		}
+	} else if ((events & (SL_RAIL_EVENT_RX_CHANNEL_HOPPING_COMPLETE |
+			      SL_RAIL_EVENT_RX_PACKET_RECEIVED)) == 0) {
+		return;
+	}
+	data->beam_check = false;
+	k_sem_give(&data->beam_sem);
+}
+
 /** RAIL event handler, in interrupt context. */
 static void efr32_rail_events(sl_rail_handle_t handle, sl_rail_events_t events)
 {
 	struct efr32_data *data = &efr32_data;
 
-	if (events & SL_RAIL_EVENT_RX_PACKET_RECEIVED) {
+	if (data->beam_check) {
+		efr32_beam_event(data, events);
+	} else if (events & SL_RAIL_EVENT_RX_PACKET_RECEIVED) {
 		efr32_rx_event(data);
 	}
 	if (events & SL_RAIL_EVENTS_TX_COMPLETION) {
@@ -247,6 +295,7 @@ static int efr32_config_region(struct efr32_data *data, enum zwave_radio_region 
 			rail->baud_rate[i]);
 	}
 	data->region = region;
+	data->beam_setup = false;
 
 	return 0;
 }
@@ -308,6 +357,15 @@ static int efr32_start(const struct device *dev, zwave_radio_rx_cb_t cb, void *u
 	}
 	data->cb = cb;
 	data->user_data = user_data;
+	if (data->beam_setup) {
+		/* The image rejection calibration of set_region still holds. */
+		if (sl_rail_zwave_config_region(data->handle, rail) != SL_RAIL_STATUS_NO_ERROR ||
+		    sl_rail_set_rx_transitions(data->handle, &to_rx) != SL_RAIL_STATUS_NO_ERROR) {
+			ret = -EIO;
+			goto out;
+		}
+		data->beam_setup = false;
+	}
 	status = sl_rail_zwave_config_rx_channel_hopping(data->handle, &hop);
 	if (status == SL_RAIL_STATUS_NO_ERROR) {
 		status = sl_rail_enable_rx_channel_hopping(data->handle, true, true);
@@ -398,6 +456,39 @@ out:
 	return ret;
 }
 
+/** @copydoc zwave_radio_receive_beam */
+static int efr32_receive_beam(const struct device *dev, uint8_t node_id,
+			      struct zwave_radio_beam *beam)
+{
+	struct efr32_data *data = dev->data;
+	int ret = -EIO;
+
+	k_mutex_lock(&data->lock, K_FOREVER);
+	if (data->started) {
+		k_mutex_unlock(&data->lock);
+		return -EBUSY;
+	}
+
+	k_sem_reset(&data->beam_sem);
+	data->beam_status = -ENOMSG;
+	data->beam_setup = true;
+	data->beam_check = true;
+	if (sl_rail_zwave_set_node_id(data->handle, node_id) == SL_RAIL_STATUS_NO_ERROR &&
+	    sl_rail_config_events(data->handle, EVENTS_BEAM, EVENTS_BEAM) ==
+		    SL_RAIL_STATUS_NO_ERROR &&
+	    sl_rail_zwave_receive_beam(data->handle, NULL, NULL) == SL_RAIL_STATUS_NO_ERROR &&
+	    k_sem_take(&data->beam_sem, BEAM_TIMEOUT) == 0) {
+		ret = data->beam_status;
+		*beam = data->beam;
+	}
+	(void)sl_rail_config_events(data->handle, EVENTS_BEAM, SL_RAIL_EVENTS_NONE);
+	(void)sl_rail_idle(data->handle, SL_RAIL_IDLE_ABORT, true);
+	data->beam_check = false;
+	k_mutex_unlock(&data->lock);
+
+	return ret;
+}
+
 /** Driver API of the EFR32 radio. */
 static DEVICE_API(zwave_radio, efr32_api) = {
 	.set_region = efr32_set_region,
@@ -405,6 +496,7 @@ static DEVICE_API(zwave_radio, efr32_api) = {
 	.start = efr32_start,
 	.stop = efr32_stop,
 	.tx = efr32_tx,
+	.receive_beam = efr32_receive_beam,
 };
 
 /** Bring RAIL up in Z-Wave mode on the default plan, receiver off. */
@@ -420,13 +512,10 @@ static int efr32_init(const struct device *dev)
 		.tx_fifo_bytes = sizeof(data->tx_fifo),
 		.p_tx_fifo_buffer = data->tx_fifo,
 	};
-	const sl_rail_state_transitions_t to_rx = {
-		.success = SL_RAIL_RF_STATE_RX,
-		.error = SL_RAIL_RF_STATE_RX,
-	};
 	/* Promiscuous until the MAC filters on home ID; no auto-ACK until the MAC needs it. */
 	const sl_rail_zwave_config_t zwave_config = {
-		.options = SL_RAIL_ZWAVE_OPTION_PROMISCUOUS_MODE,
+		.options = SL_RAIL_ZWAVE_OPTION_PROMISCUOUS_MODE |
+			   SL_RAIL_ZWAVE_OPTION_DETECT_BEAM_FRAMES,
 		.ack_config =
 			{
 				.ack_timeout_us = SL_RAIL_ZWAVE_MAX_ACK_TIMEOUT_US,
@@ -448,6 +537,7 @@ static int efr32_init(const struct device *dev)
 	data->dev = dev;
 	k_mutex_init(&data->lock);
 	k_sem_init(&data->tx_sem, 0, 1);
+	k_sem_init(&data->beam_sem, 0, 1);
 	k_msgq_init(&data->rxq, (char *)data->rxq_buf, sizeof(struct efr32_frame),
 		    ARRAY_SIZE(data->rxq_buf));
 	k_work_init(&data->rx_work, efr32_rx_work);
@@ -457,14 +547,21 @@ static int efr32_init(const struct device *dev)
 		return -EIO;
 	}
 	data->handle = handle;
+	if (IS_ENABLED(CONFIG_PM)) {
+		const sl_rail_timer_sync_config_t timer_sync = SL_RAIL_TIMER_SYNC_DEFAULT;
+
+		/* RAIL keeps the SoC out of EM2 while the radio is busy and its clock in sync. */
+		if (sl_rail_config_sleep(handle, &timer_sync) != SL_RAIL_STATUS_NO_ERROR ||
+		    sl_rail_init_power_manager() != SL_RAIL_STATUS_NO_ERROR) {
+			LOG_ERR("RAIL sleep setup failed");
+			return -EIO;
+		}
+	}
 	sl_rail_util_pa_init();
 
 	status = sl_rail_config_cal(handle, SL_RAIL_CAL_ALL);
 	if (status == SL_RAIL_STATUS_NO_ERROR) {
-		status = sl_rail_config_events(handle, SL_RAIL_EVENTS_ALL,
-					       SL_RAIL_EVENT_RX_PACKET_RECEIVED |
-						       SL_RAIL_EVENTS_TX_COMPLETION |
-						       SL_RAIL_EVENT_CAL_NEEDED);
+		status = sl_rail_config_events(handle, SL_RAIL_EVENTS_ALL, EVENTS_NORMAL);
 	}
 	if (status == SL_RAIL_STATUS_NO_ERROR) {
 		status = sl_rail_zwave_init(handle, &zwave_config);

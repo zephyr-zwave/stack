@@ -38,6 +38,9 @@ struct sim_frame {
 	enum zwave_radio_rate rate;
 };
 
+/** NodeID of a beam for every node. */
+#define BEAM_BROADCAST 0xFF
+
 /** Per-instance state. */
 struct sim_data {
 	/** Node in @ref sim_radios. */
@@ -62,6 +65,10 @@ struct sim_data {
 	uint32_t blocked;
 	/** Index of this instance, for @ref blocked. */
 	uint8_t index;
+	/** The last beam this instance sent. */
+	struct zwave_radio_beam beam;
+	/** Uptime at which @ref beam ends, in ms. */
+	int64_t beam_end;
 };
 
 /** Every instance, the medium's listeners. */
@@ -187,6 +194,33 @@ static int sim_tx(const struct device *dev, uint8_t channel, enum zwave_radio_ra
 	return 0;
 }
 
+/** @copydoc zwave_radio_receive_beam */
+static int sim_receive_beam(const struct device *dev, uint8_t node_id,
+			    struct zwave_radio_beam *beam)
+{
+	struct sim_data *data = dev->data;
+	struct sim_data *tx;
+	int ret = -ENOMSG;
+
+	k_mutex_lock(&sim_lock, K_FOREVER);
+	if (data->started) {
+		k_mutex_unlock(&sim_lock);
+		return -EBUSY;
+	}
+	SYS_SLIST_FOR_EACH_CONTAINER(&sim_radios, tx, node) {
+		if (tx != data && tx->region == data->region &&
+		    (data->blocked & BIT(tx->index)) == 0 && k_uptime_get() < tx->beam_end &&
+		    (tx->beam.node_id == node_id || tx->beam.node_id == BEAM_BROADCAST)) {
+			*beam = tx->beam;
+			ret = 0;
+			break;
+		}
+	}
+	k_mutex_unlock(&sim_lock);
+
+	return ret;
+}
+
 /** Driver API of the simulated radio. */
 static DEVICE_API(zwave_radio, sim_api) = {
 	.set_region = sim_set_region,
@@ -194,7 +228,19 @@ static DEVICE_API(zwave_radio, sim_api) = {
 	.start = sim_start,
 	.stop = sim_stop,
 	.tx = sim_tx,
+	.receive_beam = sim_receive_beam,
 };
+
+void zwave_radio_sim_beam(const struct device *from, uint8_t node_id, uint8_t home_id_hash,
+			  uint32_t duration_ms)
+{
+	struct sim_data *data = from->data;
+
+	k_mutex_lock(&sim_lock, K_FOREVER);
+	data->beam = (struct zwave_radio_beam){.node_id = node_id, .home_id_hash = home_id_hash};
+	data->beam_end = k_uptime_get() + duration_ms;
+	k_mutex_unlock(&sim_lock);
+}
 
 void zwave_radio_sim_block(const struct device *a, const struct device *b, bool blocked)
 {
