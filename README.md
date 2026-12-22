@@ -46,7 +46,7 @@ Labs' Serial API controller driven by zwave-js 15.34.1.
 
 | Specification | Area | Status | Notes |
 |---------------|------|--------|-------|
-| ITU-T G.9959 clause 7, 5005, 5013 | PHY and frequency plans | Partial | Radio driver API, simulated and EFR32 (RAIL) drivers; R1, R2 and R3; the frequency plans of all 10 regions are in the drivers, only EU is tested on hardware. The 5013 test cases were not run as such. |
+| ITU-T G.9959 clause 7, 5005, 5013 | PHY and frequency plans | Partial | Radio driver API and EFR32 (RAIL) driver, which also runs in simulation, on models of RAIL; R1, R2 and R3; the frequency plans of all 10 regions are in the drivers, only EU is tested on hardware. The 5013 test cases were not run as such. |
 | ITU-T G.9959 clause 8, 5004, 5011 | MAC | Partial | Singlecast, multicast, broadcast, ACK, retransmission, LBT and random backoff, HomeID filtering, Explore MPDUs (sending), channel configurations 1 and 2. Beams: receiving (FLiRS nodes, 1000 ms and 250 ms), not sending. Missing: channel configuration 3 (JP, KR); CCA finding the channel busy is untested. Sim tests follow 5011. |
 | ITU-T G.9959 clause 10 | SAR (Transport Service) | Yes | As the Transport Service Command Class, below. |
 | 5006 chapter 4, 5012 | Classic network layer | Partial | End node only; see the network layer table. The 5012 test cases were not run as such. |
@@ -252,12 +252,32 @@ with S2 controllers and cannot be certified as it is.**
 
 ## Tests
 
-The native_sim tests run in a Linux container (`tools/docker`), on the host's architecture,
-with the workspace mounted and build output in a Docker volume. From the workspace root:
+The tests run on a simulated board, `efr32zg23_bsim`, with
+[BabbleSim](https://babblesim.github.io). Each simulated device is a program with the whole
+stack and the EFR32 radio driver, on top of models of the RAIL library
+(`ext_rail_hw_models`). The devices send and receive through a sub-GHz phy
+(`ext_SubG_phy_v1`), with a channel and a Z-Wave modem model
+(`ext_SubG_channel_multiatt`, `ext_SubG_modem_ZWave_simple`). `west.yml` lists these private
+repositories in the `babblesim` group, which is off by default:
 
 ```
-zwave/tools/docker/run.sh west twister -p native_sim/native/64 -T zwave/tests -T zwave/samples -O /out/twister
+west config manifest.group-filter -- +babblesim
+west update
 ```
+
+They run in a Linux container (`tools/docker`), on the host's architecture, with the workspace
+mounted and build output in a Docker volume. From the workspace root, build BabbleSim once, and
+again when one of its components changes; then run the tests:
+
+```
+zwave/tools/docker/run.sh /work/tools/bsim/components/ext_SubG_phy_v1/test/build.sh /out/bsim
+zwave/tools/docker/run.sh west twister -p efr32zg23_bsim --fixture bsim_multi_test -T zwave/tests -T zwave/samples -O /out/twister
+```
+
+A test (`tests/bsim/zwave`) runs in one device, which holds the stack under test on its own
+radio. Its other radios, the test's peers, are the radios of further devices, driven over a
+BabbleSim side channel (`tests/bsim/zwave/common`). `tests_scripts` has the script that starts
+the devices and the phy.
 
 On the boards, the `zwave_radio` and `zwave_mac` shell samples drive the radio and the MAC.
 

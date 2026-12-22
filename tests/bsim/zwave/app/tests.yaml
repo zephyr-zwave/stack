@@ -1,0 +1,26 @@
+common:
+  platform_allow:
+    - efr32zg23_bsim
+  integration_platforms:
+    - efr32zg23_bsim
+  depends_on: bsim
+  tags:
+    - bsim
+    - zwave
+  harness: bsim
+  timeout: 700
+tests:
+  bsim.zwave.app:
+    harness_config:
+      fixture: bsim_multi_test
+      bsim_exe_name: tests_bsim_zwave_app_prj_conf
+      tests_scripts:
+        - tests_scripts/app.sh
+  bsim.zwave.app.door_lock:
+    extra_configs:
+      - CONFIG_ZWAVE_APP_DOOR_LOCK=y
+    harness_config:
+      fixture: bsim_multi_test
+      bsim_exe_name: tests_bsim_zwave_app_prj_conf_door_lock
+      tests_scripts:
+        - tests_scripts/door_lock.sh

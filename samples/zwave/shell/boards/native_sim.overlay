@@ -1,9 +1,0 @@
-/ {
-	chosen {
-		zephyr,zwave-radio = &zwave_sim;
-	};
-
-	zwave_sim: zwave-radio {
-		compatible = "zephyr,zwave-radio-sim";
-	};
-};

@@ -1,0 +1,8 @@
+/* Radio A is the local radio, that of the shell; B is on device 1. */
+/ {
+	radio_b: zwave-radio-b {
+		compatible = "zephyr,zwave-radio-remote";
+	};
+};
+
+radio_a: &zwave_radio {};

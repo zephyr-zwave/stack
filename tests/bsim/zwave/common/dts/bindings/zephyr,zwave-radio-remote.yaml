@@ -1,0 +1,8 @@
+# SPDX-License-Identifier: Apache-2.0
+
+description: |
+  Z-Wave radio of another simulated device, for tests. Every API call goes over a BabbleSim
+  back channel to that device, which runs the same image as a bridge to its own radio. The
+  first instance is on device 1, the second on device 2, and so on.
+
+compatible: "zephyr,zwave-radio-remote"

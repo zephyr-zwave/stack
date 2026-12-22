@@ -1,0 +1,26 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: Apache-2.0
+
+# For the scripts of the tests: run an image on device 0 as the test and on the others as
+# bridges, with the SubG PHY and no error in the
+# signal strengths that the radios report.
+
+source ${ZEPHYR_BASE}/tests/bsim/sh_common.source
+
+# The PHY's resynchronization offset, in us; below BRIDGE_LATENCY_US of bridge_msg.h
+MRO=500
+# Attenuation between any two devices, in dB
+ATTENUATION=50
+
+# run_zwave_test <image name> <number of devices>
+function run_zwave_test(){
+  local exe=./bs_${BOARD_TS}_$1 sim_id=$1 count=$2
+
+  cd ${BSIM_OUT_PATH}/bin
+  for ((dev = 0; dev < count; dev++)); do
+    Execute ${exe} -v=2 -s=${sim_id} -d=${dev} -mro=${MRO}
+  done
+  Execute ./bs_SubG_phy_v1 -v=2 -s=${sim_id} -D=${count} -sim_length=3600e6 \
+    -argschannel -at=${ATTENUATION} -argsdefmodem -RSSI_offset_std=0 -RSSI_meas_noisedB_std=0
+  wait_for_background_jobs
+}

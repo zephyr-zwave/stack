@@ -3,12 +3,10 @@ sample:
 common:
   tags: zwave
   filter: dt_chosen_enabled("zephyr,zwave-radio")
-  extra_configs:
-    - arch:posix:CONFIG_UART_NATIVE_PTY_0_ON_STDINOUT=y
 tests:
   sample.drivers.zwave_radio:
+    arch_exclude: posix
     integration_platforms:
-      - native_sim/native/64
       - zgm230_rb4205b
     harness: shell
     harness_config:
@@ -18,3 +16,10 @@ tests:
         - command: "zwave_radio tx 0 r3 0102"
         - command: "zwave_radio tx 0 r1 0102"
           expected: ".*failed: -22"
+  # A simulated radio needs a BabbleSim phy to run: tests/bsim/zwave/radio runs these commands.
+  sample.drivers.zwave_radio.bsim:
+    build_only: true
+    platform_allow:
+      - efr32zg23_bsim
+    integration_platforms:
+      - efr32zg23_bsim

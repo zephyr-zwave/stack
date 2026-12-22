@@ -1,0 +1,17 @@
+common:
+  platform_allow:
+    - efr32zg23_bsim
+  integration_platforms:
+    - efr32zg23_bsim
+  depends_on: bsim
+  tags:
+    - bsim
+    - zwave
+  harness: bsim
+tests:
+  bsim.zwave.mac:
+    harness_config:
+      fixture: bsim_multi_test
+      bsim_exe_name: tests_bsim_zwave_mac_prj_conf
+      tests_scripts:
+        - tests_scripts/mac.sh

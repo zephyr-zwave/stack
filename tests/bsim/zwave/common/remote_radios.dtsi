@@ -1,0 +1,16 @@
+/*
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+/* Radio B is the local radio, that of the node under test; A and C are on devices 1 and 2. */
+/ {
+	radio_a: zwave-radio-a {
+		compatible = "zephyr,zwave-radio-remote";
+	};
+
+	radio_c: zwave-radio-c {
+		compatible = "zephyr,zwave-radio-remote";
+	};
+};
+
+radio_b: &zwave_radio {};
