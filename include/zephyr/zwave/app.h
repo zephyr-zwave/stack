@@ -7,7 +7,8 @@
  * @brief Z-Wave application layer: the command classes of a Z-Wave Plus v2 end node.
  *
  * Implements the Root Device command classes every Z-Wave Plus v2 node supports (5046 clause
- * 7.2.2.1) and the Binary Switch Device Type (5046 clause 7.3.5.9). There is one node per image.
+ * 7.2.2.1) and, by Kconfig choice, the Binary Switch (5046 clause 7.3.5.9) or the Door Lock
+ * Device Type (5046 clause 7.3.5.1). There is one node per image.
  * Security 2 needs CONFIG_ZWAVE_APP_S2, Firmware Update Meta Data MCUboot and
  * CONFIG_ZWAVE_APP_FIRMWARE_UPDATE.
  */
@@ -33,6 +34,8 @@ extern "C" {
 
 /** Role Type of an always listening end node (5046 Z-Wave Plus Info Command Class). */
 #define ZWAVE_PLUS_ROLE_END_NODE_ALWAYS_ON 0x05
+/** Role Type of a frequently listening (FLiRS) end node: Listening Sleeping End Node (LSEN). */
+#define ZWAVE_PLUS_ROLE_END_NODE_LISTENING_SLEEPING 0x07
 
 /** What the node is; advertised by Z-Wave Plus Info, Version and Manufacturer Specific. */
 struct zwave_app_info {
@@ -42,6 +45,11 @@ struct zwave_app_info {
 	uint8_t specific;
 	/** Z-Wave Plus Role Type, e.g. @ref ZWAVE_PLUS_ROLE_END_NODE_ALWAYS_ON. */
 	uint8_t role_type;
+	/**
+	 * Wake Up Interval of a Listening Sleeping End Node, @ref ZWAVE_MAC_FL_250MS or
+	 * @ref ZWAVE_MAC_FL_1000MS; 0 for a node that is always on.
+	 */
+	uint16_t fl_interval_ms;
 	/** Installer Icon Type (5037 registry). */
 	uint16_t installer_icon;
 	/** User Icon Type (5037 registry). */
@@ -76,6 +84,8 @@ struct zwave_app_cb {
 	void (*event)(enum zwave_nwk_event event);
 	/** A Binary Switch or Basic Set turned the switch on or off. */
 	void (*switch_set)(bool on);
+	/** A Door Lock Operation Set or Basic Set locks or unlocks the door. */
+	void (*lock_set)(bool locked);
 	/** Turn the Identify indicator (Indicator ID 0x50) on or off. */
 	void (*identify)(bool on);
 };
@@ -135,6 +145,33 @@ void zwave_app_switch_update(bool on);
  * @return Whether it is on.
  */
 bool zwave_app_switch_get(void);
+
+/**
+ * @brief The door was locked or unlocked locally, e.g. by hand: report it to the Lifeline.
+ *
+ * Also tells the stack the position of the bolt at boot, before zwave_app_resume().
+ * Needs CONFIG_ZWAVE_APP_DOOR_LOCK, as does @ref zwave_app_lock_get.
+ *
+ * @param locked New state.
+ */
+void zwave_app_lock_update(bool locked);
+
+/**
+ * @brief State of the lock; locked until told otherwise.
+ *
+ * @return Whether it is locked.
+ */
+bool zwave_app_lock_get(void);
+
+/**
+ * @brief Report a measured battery level to the Lifeline; needs CONFIG_ZWAVE_APP_BATTERY.
+ *
+ * Call it at every periodic measurement, not more often than the Lifeline shall hear of it
+ * (5032 registry). The first at or below CONFIG_ZWAVE_APP_BATTERY_LOW is a low battery warning.
+ *
+ * @param percent The level, 0..100.
+ */
+void zwave_app_battery_update(uint8_t percent);
 
 /**
  * @brief Reset to factory default (5046 clause 3.2.14): send Device Reset Locally

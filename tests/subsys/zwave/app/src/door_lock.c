@@ -1,0 +1,181 @@
+/*
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+/**
+ * @file
+ * @brief Door Lock Device Type tests after 5046 clauses 2.2.40 and 7.2.6.8.3.
+ */
+
+#include "harness.h"
+
+/** Requested Keys bit of S2 Authenticated (5046 Table 4.19). */
+#define KEY_AUTH   BIT(ZWAVE_SEC_S2_AUTH - 1)
+/** Requested Keys bit of S2 Access Control. */
+#define KEY_ACCESS BIT(ZWAVE_SEC_S2_ACCESS - 1)
+/** The Security Class of a lock. */
+#define ACCESS     ZWAVE_SEC_S2_ACCESS
+
+static const struct zwave_app_info info = {
+	.generic = 0x40,
+	.specific = 0x01,
+	.role_type = ZWAVE_PLUS_ROLE_END_NODE_ALWAYS_ON,
+	.hw_version = 1,
+};
+
+/** Lock state set by the stack, or -1. */
+static int lock_cb_state;
+
+static void on_lock(bool locked)
+{
+	lock_cb_state = locked;
+}
+
+static const struct zwave_app_cb cb = {.lock_set = on_lock};
+
+/** Start the node as if S2 bootstrapping had granted one key. */
+static void grant(uint8_t sec)
+{
+	struct zwave_s2_stored *s = zwave_s2_stored();
+
+	s->granted = BIT(sec - 1);
+	memcpy(s->keys[sec - 1], net_key, S2_KEY_LEN);
+	zassert_ok(s2_network_key_expand(net_key, &cs.keys[sec]));
+	zassert_ok(zwave_app_start(HOME_ID, DUT));
+}
+
+static void before(void *fixture)
+{
+	ARG_UNUSED(fixture);
+
+	memset(&cs, 0, sizeof(cs));
+	harness_start(&info, &cb);
+	zwave_app_lock_update(true);
+	k_sleep(SETTLE);
+	lock_cb_state = -1;
+}
+
+ZTEST_SUITE(zwave_door_lock, NULL, NULL, before, harness_stop, NULL);
+
+/** Operation Set, Get and Report; modes that are not advertised are ignored. */
+ZTEST(zwave_door_lock, test_operation)
+{
+	grant(ACCESS);
+
+	CS_SEND(ACCESS, 0x62, 0x02);
+	CS_EXPECT(ACCESS, 0x62, 0x03, 0xFF, 0x00, 0x00, 0xFE, 0xFE, 0xFF, 0x00);
+
+	CS_SEND(ACCESS, 0x62, 0x01, 0x00);
+	zassert_equal(lock_cb_state, 0);
+	zassert_false(zwave_app_lock_get());
+	CS_SEND(ACCESS, 0x62, 0x02);
+	CS_EXPECT(ACCESS, 0x62, 0x03, 0x00, 0x00, 0x02, 0xFE, 0xFE, 0x00, 0x00);
+
+	/* Unsecured with timeout, a mode of timed operation: refused, also to Supervision. */
+	lock_cb_state = -1;
+	CS_SEND(ACCESS, 0x6C, 0x01, 0x05, 0x03, 0x62, 0x01, 0x01);
+	CS_EXPECT(ACCESS, 0x6C, 0x02, 0x05, 0x02, 0x00);
+	zassert_equal(lock_cb_state, -1);
+
+	CS_SEND(ACCESS, 0x62, 0x01, 0xFF);
+	zassert_equal(lock_cb_state, 1);
+}
+
+/** The one configuration, and what the lock can do. */
+ZTEST(zwave_door_lock, test_configuration_and_capabilities)
+{
+	grant(ACCESS);
+
+	/* Timed operation is not supported: nothing changes. */
+	CS_SEND(ACCESS, 0x62, 0x04, 0x02, 0xFF, 0x01, 0x1E, 0x00, 0x05, 0x00, 0x05, 0x03);
+	CS_SEND(ACCESS, 0x62, 0x05);
+	CS_EXPECT(ACCESS, 0x62, 0x06, 0x01, 0x00, 0xFE, 0xFE, 0x00, 0x00, 0x00, 0x00, 0x00);
+	CS_SEND(ACCESS, 0x62, 0x07);
+	CS_EXPECT(ACCESS, 0x62, 0x08, 0x01, 0x02, 0x02, 0x00, 0xFF, 0x00, 0x02, 0x00);
+}
+
+/** Basic maps to the Door Lock Mode. */
+ZTEST(zwave_door_lock, test_basic)
+{
+	grant(ACCESS);
+
+	CS_SEND(ACCESS, 0x20, 0x01, 0x00);
+	zassert_equal(lock_cb_state, 0);
+	CS_SEND(ACCESS, 0x20, 0x02);
+	CS_EXPECT(ACCESS, 0x20, 0x03, 0x00, 0x00, 0x00);
+	CS_SEND(ACCESS, 0x20, 0x01, 0xFF);
+	zassert_equal(lock_cb_state, 1);
+	CS_SEND(ACCESS, 0x20, 0x02);
+	CS_EXPECT(ACCESS, 0x20, 0x03, 0xFF, 0xFF, 0x00);
+}
+
+/** Locking by hand is reported to the Lifeline (5032 registry), which lists both reports. */
+ZTEST(zwave_door_lock, test_lifeline)
+{
+	uint8_t list[ZWAVE_RADIO_MAX_FRAME_SIZE];
+	size_t len;
+	int found = 0;
+
+	grant(ACCESS);
+	CS_SEND(ACCESS, 0x59, 0x05, 0x00, 0x01);
+	len = cs_decrypt(ACCESS, list);
+	for (size_t i = 4; i + 1 < len; i += 2) {
+		found += list[i] == 0x62 && (list[i + 1] == 0x03 || list[i + 1] == 0x06);
+	}
+	zassert_equal(found, 2);
+
+	CS_SEND(ACCESS, 0x85, 0x01, 0x01, CTL);
+	ctl.log_len = 0;
+	zwave_app_lock_update(false);
+	k_sleep(SETTLE);
+	CS_EXPECT(ACCESS, 0x62, 0x03, 0x00, 0x00, 0x02, 0xFE, 0xFE, 0x00, 0x00);
+	zassert_equal(lock_cb_state, -1, "the application did it itself");
+}
+
+/** The lock asks for the S2 Access Control key only. */
+ZTEST(zwave_door_lock, test_requested_key)
+{
+	zwave_s2_included();
+	CTL_SEND(0x9F, 0x04);
+	EXPECT(&ctl, 0x9F, 0x05, 0x04, 0x02, 0x01, KEY_ACCESS);
+}
+
+/** Without the S2 Access Control key the lock cannot be operated (5046 clause 7.2.6.8.3). */
+ZTEST(zwave_door_lock, test_other_keys_refused)
+{
+	/* No key. */
+	CTL_SEND(0x62, 0x01, 0x00);
+	CTL_SEND(0x20, 0x01, 0x00);
+	zassert_equal(lock_cb_state, -1);
+	CTL_SEND(0x62, 0x02);
+	EXPECT_NONE(&ctl, 0x62);
+
+	/* Only S2 Authenticated: neither with it nor without encryption. */
+	grant(ZWAVE_SEC_S2_AUTH);
+	zassert_equal(zwave_s2_stored()->granted, KEY_AUTH);
+	zassert_equal(zwave_s2_highest(), ZWAVE_SEC_S2_AUTH);
+	CS_SEND(ZWAVE_SEC_S2_AUTH, 0x62, 0x01, 0x00);
+	CTL_SEND(0x62, 0x01, 0x00);
+	zassert_equal(lock_cb_state, -1);
+	/* S2 Commands Supported Get: an empty list. */
+	CS_SEND(ZWAVE_SEC_S2_AUTH, 0x9F, 0x0D);
+	CS_EXPECT(ZWAVE_SEC_S2_AUTH, 0x9F, 0x0E);
+
+	/* S2 Access Control, but the command comes without encryption. */
+	grant(ACCESS);
+	CTL_SEND(0x62, 0x01, 0x00);
+	zassert_equal(lock_cb_state, -1);
+	zassert_true(zwave_app_lock_get());
+}
+
+/** The NIF never lists what needs the key. */
+ZTEST(zwave_door_lock, test_nif)
+{
+	const struct logged *l;
+
+	CTL_SEND(0x01, 0x02); /* Request Node Information */
+	l = find(&ctl, (const uint8_t[]){0x01, 0x01}, 2);
+	zassert_not_null(l);
+	zassert_is_null(memchr(&l->data[8], ZWAVE_CC_DOOR_LOCK, l->len - 8));
+	zassert_not_null(memchr(&l->data[8], ZWAVE_CC_SECURITY_2, l->len - 8));
+}

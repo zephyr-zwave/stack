@@ -6,14 +6,12 @@
  * @file
  * @brief Application layer tests after 5046: the command classes of a Z-Wave Plus v2 Binary
  *	  Switch.
- *
- * Radio B carries the node under test, included as NodeID 2. Radios A and C carry nodes
- * scripted by the test on bare MACs: the controller (NodeID 1) and another node (NodeID 3).
  */
 
 #include <string.h>
 #include <bootutil/image.h>
 #include <zephyr/dfu/mcuboot.h>
+#include <zephyr/drivers/zwave_radio_sim.h>
 #include <zephyr/kernel.h>
 #include <zephyr/settings/settings.h>
 #include <zephyr/storage/flash_map.h>
@@ -22,49 +20,16 @@
 #include <zephyr/sys/crc.h>
 #include <zephyr/zwave/app.h>
 
-#include "app_internal.h"
-#include "s2_crypto.h"
+#include "harness.h"
 
-/** HomeID of the network. */
-#define HOME_ID      0xC0FFEE01
-/** NodeID of the controller, on radio A. */
-#define CTL          1
-/** NodeID of the node under test, on radio B. */
-#define DUT          2
-/** NodeID of the other scripted node, on radio C. */
-#define OTHER        3
-/** EU channel F2, the R1/R2 channel (5005 Table 3.1). */
-#define EU_CH_R1_R2  1
-/** How long the node may take to answer. */
-#define SETTLE       K_MSEC(200)
-/** Most frames a scripted node records. */
-#define MAX_LOG      16
 /** Generic Device Class: Binary Switch (5046 clause 7.3.5.9.1). */
 #define GENERIC_SWITCH 0x10
-
-static const struct device *const radio_a = DEVICE_DT_GET(DT_NODELABEL(radio_a));
-static const struct device *const radio_b = DEVICE_DT_GET(DT_NODELABEL(radio_b));
-static const struct device *const radio_c = DEVICE_DT_GET(DT_NODELABEL(radio_c));
-
-/** A frame a scripted node received, with a copy of its payload. */
-struct logged {
-	/** Source NodeID. */
-	uint8_t src;
-	/** Payload length. */
-	uint8_t len;
-	/** Copy of the payload. */
-	uint8_t data[ZWAVE_RADIO_MAX_FRAME_SIZE];
-};
-
-/** A scripted node on a bare MAC. */
-struct peer {
-	struct zwave_mac mac;
-	struct logged log[MAX_LOG];
-	size_t log_len;
-	uint8_t seq;
-};
-
-static struct peer ctl, other;
+/** HomeID hash of @ref HOME_ID: 0xFF ^ 0xC0 ^ 0xFF ^ 0xEE ^ 0x01 (G.9959 8.1.3.10). */
+#define HOME_ID_HASH 0x2F
+/** Long continuous beam, in ms (G.9959 8.1.3.12). */
+#define BEAM_LONG_MS 1100
+/** How long an FL node stays awake after communicating, with slack, in ms (5046 8.4.8). */
+#define FL_AWAKE_MS  2200
 
 static const struct zwave_app_info info = {
 	.generic = GENERIC_SWITCH,
@@ -98,131 +63,22 @@ static void on_identify(bool on)
 
 static const struct zwave_app_cb cb = {.switch_set = on_switch, .identify = on_identify};
 
-/** Scripted node MAC callback: record everything. */
-static void peer_rx(struct zwave_mac *mac, const struct zwave_mac_frame *f, void *user_data)
-{
-	struct peer *p = user_data;
-
-	ARG_UNUSED(mac);
-
-	if (p->log_len < MAX_LOG) {
-		struct logged *l = &p->log[p->log_len++];
-
-		l->src = f->src;
-		l->len = f->payload_len;
-		memcpy(l->data, f->payload, f->payload_len);
-	}
-}
-
-/**
- * @brief Send a command from a scripted node to the node under test and let it answer.
- *
- * @param p Sender.
- * @param dst Destination: DUT or broadcast.
- * @param data The command.
- * @param len Its length.
- */
-static void send_from(struct peer *p, uint8_t dst, const uint8_t *data, uint8_t len)
-{
-	const struct zwave_mac_tx tx = {
-		.dst = dst,
-		.seq = (p->seq++ % 0xF) + 1,
-		.ack_req = dst != ZWAVE_NODE_ID_BROADCAST,
-		.channel = EU_CH_R1_R2,
-		.rate = ZWAVE_RADIO_RATE_R2,
-		.payload = data,
-		.payload_len = len,
-	};
-
-	p->log_len = 0;
-	zassert_ok(zwave_mac_send(&p->mac, &tx));
-	k_sleep(SETTLE);
-}
-
-/** Send from the controller. */
-#define CTL_SEND(...)                                                                          \
-	do {                                                                                   \
-		const uint8_t cmd_[] = {__VA_ARGS__};                                          \
-		send_from(&ctl, DUT, cmd_, sizeof(cmd_));                                      \
-	} while (0)
-
-/**
- * @brief Find a frame a scripted node got from the node under test that starts with @p data.
- *
- * @param p The scripted node.
- * @param data Expected start.
- * @param len Its length.
- * @return The frame, or NULL.
- */
-static const struct logged *find(const struct peer *p, const uint8_t *data, uint8_t len)
-{
-	for (size_t i = 0; i < p->log_len; i++) {
-		const struct logged *l = &p->log[i];
-
-		if (l->src == DUT && l->len >= len && memcmp(l->data, data, len) == 0) {
-			return l;
-		}
-	}
-
-	return NULL;
-}
-
-/** Assert that a scripted node got exactly this frame. */
-#define EXPECT(p, ...)                                                                         \
-	do {                                                                                   \
-		const uint8_t exp_[] = {__VA_ARGS__};                                          \
-		const struct logged *l_ = find(p, exp_, sizeof(exp_));                         \
-		zassert_not_null(l_, "no frame starting %02x %02x", exp_[0], exp_[1]);         \
-		zassert_equal(l_->len, sizeof(exp_), "length %u", l_->len);                    \
-	} while (0)
-
-/** Assert that a scripted node got no frame starting with these bytes. */
-#define EXPECT_NONE(p, ...)                                                                    \
-	do {                                                                                   \
-		const uint8_t exp_[] = {__VA_ARGS__};                                          \
-		zassert_is_null(find(p, exp_, sizeof(exp_)));                                  \
-	} while (0)
-
-/** Start a scripted node. */
-static void peer_start(struct peer *p, const struct device *radio, uint8_t node_id)
-{
-	p->log_len = 0;
-	zassert_ok(zwave_mac_init(&p->mac, radio, peer_rx, p));
-	zassert_ok(zwave_mac_set_address(&p->mac, HOME_ID, node_id));
-	zassert_ok(zwave_mac_start(&p->mac));
-}
-
-/** What the node under test stores. */
-static const char *const stored_keys[] = {"zwave/id", "zwave/routes", "zwave/lifeline",
-					  "zwave/s2"};
-
 static void before(void *fixture)
 {
 	ARG_UNUSED(fixture);
 
-	zwave_radio_stop(radio_a);
-	zwave_radio_stop(radio_b);
-	zwave_radio_stop(radio_c);
-	k_sleep(SETTLE);
-	peer_start(&ctl, radio_a, CTL);
-	peer_start(&other, radio_c, OTHER);
-	zassert_ok(zwave_app_init(radio_b, &info, &cb));
-	/* Each test starts with nothing stored. */
-	for (size_t i = 0; i < ARRAY_SIZE(stored_keys); i++) {
-		(void)settings_delete(stored_keys[i]);
-	}
-	zassert_ok(zwave_app_start(HOME_ID, DUT));
+	harness_start(&info, &cb);
 	switch_cb_state = -1;
 	identify_ons = 0;
 }
 
-ZTEST_SUITE(zwave_app, NULL, NULL, before, NULL, NULL);
+ZTEST_SUITE(zwave_app, NULL, NULL, before, harness_stop, NULL);
 
 /** The NIF lists Z-Wave Plus Info first, Basic not (5046 clauses 3.2.53.1.1, 2.2.14.1.1). */
 ZTEST(zwave_app, test_nif)
 {
 	static const uint8_t must[] = {0x55, 0x9F, 0x6C, 0x85, 0x8E, 0x59,
-				       0x72, 0x73, 0x86, 0x87, 0x25, 0x5A, 0x7A};
+				       0x72, 0x73, 0x86, 0x87, 0x25, 0x5A, 0x7A, 0x80};
 	const struct logged *l;
 
 	CTL_SEND(0x01, 0x02); /* Request Node Information Frame */
@@ -259,6 +115,8 @@ ZTEST(zwave_app, test_version)
 	EXPECT(&ctl, 0x86, 0x14, 0x9F, 2);
 	CTL_SEND(0x86, 0x13, 0x7A);
 	EXPECT(&ctl, 0x86, 0x14, 0x7A, 8);
+	CTL_SEND(0x86, 0x13, 0x80);
+	EXPECT(&ctl, 0x86, 0x14, 0x80, 3);
 	CTL_SEND(0x86, 0x13, 0x31); /* not supported */
 	EXPECT(&ctl, 0x86, 0x14, 0x31, 0);
 	CTL_SEND(0x86, 0x15);
@@ -326,6 +184,91 @@ ZTEST(zwave_app, test_lifeline_reports)
 	EXPECT(&ctl, 0x25, 0x03, 0x00, 0x00, 0x00);
 }
 
+/** Battery after 5046 clauses 3.2.12 and 3.2.13. */
+ZTEST(zwave_app, test_battery)
+{
+	zwave_app_battery_update(42);
+	CTL_SEND(0x80, 0x02);
+	EXPECT(&ctl, 0x80, 0x03, 42, 0x00, 0x00);
+	CTL_SEND(0x80, 0x04);
+	EXPECT(&ctl, 0x80, 0x05, 0xFF, 0x00);
+	send_from(&ctl, ZWAVE_NODE_ID_BROADCAST, (const uint8_t[]){0x80, 0x02}, 2);
+	EXPECT_NONE(&ctl, 0x80, 0x03);
+
+	/* Low before there is a Lifeline: the warning waits for one. */
+	zwave_app_battery_update(CONFIG_ZWAVE_APP_BATTERY_LOW);
+	k_sleep(SETTLE);
+	CTL_SEND(0x85, 0x01, 0x01, CTL);
+	EXPECT_NONE(&ctl, 0x80, 0x03);
+	zwave_app_battery_update(CONFIG_ZWAVE_APP_BATTERY_LOW);
+	k_sleep(SETTLE);
+	EXPECT(&ctl, 0x80, 0x03, 0xFF, 0x01, 0x00);
+
+	/* The warning comes once, also if the reading moves a little; then levels again. */
+	ctl.log_len = 0;
+	zwave_app_battery_update(CONFIG_ZWAVE_APP_BATTERY_LOW + 1);
+	k_sleep(SETTLE);
+	EXPECT(&ctl, 0x80, 0x03, CONFIG_ZWAVE_APP_BATTERY_LOW + 1, 0x00, 0x00);
+	zwave_app_battery_update(CONFIG_ZWAVE_APP_BATTERY_LOW - 1);
+	k_sleep(SETTLE);
+	EXPECT(&ctl, 0x80, 0x03, CONFIG_ZWAVE_APP_BATTERY_LOW - 1, 0x01, 0x00);
+	EXPECT_NONE(&ctl, 0x80, 0x03, 0xFF);
+	CTL_SEND(0x80, 0x02);
+	EXPECT(&ctl, 0x80, 0x03, CONFIG_ZWAVE_APP_BATTERY_LOW - 1, 0x01, 0x00);
+
+	/* A new battery runs low again. */
+	zwave_app_battery_update(100);
+	k_sleep(SETTLE);
+	ctl.log_len = 0;
+	zwave_app_battery_update(0);
+	k_sleep(SETTLE);
+	EXPECT(&ctl, 0x80, 0x03, 0xFF, 0x01, 0x00);
+	zwave_app_battery_update(100);
+}
+
+/** 5046 clause 8.4.8: a Listening Sleeping End Node sleeps, wakes by a beam and answers. */
+ZTEST(zwave_app, test_listening_sleeping)
+{
+	const uint8_t set[] = {0x25, 0x01, 0xFF};
+	const struct zwave_mac_tx tx = {
+		.dst = DUT,
+		.seq = 1,
+		.ack_req = true,
+		.channel = EU_CH_R1_R2,
+		.rate = ZWAVE_RADIO_RATE_R2,
+		.payload = set,
+		.payload_len = sizeof(set),
+	};
+	struct zwave_app_info fl = info;
+
+	fl.role_type = ZWAVE_PLUS_ROLE_END_NODE_LISTENING_SLEEPING;
+	fl.fl_interval_ms = ZWAVE_MAC_FL_1000MS;
+	zassert_ok(zwave_mac_stop(&zwave_app_nwk()->mac));
+	zassert_ok(zwave_app_init(radio_b, &fl, &cb));
+	zassert_ok(zwave_app_start(HOME_ID, DUT));
+	k_msleep(FL_AWAKE_MS);
+	zassert_not_ok(zwave_mac_send(&ctl.mac, &tx), "awake");
+
+	zwave_radio_sim_beam(radio_c, DUT, HOME_ID_HASH, BEAM_LONG_MS);
+	k_msleep(BEAM_LONG_MS);
+	zassert_ok(zwave_mac_send(&ctl.mac, &tx));
+	k_sleep(SETTLE);
+	zassert_equal(switch_cb_state, 1);
+	CTL_SEND(0x5E, 0x01);
+	EXPECT(&ctl, 0x5E, 0x02, 0x02, 0x07, 0x00, 0x07, 0x01, 0x07, 0x00);
+	CTL_SEND(0x01, 0x02);
+	zassert_not_null(find(&ctl, (const uint8_t[]){0x01, 0x01, 0x1B, 0xCC}, 4), "not FL");
+
+	/* A local change wakes it. */
+	CTL_SEND(0x85, 0x01, 0x01, CTL);
+	k_msleep(FL_AWAKE_MS);
+	ctl.log_len = 0;
+	zwave_app_switch_update(false);
+	k_sleep(SETTLE);
+	EXPECT(&ctl, 0x25, 0x03, 0x00, 0x00, 0x00);
+	zassert_ok(zwave_mac_stop(&zwave_app_nwk()->mac));
+}
+
 ZTEST(zwave_app, test_multi_channel_association)
 {
 	/* NodeID destination 1, End Point destination 3.1. */
@@ -371,14 +314,17 @@ ZTEST(zwave_app, test_association_group_info)
 	CTL_SEND(0x59, 0x03, 0x00, 0x07); /* unsupported group: group 1 */
 	EXPECT(&ctl, 0x59, 0x04, 0x01, 0x01, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00);
 	CTL_SEND(0x59, 0x05, 0x00, 0x01);
-	l = find(&ctl, (const uint8_t[]){0x59, 0x06, 0x01, 6}, 4);
+	l = find(&ctl, (const uint8_t[]){0x59, 0x06, 0x01, 8}, 4);
 	zassert_not_null(l);
-	zassert_equal(l->len, 10);
-	/* Binary Switch Report, Device Reset Locally Notification, Indicator Report (5032). */
-	for (int i = 4; i < 10; i += 2) {
+	zassert_equal(l->len, 12);
+	/*
+	 * Binary Switch Report, Device Reset Locally Notification, Indicator Report and Battery
+	 * Report (5032).
+	 */
+	for (int i = 4; i < 12; i += 2) {
 		uint16_t c = l->data[i] << 8 | l->data[i + 1];
 
-		zassert_true(c == 0x2503 || c == 0x5A01 || c == 0x8703, "%04x", c);
+		zassert_true(c == 0x2503 || c == 0x5A01 || c == 0x8703 || c == 0x8003, "%04x", c);
 	}
 }
 
@@ -748,160 +694,6 @@ ZTEST(zwave_app, test_storage)
 	CTL_SEND(0x85, 0x02, 0x01);
 	EXPECT(&ctl, 0x85, 0x03, 0x01, CONFIG_ZWAVE_APP_LIFELINE_NODES, 0x00);
 }
-
-/** The controller's side of Security 2, scripted on the bare MAC. */
-static struct {
-	/** Keys by enum zwave_sec. */
-	struct s2_keys keys[ZWAVE_SEC_TEMP + 1];
-	/** The SPAN shared with the node under test. */
-	struct s2_drbg span;
-	/** Its Security Class, or ZWAVE_SEC_NONE for none. */
-	uint8_t span_sec;
-	/** Our REI, last given in a Nonce Report. */
-	uint8_t rei[S2_EI_LEN];
-	uint8_t seq;
-} cs;
-
-/** A network key for S2 Unauthenticated. */
-static const uint8_t net_key[S2_KEY_LEN] = {0x10, 0x21, 0x32, 0x43, 0x54, 0x65, 0x76, 0x87,
-					    0x98, 0xA9, 0xBA, 0xCB, 0xDC, 0xED, 0xFE, 0x0F};
-
-static size_t cs_aad(uint8_t *aad, uint8_t src, uint8_t dst, const uint8_t *f, uint8_t len,
-		     uint8_t hdr)
-{
-	aad[0] = src;
-	aad[1] = dst;
-	sys_put_be32(HOME_ID, &aad[2]);
-	sys_put_be16(len, &aad[6]);
-	aad[8] = f[2];
-	aad[9] = f[3];
-	memcpy(&aad[10], &f[4], hdr - 4);
-
-	return 10 + hdr - 4;
-}
-
-/** Answer the node's Nonce Get with a fresh REI; our SPAN is then gone. */
-static void cs_nonce_report(void)
-{
-	uint8_t rsp[4 + S2_EI_LEN] = {0x9F, 0x02, ++cs.seq, 0x01};
-
-	for (size_t i = 0; i < S2_EI_LEN; i++) {
-		cs.rei[i] = cs.seq + i;
-	}
-	memcpy(&rsp[4], cs.rei, S2_EI_LEN);
-	cs.span_sec = ZWAVE_SEC_NONE;
-	send_from(&ctl, DUT, rsp, sizeof(rsp));
-}
-
-/**
- * @brief Decrypt the node's Message Encapsulation in the controller's log.
- *
- * @param sec Security Class expected.
- * @param out Plaintext.
- * @return Plaintext length.
- */
-static size_t cs_decrypt(uint8_t sec, uint8_t *out)
-{
-	const struct logged *l = find(&ctl, (const uint8_t[]){0x9F, 0x03}, 2);
-	uint8_t aad[64], nonce[S2_KEY_LEN];
-	uint8_t hdr = 4;
-	size_t aad_len;
-
-	zassert_not_null(l, "no S2 frame");
-	for (bool more = l->data[3] & 0x01; more; hdr += l->data[hdr]) {
-		more = l->data[hdr + 1] & 0x80;
-		if ((l->data[hdr + 1] & 0x3F) == 0x01) {
-			uint8_t mei[S2_SEED_LEN];
-
-			zassert_equal(l->data[hdr], 18, "bad SPAN Extension");
-			zassert_ok(s2_mei(&l->data[hdr + 2], cs.rei, mei));
-			zassert_ok(s2_drbg_init(&cs.span, mei, cs.keys[sec].pers));
-			cs.span_sec = sec;
-		}
-	}
-	zassert_equal(cs.span_sec, sec, "no SPAN for this class");
-	aad_len = cs_aad(aad, DUT, CTL, l->data, l->len, hdr);
-	zassert_ok(s2_drbg_generate(&cs.span, nonce));
-	zassert_ok(s2_ccm_decrypt(cs.keys[sec].ccm, nonce, aad, aad_len, &l->data[hdr],
-				  l->len - hdr, out), "not authentic");
-
-	return l->len - hdr - S2_TAG_LEN;
-}
-
-/** Assert the node's last S2 frame to the controller decrypts to these bytes. */
-#define CS_EXPECT(sec, ...)                                                                    \
-	do {                                                                                   \
-		const uint8_t exp_[] = {__VA_ARGS__};                                          \
-		uint8_t pt_[ZWAVE_RADIO_MAX_FRAME_SIZE];                                       \
-		zassert_equal(cs_decrypt(sec, pt_), sizeof(exp_));                             \
-		zassert_mem_equal(pt_, exp_, sizeof(exp_));                                    \
-	} while (0)
-
-/**
- * @brief Send from the controller, S2 encapsulated; get a nonce first if needed.
- *
- * @param sec Security Class.
- * @param uext Unencrypted extensions, or NULL.
- * @param ulen Their length.
- * @param eext Encrypted extensions, or NULL.
- * @param elen Their length.
- * @param cmd The command.
- * @param len Its length.
- */
-static void cs_send_ext(uint8_t sec, const uint8_t *uext, uint8_t ulen, const uint8_t *eext,
-			uint8_t elen, const uint8_t *cmd, uint8_t len)
-{
-	uint8_t f[ZWAVE_RADIO_MAX_FRAME_SIZE] = {0x9F, 0x03};
-	uint8_t aad[64], nonce[S2_KEY_LEN];
-	uint8_t n = 4;
-
-	if (cs.span_sec != sec) {
-		const uint8_t get[] = {0x9F, 0x01, ++cs.seq};
-		static const uint8_t sei[S2_EI_LEN] = {0x5E, 0x15};
-		uint8_t mei[S2_SEED_LEN];
-		const struct logged *l;
-
-		send_from(&ctl, DUT, get, sizeof(get));
-		l = find(&ctl, (const uint8_t[]){0x9F, 0x02}, 2);
-		zassert_not_null(l, "no Nonce Report");
-		zassert_equal(l->data[3], 0x01, "no SOS");
-		zassert_ok(s2_mei(sei, &l->data[4], mei));
-		zassert_ok(s2_drbg_init(&cs.span, mei, cs.keys[sec].pers));
-		cs.span_sec = sec;
-		f[3] = 0x01;
-		f[n++] = 18;
-		f[n++] = ulen ? 0xC1 : 0x41;
-		memcpy(&f[n], sei, S2_EI_LEN);
-		n += S2_EI_LEN;
-	}
-	if (ulen) {
-		f[3] |= 0x01;
-		memcpy(&f[n], uext, ulen);
-		n += ulen;
-	}
-	f[2] = ++cs.seq;
-	if (elen) {
-		f[3] |= 0x02;
-		memcpy(&f[n], eext, elen);
-	}
-	memcpy(&f[n + elen], cmd, len);
-	len += elen;
-	zassert_ok(s2_drbg_generate(&cs.span, nonce));
-	zassert_ok(s2_ccm_encrypt(cs.keys[sec].ccm, nonce, aad,
-				  cs_aad(aad, CTL, DUT, f, n + len + S2_TAG_LEN, n), &f[n], len));
-	send_from(&ctl, DUT, f, n + len + S2_TAG_LEN);
-}
-
-static void cs_send(uint8_t sec, const uint8_t *cmd, uint8_t len)
-{
-	cs_send_ext(sec, NULL, 0, NULL, 0, cmd, len);
-}
-
-#define CS_SEND(sec, ...)                                                                      \
-	do {                                                                                   \
-		const uint8_t cmd_[] = {__VA_ARGS__};                                          \
-		cs_send(sec, cmd_, sizeof(cmd_));                                              \
-	} while (0)
 
 /** Bootstrap the node with S2 Unauthenticated, as the including controller (5046 Figure 4.19). */
 static void s2_bootstrap(void)

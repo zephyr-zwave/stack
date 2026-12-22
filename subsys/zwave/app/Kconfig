@@ -6,13 +6,36 @@ menuconfig ZWAVE_APP
 	select HWINFO
 	select CRC
 	help
-	  The command classes of a Z-Wave Plus v2 Binary Switch: Z-Wave Plus
-	  Info, Version, Manufacturer Specific, Association, Multi Channel
+	  The command classes of a Z-Wave Plus v2 node: Z-Wave Plus Info,
+	  Version, Manufacturer Specific, Association, Multi Channel
 	  Association, Association Group Information, Supervision, Indicator,
-	  Powerlevel, Device Reset Locally, Transport Service, Basic and
-	  Binary Switch. Security 2 and Firmware Update are options.
+	  Powerlevel, Device Reset Locally, Transport Service and Basic, plus
+	  those of its device type. Security 2, Battery and Firmware Update
+	  are options.
 
 if ZWAVE_APP
+
+choice ZWAVE_APP_DEVICE_TYPE
+	prompt "Device type"
+	default ZWAVE_APP_BINARY_SWITCH
+	help
+	  What the node does, and what the Basic Command Class maps to.
+
+config ZWAVE_APP_BINARY_SWITCH
+	bool "Binary Switch"
+	help
+	  Binary Switch Command Class, version 2 (5046 clause 2.2.21).
+
+config ZWAVE_APP_DOOR_LOCK
+	bool "Door Lock"
+	depends on ZWAVE_APP_S2
+	help
+	  Door Lock Command Class, version 4 (5046 clause 2.2.40), for a lock
+	  with a bolt, in constant operation. Its commands work only with the
+	  S2 Access Control key (5046 clause 7.2.6.8.3). The Door Lock Device
+	  Type also mandates Security 0, which this stack does not have.
+
+endchoice
 
 config ZWAVE_APP_THREAD_STACK_SIZE
 	int "Application layer work queue stack size"
@@ -30,6 +53,22 @@ config ZWAVE_APP_LIFELINE_NODES
 	help
 	  Destinations the Lifeline association group holds. Z-Wave Plus v2
 	  recommends 5 (5046 clause 7.2.6.3.1).
+
+config ZWAVE_APP_BATTERY
+	bool "Battery"
+	help
+	  Battery Command Class, version 3 (5046 clause 3.2.13), which every
+	  battery powered node supports. The application gives the level with
+	  zwave_app_battery_update().
+
+config ZWAVE_APP_BATTERY_LOW
+	int "Battery level that is low, in percent"
+	default 10
+	range 0 50
+	depends on ZWAVE_APP_BATTERY
+	help
+	  At or below it the Lifeline gets a low battery warning, once until
+	  the battery is replaced.
 
 config ZWAVE_APP_SETTINGS
 	bool "Keep the network state and Lifeline across reboots"
@@ -63,6 +102,7 @@ config ZWAVE_APP_S2
 
 config ZWAVE_APP_S2_KEYS
 	hex "S2 keys requested"
+	default 0x04 if ZWAVE_APP_DOOR_LOCK
 	default 0x03
 	depends on ZWAVE_APP_S2
 	range 0x01 0x07

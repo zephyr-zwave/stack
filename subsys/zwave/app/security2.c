@@ -784,6 +784,7 @@ static void boot_cleanup(void)
 {
 	k_work_cancel_delayable(&boot_work);
 	boot.state = BOOT_IDLE;
+	zwave_nwk_keep_awake(zwave_app_nwk(), false);
 	have_keys &= ~BIT(ZWAVE_SEC_TEMP);
 	for (uint8_t c = ZWAVE_SEC_S2_UNAUTH; c <= ZWAVE_SEC_S2_ACCESS; c++) {
 		if (!(st.granted & key_bit(c))) {
@@ -1047,7 +1048,7 @@ static void commands_supported(const struct zwave_cc_ctx *ctx)
 						  S2_COMMANDS_SUPPORTED_REPORT};
 	uint8_t n = 2;
 
-	if (ctx->sec == zwave_s2_highest()) {
+	if (zwave_cc_supported_at(ctx->sec)) {
 		STRUCT_SECTION_FOREACH(zwave_cc, c) {
 			if (c->in_nif && !c->insecure && n < sizeof(rsp)) {
 				rsp[n++] = c->cc;
@@ -1142,6 +1143,8 @@ void zwave_s2_included(void)
 {
 	k_mutex_lock(&s2_lock, K_FOREVER);
 	boot_wait(BOOT_WAIT_KEX_GET, TB1);
+	/* The user may take minutes to enter the PIN: an FL node must not sleep meanwhile. */
+	zwave_nwk_keep_awake(zwave_app_nwk(), true);
 	k_mutex_unlock(&s2_lock);
 }
 

@@ -296,9 +296,11 @@ static enum zwave_cc_status agi_handle(const struct zwave_cc_ctx *ctx, const uin
 		buf[n++] = LIFELINE_GROUP;
 		list_len = &buf[n++];
 		STRUCT_SECTION_FOREACH(zwave_cc, c) {
-			if (c->lifeline_cmd != 0) {
-				buf[n++] = c->cc;
-				buf[n++] = c->lifeline_cmd;
+			for (size_t i = 0; i < ARRAY_SIZE(c->lifeline_cmds); i++) {
+				if (c->lifeline_cmds[i] != 0) {
+					buf[n++] = c->cc;
+					buf[n++] = c->lifeline_cmds[i];
+				}
 			}
 		}
 		*list_len = n - (list_len - buf) - 1;

@@ -235,4 +235,4 @@ static void reset(void)
 }
 
 ZWAVE_CC_DEFINE(zwave_cc_indicator, .cc = ZWAVE_CC_INDICATOR, .version = 3, .in_nif = true,
-		.lifeline_cmd = INDICATOR_REPORT, .handle = handle, .reset = reset);
+		.lifeline_cmds = {INDICATOR_REPORT}, .handle = handle, .reset = reset);

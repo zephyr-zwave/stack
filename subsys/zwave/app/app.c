@@ -117,6 +117,16 @@ int zwave_cc_send(uint8_t dst, uint8_t sec, const uint8_t *data, uint8_t len)
 	return zwave_s2_send(dst, sec, data, len);
 }
 
+bool zwave_cc_supported_at(uint8_t sec)
+{
+	/* A lock without the S2 Access Control key supports nothing else (5046 7.2.6.8.3). */
+	if (IS_ENABLED(CONFIG_ZWAVE_APP_DOOR_LOCK) && sec != ZWAVE_SEC_S2_ACCESS) {
+		return false;
+	}
+
+	return sec == zwave_s2_highest();
+}
+
 enum zwave_cc_status zwave_cc_dispatch(const struct zwave_cc_ctx *ctx, const uint8_t *data,
 				       uint8_t len)
 {
@@ -129,8 +139,7 @@ enum zwave_cc_status zwave_cc_dispatch(const struct zwave_cc_ctx *ctx, const uin
 	if (cc == NULL || cc->handle == NULL) {
 		return ZWAVE_CC_NO_SUPPORT;
 	}
-	/* Only at the highest granted Security Class, unless always non-secure (5046 7.2.6.8.1). */
-	if (!cc->insecure && ctx->sec != zwave_s2_highest()) {
+	if (!cc->insecure && !zwave_cc_supported_at(ctx->sec)) {
 		return ZWAVE_CC_NO_SUPPORT;
 	}
 
@@ -180,7 +189,7 @@ ZWAVE_CC_DEFINE(zwave_cc_supervision, .cc = ZWAVE_CC_SUPERVISION, .version = 2, 
 
 /* Only sent, never received. */
 ZWAVE_CC_DEFINE(zwave_cc_device_reset_locally, .cc = ZWAVE_CC_DEVICE_RESET_LOCALLY,
-		.version = 1, .in_nif = true, .lifeline_cmd = DRL_NOTIFICATION);
+		.version = 1, .in_nif = true, .lifeline_cmds = {DRL_NOTIFICATION});
 
 /** Network layer frame callback. */
 static void on_rx(struct zwave_nwk *n, const struct zwave_nwk_rx *rx)
@@ -208,11 +217,11 @@ static void reset_ccs(void)
 
 void zwave_app_security_changed(void)
 {
-	bool secure = zwave_s2_highest() != ZWAVE_SEC_NONE;
+	bool secure = !zwave_cc_supported_at(ZWAVE_SEC_NONE);
 	size_t n = 0;
 
-	/* Z-Wave Plus Info first (5046 clause 3.2.53.1.1); once secure, only the always
-	 * non-secure command classes (5046 clause 2.1.4.3).
+	/* Z-Wave Plus Info first (5046 clause 3.2.53.1.1); once secure, and in a lock, only
+	 * the always non-secure command classes (5046 clauses 2.1.4.3 and 7.2.6.8.3).
 	 */
 	nif_ccs[n++] = ZWAVE_CC_ZWAVEPLUS_INFO;
 	STRUCT_SECTION_FOREACH(zwave_cc, c) {
@@ -286,6 +295,7 @@ int zwave_app_init(const struct device *radio, const struct zwave_app_info *info
 	nif.generic = info->generic;
 	nif.specific = info->specific;
 	nif.cmd_classes = nif_ccs;
+	nif.fl_interval_ms = info->fl_interval_ms;
 
 	if (!workq_started) {
 		const struct k_work_queue_config cfg = {.name = "zwave_app"};

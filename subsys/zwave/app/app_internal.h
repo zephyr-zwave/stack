@@ -27,10 +27,12 @@ enum zwave_cc_id {
 	ZWAVE_CC_DEVICE_RESET_LOCALLY = 0x5A,
 	ZWAVE_CC_ZWAVEPLUS_INFO = 0x5E,
 	ZWAVE_CC_MULTI_CHANNEL = 0x60,
+	ZWAVE_CC_DOOR_LOCK = 0x62,
 	ZWAVE_CC_SUPERVISION = 0x6C,
 	ZWAVE_CC_MANUFACTURER_SPECIFIC = 0x72,
 	ZWAVE_CC_POWERLEVEL = 0x73,
 	ZWAVE_CC_FIRMWARE_UPDATE_MD = 0x7A,
+	ZWAVE_CC_BATTERY = 0x80,
 	ZWAVE_CC_ASSOCIATION = 0x85,
 	ZWAVE_CC_VERSION = 0x86,
 	ZWAVE_CC_INDICATOR = 0x87,
@@ -90,8 +92,8 @@ struct zwave_cc {
 	 * bootstrapping (5046 clause 4.2.6.1.3). Otherwise only the highest granted class.
 	 */
 	bool insecure;
-	/** Command sent to the Lifeline (5032 registry), or 0. */
-	uint8_t lifeline_cmd;
+	/** Commands sent to the Lifeline (5032 registry); 0 for none. */
+	uint8_t lifeline_cmds[2];
 	/**
 	 * @brief Handle a command.
 	 *
@@ -125,6 +127,15 @@ const struct zwave_app_cb *zwave_app_get_cb(void);
  * @return It, or NULL.
  */
 const struct zwave_cc *zwave_cc_find(uint8_t cc);
+
+/**
+ * @brief Whether the command classes that are not always non-secure are supported at a
+ *	  Security Class: only the highest granted one (5046 clause 7.2.6.8.1).
+ *
+ * @param sec Security Class.
+ * @return Whether they are.
+ */
+bool zwave_cc_supported_at(uint8_t sec);
 
 /**
  * @brief Pass a command to its command class.

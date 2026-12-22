@@ -105,6 +105,6 @@ bool zwave_app_switch_get(void)
 }
 
 ZWAVE_CC_DEFINE(zwave_cc_switch_binary, .cc = ZWAVE_CC_SWITCH_BINARY, .version = 2,
-		.in_nif = true, .lifeline_cmd = SWITCH_REPORT, .handle = handle);
+		.in_nif = true, .lifeline_cmds = {SWITCH_REPORT}, .handle = handle);
 /* Never advertised in the NIF (5046 clause 2.2.14.1.1). */
 ZWAVE_CC_DEFINE(zwave_cc_basic, .cc = ZWAVE_CC_BASIC, .version = 2, .handle = handle);
