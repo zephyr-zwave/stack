@@ -18,19 +18,19 @@
 #include "s2_crypto.h"
 
 /** CCM with an 8-byte tag. */
-#define CCM_ALG          PSA_ALG_AEAD_WITH_SHORTENED_TAG(PSA_ALG_CCM, S2_TAG_LEN)
+#define CCM_ALG     PSA_ALG_AEAD_WITH_SHORTENED_TAG(PSA_ALG_CCM, S2_TAG_LEN)
 /** Curve25519 key size in bits. */
-#define X25519_BITS      255
+#define X25519_BITS 255
 /** CKDF-TempExtract ConstantPRK byte. */
-#define CONST_PRK        0x33
+#define CONST_PRK   0x33
 /** CKDF-TempExpand ConstantTE and CKDF-MEI-Expand ConstEntropyInput byte. */
-#define CONST_TE         0x88
+#define CONST_TE    0x88
 /** CKDF-NetworkKeyExpand ConstantNK byte. */
-#define CONST_NK         0x55
+#define CONST_NK    0x55
 /** CKDF-MEI-Extract ConstNonce byte. */
-#define CONST_NONCE      0x26
+#define CONST_NONCE 0x26
 /** Length of the repeated constant in the expand steps. */
-#define CONST_LEN        15
+#define CONST_LEN   15
 
 int s2_crypto_init(void)
 {
@@ -66,8 +66,7 @@ int s2_aes(const uint8_t key[S2_KEY_LEN], const uint8_t in[S2_KEY_LEN], uint8_t 
 	return st == PSA_SUCCESS ? 0 : -EIO;
 }
 
-int s2_cmac(const uint8_t key[S2_KEY_LEN], const uint8_t *msg, size_t len,
-	    uint8_t mac[S2_KEY_LEN])
+int s2_cmac(const uint8_t key[S2_KEY_LEN], const uint8_t *msg, size_t len, uint8_t mac[S2_KEY_LEN])
 {
 	psa_key_id_t id;
 	size_t n;
@@ -101,8 +100,7 @@ int s2_ccm_encrypt(const uint8_t key[S2_KEY_LEN], const uint8_t nonce[S2_NONCE_L
 }
 
 int s2_ccm_decrypt(const uint8_t key[S2_KEY_LEN], const uint8_t nonce[S2_NONCE_LEN],
-		   const uint8_t *aad, size_t aad_len, const uint8_t *in, size_t len,
-		   uint8_t *out)
+		   const uint8_t *aad, size_t aad_len, const uint8_t *in, size_t len, uint8_t *out)
 {
 	psa_key_id_t id;
 	size_t n;

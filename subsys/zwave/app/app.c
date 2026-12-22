@@ -151,8 +151,7 @@ enum zwave_cc_status zwave_cc_dispatch(const struct zwave_cc_ctx *ctx, const uin
 	if (cc == NULL || cc->handle == NULL) {
 		return ZWAVE_CC_NO_SUPPORT;
 	}
-	if (!cc->insecure && !zwave_cc_supported_at(ctx->sec) &&
-	    !zwave_ms_plain_get(ctx, data)) {
+	if (!cc->insecure && !zwave_cc_supported_at(ctx->sec) && !zwave_ms_plain_get(ctx, data)) {
 		return ZWAVE_CC_NO_SUPPORT;
 	}
 
@@ -160,8 +159,8 @@ enum zwave_cc_status zwave_cc_dispatch(const struct zwave_cc_ctx *ctx, const uin
 }
 
 /** Supervision Get: run the encapsulated command once per session and report its status. */
-static enum zwave_cc_status supervision_handle(const struct zwave_cc_ctx *ctx,
-					       const uint8_t *data, uint8_t len)
+static enum zwave_cc_status supervision_handle(const struct zwave_cc_ctx *ctx, const uint8_t *data,
+					       uint8_t len)
 {
 	uint8_t sid, inner_len, status;
 	uint8_t seen;
@@ -201,8 +200,8 @@ ZWAVE_CC_DEFINE(zwave_cc_supervision, .cc = ZWAVE_CC_SUPERVISION, .version = 2, 
 		.insecure = true, .handle = supervision_handle);
 
 /* Only sent, never received. */
-ZWAVE_CC_DEFINE(zwave_cc_device_reset_locally, .cc = ZWAVE_CC_DEVICE_RESET_LOCALLY,
-		.version = 1, .in_nif = true, .lifeline_cmds = {DRL_NOTIFICATION});
+ZWAVE_CC_DEFINE(zwave_cc_device_reset_locally, .cc = ZWAVE_CC_DEVICE_RESET_LOCALLY, .version = 1,
+		.in_nif = true, .lifeline_cmds = {DRL_NOTIFICATION});
 
 /** Network layer frame callback. */
 static void on_rx(struct zwave_nwk *n, const struct zwave_nwk_rx *rx)

@@ -24,47 +24,47 @@
 LOG_MODULE_DECLARE(zwave_app, CONFIG_ZWAVE_APP_LOG_LEVEL);
 
 /** The 5-bit command code; the low 3 bits carry data (G.9959 clause 10.1.3.1.1). */
-#define CMD_MASK          GENMASK(7, 3)
+#define CMD_MASK            GENMASK(7, 3)
 /** First Segment (aSarFirstSegmentCommand, shifted into place). */
-#define CMD_FIRST         0xC0
+#define CMD_FIRST           0xC0
 /** Segment Request. */
-#define CMD_REQUEST       0xC8
+#define CMD_REQUEST         0xC8
 /** Subsequent Segment. */
-#define CMD_SUBSEQUENT    0xE0
+#define CMD_SUBSEQUENT      0xE0
 /** Segment Complete. */
-#define CMD_COMPLETE      0xE8
+#define CMD_COMPLETE        0xE8
 /** Segment Wait. */
-#define CMD_WAIT          0xF0
+#define CMD_WAIT            0xF0
 /** Bits 10..8 of the datagram size or offset, in the low bits of a header byte. */
-#define HI_BITS           GENMASK(2, 0)
+#define HI_BITS             GENMASK(2, 0)
 /** Session ID. */
-#define SESSION_ID        GENMASK(7, 4)
+#define SESSION_ID          GENMASK(7, 4)
 /** Session IDs: 4 bits. */
-#define SESSION_IDS       16
+#define SESSION_IDS         16
 /** Header extension present. */
-#define EXT               BIT(3)
+#define EXT                 BIT(3)
 /** First Segment header: Command Class, Command and size, size, Session ID. */
-#define FIRST_HDR_LEN     4
+#define FIRST_HDR_LEN       4
 /** Subsequent Segment header: as First Segment, plus the low offset byte. */
-#define SUBSEQUENT_HDR_LEN 5
+#define SUBSEQUENT_HDR_LEN  5
 /** Segment FCS. */
-#define FCS_LEN           2
+#define FCS_LEN             2
 /** Segment FCS: CRC-16-CCITT initial value (aSarFcsInitValue). */
-#define FCS_INIT          0x1D0F
+#define FCS_INIT            0x1D0F
 /** Longest segment payload sent (5046 clause 4.2.11.1). */
-#define SEG_PAYLOAD_MAX   39
+#define SEG_PAYLOAD_MAX     39
 /** Longest datagram sent and accepted. */
-#define DATAGRAM_MAX      ZWAVE_DATAGRAM_MAX
+#define DATAGRAM_MAX        ZWAVE_DATAGRAM_MAX
 /** Longest frame sent without segmentation: a whole segment frame fits any route. */
-#define UNSEGMENTED_MAX   (SUBSEQUENT_HDR_LEN + SEG_PAYLOAD_MAX + FCS_LEN)
+#define UNSEGMENTED_MAX     (SUBSEQUENT_HDR_LEN + SEG_PAYLOAD_MAX + FCS_LEN)
 /** Wait for missing segments (aSarTransferTimeoutR2; at least the R3 value too). */
-#define RX_TIMEOUT        K_MSEC(800)
+#define RX_TIMEOUT          K_MSEC(800)
 /** Wait for Segment Complete (aSarSegmentCompleteTimeoutR2; at least the R3 value too). */
-#define COMPLETE_TIMEOUT  K_MSEC(1000)
+#define COMPLETE_TIMEOUT    K_MSEC(1000)
 /** Longer datagrams, in segments, get relaxed timing (aSarRelaxedTimingMacFrames). */
-#define RELAXED_SEGMENTS  2
+#define RELAXED_SEGMENTS    2
 /** Pause between relaxed segments (aSarRelaxedTimingDelayR2; at least the R3 value too). */
-#define RELAXED_DELAY     K_MSEC(35)
+#define RELAXED_DELAY       K_MSEC(35)
 /** Segment Wait: pause per pending segment, in ms (G.9959 clause 10.1.3.5.3). */
 #define WAIT_MS_PER_SEGMENT 100
 
@@ -222,7 +222,12 @@ static enum zwave_cc_status segment(const struct zwave_cc_ctx *ctx, const uint8_
 	uint8_t hdr = first ? FIRST_HDR_LEN : SUBSEQUENT_HDR_LEN;
 	uint16_t size, offset, missing = 0;
 	uint8_t sid, plen;
-	enum { NOTHING, WAIT, COMPLETE, REQUEST } reply = NOTHING;
+	enum {
+		NOTHING,
+		WAIT,
+		COMPLETE,
+		REQUEST
+	} reply = NOTHING;
 	uint8_t pending = 0;
 	bool deliver = false;
 
@@ -482,8 +487,7 @@ int zwave_ts_send(uint8_t dst, const uint8_t *data, uint8_t len)
 	return 0;
 }
 
-static enum zwave_cc_status handle(const struct zwave_cc_ctx *ctx, const uint8_t *data,
-				   uint8_t len)
+static enum zwave_cc_status handle(const struct zwave_cc_ctx *ctx, const uint8_t *data, uint8_t len)
 {
 	switch (data[1] & CMD_MASK) {
 	case CMD_FIRST:

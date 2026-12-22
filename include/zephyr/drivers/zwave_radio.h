@@ -274,8 +274,8 @@ static inline int zwave_radio_receive_beam(const struct device *dev, uint8_t nod
  * @retval -EBUSY The CCA found the channel busy; nothing was sent.
  * @retval -EIO The radio failed.
  */
-static inline int zwave_radio_tx_beam(const struct device *dev,
-				      const struct zwave_radio_beam *beam, uint32_t duration_ms)
+static inline int zwave_radio_tx_beam(const struct device *dev, const struct zwave_radio_beam *beam,
+				      uint32_t duration_ms)
 {
 	return DEVICE_API_GET(zwave_radio, dev)->tx_beam(dev, beam, duration_ms);
 }

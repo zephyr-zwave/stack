@@ -16,17 +16,17 @@
 #include "node.h"
 
 /** Generic Device Class: Binary Switch (5046 clause 7.3.5.9.1). */
-#define GENERIC_SWITCH_BINARY      0x10
+#define GENERIC_SWITCH_BINARY     0x10
 /** Specific Device Class: not used. */
-#define SPECIFIC_NOT_USED          0x00
+#define SPECIFIC_NOT_USED         0x00
 /** Icon: Generic On/Off Power Switch (5037 registry), for users. */
-#define ICON_ON_OFF_SWITCH         0x0700
+#define ICON_ON_OFF_SWITCH        0x0700
 /** Icon: On/Off Power Switch as a plug-in device, for installers. */
-#define ICON_ON_OFF_SWITCH_PLUGIN  0x0701
+#define ICON_ON_OFF_SWITCH_PLUGIN 0x0701
 /** No Manufacturer ID is assigned to this project. */
-#define MANUFACTURER_ID_NONE       0xFFFF
+#define MANUFACTURER_ID_NONE      0xFFFF
 /** Firmware ID; prj.conf puts it in the image, after the Manufacturer ID. */
-#define FIRMWARE_ID                0x0001
+#define FIRMWARE_ID               0x0001
 
 static const struct gpio_dt_spec light_led = GPIO_DT_SPEC_GET(DT_ALIAS(led0), gpios);
 
@@ -91,8 +91,8 @@ static int cmd_toggle(const struct shell *sh, size_t argc, char **argv)
 }
 
 SHELL_STATIC_SUBCMD_SET_CREATE(light_cmds,
-	SHELL_CMD_ARG(toggle, NULL, "Toggle the light", cmd_toggle, 1, 0),
-	SHELL_SUBCMD_SET_END);
+			       SHELL_CMD_ARG(toggle, NULL, "Toggle the light", cmd_toggle, 1, 0),
+			       SHELL_SUBCMD_SET_END);
 
 SHELL_CMD_REGISTER(light, &light_cmds, "Z-Wave light", NULL);
 #endif /* CONFIG_SHELL */

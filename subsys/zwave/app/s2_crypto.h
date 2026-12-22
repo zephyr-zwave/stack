@@ -15,17 +15,17 @@
 #include <stdint.h>
 
 /** AES-128 key and block size. */
-#define S2_KEY_LEN      16
+#define S2_KEY_LEN    16
 /** CTR_DRBG seed length, also the Personalization String and MEI length. */
-#define S2_SEED_LEN     32
+#define S2_SEED_LEN   32
 /** Curve25519 key length. */
-#define S2_X25519_LEN   32
+#define S2_X25519_LEN 32
 /** CCM nonce: the 13 most significant bytes of a SPAN or MPAN (5046 clause 4.2.6.4.5). */
-#define S2_NONCE_LEN    13
+#define S2_NONCE_LEN  13
 /** CCM authentication tag. */
-#define S2_TAG_LEN      8
+#define S2_TAG_LEN    8
 /** Entropy input of one side of a SPAN. */
-#define S2_EI_LEN       16
+#define S2_EI_LEN     16
 
 /** Keys derived from a network key or from the ECDH shared secret. */
 struct s2_keys {
@@ -47,12 +47,10 @@ struct s2_drbg {
 int s2_crypto_init(void);
 
 /** AES-128 encryption of one block. */
-int s2_aes(const uint8_t key[S2_KEY_LEN], const uint8_t in[S2_KEY_LEN],
-	   uint8_t out[S2_KEY_LEN]);
+int s2_aes(const uint8_t key[S2_KEY_LEN], const uint8_t in[S2_KEY_LEN], uint8_t out[S2_KEY_LEN]);
 
 /** AES-128 CMAC. */
-int s2_cmac(const uint8_t key[S2_KEY_LEN], const uint8_t *msg, size_t len,
-	    uint8_t mac[S2_KEY_LEN]);
+int s2_cmac(const uint8_t key[S2_KEY_LEN], const uint8_t *msg, size_t len, uint8_t mac[S2_KEY_LEN]);
 
 /**
  * @brief AES-128 CCM encryption, M = 8 and L = 2 (5046 clause 4.2.6.4.5).
@@ -82,8 +80,7 @@ int s2_ccm_encrypt(const uint8_t key[S2_KEY_LEN], const uint8_t nonce[S2_NONCE_L
  * @retval -EBADMSG Not authentic.
  */
 int s2_ccm_decrypt(const uint8_t key[S2_KEY_LEN], const uint8_t nonce[S2_NONCE_LEN],
-		   const uint8_t *aad, size_t aad_len, const uint8_t *in, size_t len,
-		   uint8_t *out);
+		   const uint8_t *aad, size_t aad_len, const uint8_t *in, size_t len, uint8_t *out);
 
 /** Instantiate a CTR_DRBG (5046 clauses 4.2.6.4.8 and 4.2.6.4.16). */
 int s2_drbg_init(struct s2_drbg *d, const uint8_t entropy[S2_SEED_LEN],

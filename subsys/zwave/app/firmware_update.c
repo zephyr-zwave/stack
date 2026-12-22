@@ -78,43 +78,43 @@ enum fw_activation_status {
 };
 
 /** Firmware Upgradable: yes. */
-#define UPGRADABLE           0xFF
+#define UPGRADABLE          0xFF
 /** Meta Data Report: every command class works during the transfer. */
-#define MD_FLAG_CC           BIT(0)
+#define MD_FLAG_CC          BIT(0)
 /** Meta Data Report: delayed activation supported. */
-#define MD_FLAG_ACTIVATION   BIT(1)
+#define MD_FLAG_ACTIVATION  BIT(1)
 /** Request Get: activate later, on an Activation Set. */
-#define REQ_FLAG_ACTIVATION  BIT(0)
+#define REQ_FLAG_ACTIVATION BIT(0)
 /** Length of a Request Get of a version 1 or 2 controller. */
-#define REQ_LEN_V1           8
+#define REQ_LEN_V1          8
 /** Version 3 adds Firmware Target and Fragment Size. */
-#define REQ_LEN_V3           11
+#define REQ_LEN_V3          11
 /** Version 4 adds the flags. */
-#define REQ_LEN_V4           12
+#define REQ_LEN_V4          12
 /** Version 5 adds the Hardware Version. */
-#define REQ_LEN_V5           13
+#define REQ_LEN_V5          13
 /** Length of an Activation Set of version 4; version 5 adds the Hardware Version. */
-#define ACTIVATION_LEN_V4    9
+#define ACTIVATION_LEN_V4   9
 /** Update Report and Update Get: Last flag of the 16-bit Report Number field. */
-#define REPORT_LAST          BIT(15)
+#define REPORT_LAST         BIT(15)
 /** Update Report: Command Class, Command and Report Number. */
-#define REPORT_HDR_LEN       4
+#define REPORT_HDR_LEN      4
 /** Update Report: Checksum. */
-#define REPORT_CRC_LEN       2
+#define REPORT_CRC_LEN      2
 /** Checksums: CRC-16-CCITT initial value. */
-#define CRC_INIT             0x1D0F
+#define CRC_INIT            0x1D0F
 /** S2 encapsulation: header, SPAN extension and authentication tag (5046 clause 4.2.6). */
-#define S2_OVERHEAD          (4 + 18 + 8)
+#define S2_OVERHEAD         (4 + 18 + 8)
 /** Largest fragment that fits a datagram with S2 encapsulation. */
-#define FRAGMENT_MAX         (ZWAVE_DATAGRAM_MAX - S2_OVERHEAD - REPORT_HDR_LEN - REPORT_CRC_LEN)
+#define FRAGMENT_MAX        (ZWAVE_DATAGRAM_MAX - S2_OVERHEAD - REPORT_HDR_LEN - REPORT_CRC_LEN)
 /** Largest fragment that fits a command in two S0 frames. */
-#define FRAGMENT_MAX_S0      (ZWAVE_S0_CMD_MAX - REPORT_HDR_LEN - REPORT_CRC_LEN)
+#define FRAGMENT_MAX_S0     (ZWAVE_S0_CMD_MAX - REPORT_HDR_LEN - REPORT_CRC_LEN)
 /** Repeat an unanswered Update Get (5046 clause 3.2.22.8). */
-#define GET_INTERVAL         K_SECONDS(10)
+#define GET_INTERVAL        K_SECONDS(10)
 /** Give up this long after the last good report, in ms (5046 clause 3.2.22.8). */
-#define TRANSFER_TIMEOUT_MS  (2 * SEC_PER_MIN * MSEC_PER_SEC)
+#define TRANSFER_TIMEOUT_MS (2 * SEC_PER_MIN * MSEC_PER_SEC)
 /** Lets the last command reach the controller before the reboot. */
-#define REBOOT_DELAY         K_SECONDS(1)
+#define REBOOT_DELAY        K_SECONDS(1)
 
 /** Where the update is. */
 enum fw_state {
@@ -493,8 +493,17 @@ static enum zwave_cc_status activation_set(const struct zwave_cc_ctx *ctx, const
 					   uint8_t len)
 {
 	const struct zwave_app_info *info = zwave_app_get_info();
-	uint8_t report[] = {ZWAVE_CC_FIRMWARE_UPDATE_MD, FW_ACTIVATION_STATUS_REPORT,
-			    0, 0, 0, 0, 0, 0, 0, ACTIVATION_INVALID, info->hw_version};
+	uint8_t report[] = {ZWAVE_CC_FIRMWARE_UPDATE_MD,
+			    FW_ACTIVATION_STATUS_REPORT,
+			    0,
+			    0,
+			    0,
+			    0,
+			    0,
+			    0,
+			    0,
+			    ACTIVATION_INVALID,
+			    info->hw_version};
 
 	if (len < ACTIVATION_LEN_V4) {
 		return ZWAVE_CC_FAIL;
@@ -505,9 +514,8 @@ static enum zwave_cc_status activation_set(const struct zwave_cc_ctx *ctx, const
 	k_mutex_lock(&fw_lock, K_FOREVER);
 	/* shortcut: a stored image is forgotten at a reboot, keep it in settings if that hurts. */
 	if (fw.state == FW_WAIT_ACTIVATION && sys_get_be16(&data[2]) == info->manufacturer_id &&
-	    sys_get_be16(&data[4]) == info->firmware_id &&
-	    sys_get_be16(&data[6]) == fw.checksum && data[8] == 0 &&
-	    (len == ACTIVATION_LEN_V4 || data[9] == info->hw_version)) {
+	    sys_get_be16(&data[4]) == info->firmware_id && sys_get_be16(&data[6]) == fw.checksum &&
+	    data[8] == 0 && (len == ACTIVATION_LEN_V4 || data[9] == info->hw_version)) {
 		if (activate() == 0) {
 			report[9] = ACTIVATION_OK;
 			fw.state = FW_REBOOT;
@@ -530,8 +538,20 @@ static void md_report(const struct zwave_cc_ctx *ctx)
 {
 	const struct zwave_app_info *info = zwave_app_get_info();
 	/* Firmware 0 Checksum 0: not given. No additional Firmware Targets. */
-	uint8_t report[] = {ZWAVE_CC_FIRMWARE_UPDATE_MD, FW_MD_REPORT, 0, 0, 0, 0, 0, 0, UPGRADABLE,
-			    0, 0, 0, info->hw_version, MD_FLAG_CC | MD_FLAG_ACTIVATION};
+	uint8_t report[] = {ZWAVE_CC_FIRMWARE_UPDATE_MD,
+			    FW_MD_REPORT,
+			    0,
+			    0,
+			    0,
+			    0,
+			    0,
+			    0,
+			    UPGRADABLE,
+			    0,
+			    0,
+			    0,
+			    info->hw_version,
+			    MD_FLAG_CC | MD_FLAG_ACTIVATION};
 
 	sys_put_be16(info->manufacturer_id, &report[2]);
 	sys_put_be16(info->firmware_id, &report[4]);
@@ -539,8 +559,7 @@ static void md_report(const struct zwave_cc_ctx *ctx)
 	zwave_cc_reply(ctx, report, sizeof(report));
 }
 
-static enum zwave_cc_status handle(const struct zwave_cc_ctx *ctx, const uint8_t *data,
-				   uint8_t len)
+static enum zwave_cc_status handle(const struct zwave_cc_ctx *ctx, const uint8_t *data, uint8_t len)
 {
 	/* None of the commands may come by multicast. */
 	if (ctx->group) {

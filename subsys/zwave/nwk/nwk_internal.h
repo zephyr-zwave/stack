@@ -39,7 +39,7 @@
 #define DL_PARAM 2
 
 /** Transfer Presentation Option: Network Wide Inclusion, always set by a sender. */
-#define TP_OPT_NWI     BIT(0)
+#define TP_OPT_NWI BIT(0)
 
 /** Length of an Assign IDs Command (5006 Table 4.31). */
 #define ASSIGN_ID_LEN  7
@@ -62,23 +62,23 @@
 #define WAKE_UP_250MS      0x02
 
 /** Length of an Assign Return Route Command (5006 Table 4.44). */
-#define ARR_LEN          9
+#define ARR_LEN            9
 /** Offset of the destination NodeID in Assign Return Route. */
-#define ARR_DST          2
+#define ARR_DST            2
 /** Offset of Route Number and Number of Hops. */
-#define ARR_ROUTE        3
+#define ARR_ROUTE          3
 /** Assign Return Route: Route Number. */
-#define ARR_ROUTE_NUMBER GENMASK(6, 4)
+#define ARR_ROUTE_NUMBER   GENMASK(6, 4)
 /** Assign Return Route: Number of Hops. */
-#define ARR_HOPS         GENMASK(3, 0)
+#define ARR_HOPS           GENMASK(3, 0)
 /** Offset of Repeater 0. */
-#define ARR_REPEATERS    4
+#define ARR_REPEATERS      4
 /** Offset of the destination's speed and Wake Up Time. */
-#define ARR_DST_INFO     8
+#define ARR_DST_INFO       8
 /** Assign Return Route: destination speed, coded as @ref FIND_DATA_RATE. */
-#define ARR_DST_SPEED    GENMASK(5, 3)
+#define ARR_DST_SPEED      GENMASK(5, 3)
 /** Assign Return Route: destination Wake Up; 1 is 250 ms and 2 is 1000 ms here. */
-#define ARR_DST_WAKE_UP  GENMASK(2, 1)
+#define ARR_DST_WAKE_UP    GENMASK(2, 1)
 /** @ref ARR_DST_WAKE_UP of a 250 ms FL node. */
 #define ARR_WAKE_UP_250MS  1
 /** @ref ARR_DST_WAKE_UP of a 1000 ms FL node. */

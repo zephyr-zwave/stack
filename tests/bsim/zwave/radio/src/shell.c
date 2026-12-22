@@ -112,7 +112,8 @@ ZTEST(zwave_radio_shell, test_rx_print)
 	k_sleep(RX_WAIT);
 
 	out = shell_backend_dummy_get_output(sh, &size);
-	zassert_not_null(strstr(out, "rx ch0 r3 -50 dBm 8: c0 ff ee 01 41 01 0d 0a"), "got: %s", out);
+	zassert_not_null(strstr(out, "rx ch0 r3 -50 dBm 8: c0 ff ee 01 41 01 0d 0a"), "got: %s",
+			 out);
 
 	zassert_ok(run("zwave_radio rx off"));
 	zassert_ok(zwave_radio_tx(b, EU_CH_R3, ZWAVE_RADIO_RATE_R3, psdu, sizeof(psdu), 0));

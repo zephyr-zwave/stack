@@ -105,8 +105,7 @@ static void test_run(struct k_work *work)
 	zwave_cc_reply(&ctx, report, sizeof(report));
 }
 
-static enum zwave_cc_status handle(const struct zwave_cc_ctx *ctx, const uint8_t *data,
-				   uint8_t len)
+static enum zwave_cc_status handle(const struct zwave_cc_ctx *ctx, const uint8_t *data, uint8_t len)
 {
 	switch (data[1]) {
 	case POWERLEVEL_SET:

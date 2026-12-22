@@ -38,46 +38,46 @@ enum s0_cmd {
 };
 
 /** Length of a sender's or receiver's nonce. */
-#define NONCE_LEN         8
+#define NONCE_LEN      8
 /** Length of the Message Authentication Code. */
-#define MAC_LEN           8
+#define MAC_LEN        8
 /** Command Class and Command. */
-#define CMD_HDR_LEN       2
+#define CMD_HDR_LEN    2
 /** Message Encapsulation around the encrypted payload. */
-#define ENCAP_OVERHEAD    (CMD_HDR_LEN + NONCE_LEN + 1 + MAC_LEN)
+#define ENCAP_OVERHEAD (CMD_HDR_LEN + NONCE_LEN + 1 + MAC_LEN)
 /**
  * Most encrypted octets of a frame sent, the sequencing octet included. SDS10865 allows 29, but
  * then the frame needs Transport Service, which a peer with S0 only may not know.
  */
-#define ENC_MAX           27
+#define ENC_MAX        27
 /** Most command octets of a frame sent. */
-#define PART_MAX          (ENC_MAX - 1)
+#define PART_MAX       (ENC_MAX - 1)
 /** Sequencing octet: Sequence Counter. */
-#define SEQ_COUNTER       GENMASK(3, 0)
+#define SEQ_COUNTER    GENMASK(3, 0)
 /** Sequencing octet: the command takes two frames. */
-#define SEQ_SEQUENCED     BIT(4)
+#define SEQ_SEQUENCED  BIT(4)
 /** Sequencing octet: this is the second one. */
-#define SEQ_SECOND        BIT(5)
+#define SEQ_SECOND     BIT(5)
 /** Plaintext octet that gives the authentication key (SDS10865). */
-#define KEY_AUTH_FILL     0x55
+#define KEY_AUTH_FILL  0x55
 /** Plaintext octet that gives the encryption key. */
-#define KEY_ENC_FILL      0xAA
+#define KEY_ENC_FILL   0xAA
 /** Authenticated header: Security Header, sender, receiver and payload length. */
-#define AUTH_HDR_LEN      4
+#define AUTH_HDR_LEN   4
 /** Nonces given out at a time. */
-#define NONCES            8
+#define NONCES         8
 /** How long a nonce given out is valid, in ms (5046 clause 4.2.5.2: 3 to 20 s). */
-#define NONCE_VALID_MS    (10 * MSEC_PER_SEC)
+#define NONCE_VALID_MS (10 * MSEC_PER_SEC)
 /** Wait for the Nonce Report this long. */
-#define NONCE_WAIT        K_SECONDS(3)
+#define NONCE_WAIT     K_SECONDS(3)
 /** Commands that may wait to be sent. */
-#define TX_QUEUE_LEN      4
+#define TX_QUEUE_LEN   4
 /** Longest step of S0 bootstrapping (5046 clause 4.2.5.1). */
-#define BOOT_TIMEOUT      K_SECONDS(10)
+#define BOOT_TIMEOUT   K_SECONDS(10)
 /** Poll interval of zwave_s0_flush(). */
-#define FLUSH_POLL_MS     10
+#define FLUSH_POLL_MS  10
 /** Longest wait of zwave_s0_flush(). */
-#define FLUSH_MAX_MS      (4 * MSEC_PER_SEC)
+#define FLUSH_MAX_MS   (4 * MSEC_PER_SEC)
 
 /** S0 bootstrapping. */
 enum boot_state {
@@ -584,8 +584,7 @@ static void decap(const struct zwave_cc_ctx *ctx, const uint8_t *data, uint8_t l
 	k_mutex_lock(&zwave_s2_lock, K_FOREVER);
 }
 
-static enum zwave_cc_status handle(const struct zwave_cc_ctx *ctx, const uint8_t *data,
-				   uint8_t len)
+static enum zwave_cc_status handle(const struct zwave_cc_ctx *ctx, const uint8_t *data, uint8_t len)
 {
 	bool plain = ctx->sec == ZWAVE_SEC_NONE;
 

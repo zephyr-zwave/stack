@@ -96,9 +96,8 @@ static void remote_handle(struct remote_data *data, const struct bridge_msg *msg
 		k_sem_give(&data->done);
 		return;
 	}
-	if (!data->started ||
-	    (data->cut != NULL && data->cut->last_tx.len == msg->len &&
-	     memcmp(data->cut->last_tx.psdu, msg->psdu, msg->len) == 0)) {
+	if (!data->started || (data->cut != NULL && data->cut->last_tx.len == msg->len &&
+			       memcmp(data->cut->last_tx.psdu, msg->psdu, msg->len) == 0)) {
 		return;
 	}
 	if (k_msgq_put(&data->rxq, msg, K_NO_WAIT) == 0) {

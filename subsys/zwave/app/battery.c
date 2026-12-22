@@ -50,11 +50,10 @@ static void report(uint8_t value, uint8_t buf[REPORT_LEN])
 	buf[4] = 0;
 }
 
-static enum zwave_cc_status handle(const struct zwave_cc_ctx *ctx, const uint8_t *data,
-				   uint8_t len)
+static enum zwave_cc_status handle(const struct zwave_cc_ctx *ctx, const uint8_t *data, uint8_t len)
 {
-	static const uint8_t health[] = {ZWAVE_CC_BATTERY, BATTERY_HEALTH_REPORT,
-					 CAPACITY_UNKNOWN, TEMPERATURE_UNKNOWN};
+	static const uint8_t health[] = {ZWAVE_CC_BATTERY, BATTERY_HEALTH_REPORT, CAPACITY_UNKNOWN,
+					 TEMPERATURE_UNKNOWN};
 	uint8_t buf[REPORT_LEN];
 
 	ARG_UNUSED(len);

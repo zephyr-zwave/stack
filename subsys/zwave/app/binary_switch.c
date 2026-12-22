@@ -12,17 +12,17 @@
 #include "app_internal.h"
 
 /** Set; same value in Basic and Binary Switch. */
-#define SWITCH_SET     0x01
+#define SWITCH_SET    0x01
 /** Get. */
-#define SWITCH_GET     0x02
+#define SWITCH_GET    0x02
 /** Report. */
-#define SWITCH_REPORT  0x03
+#define SWITCH_REPORT 0x03
 /** Value: off (5046 Table 2.103). */
-#define VALUE_OFF      0x00
+#define VALUE_OFF     0x00
 /** Highest value of the 1..99 "on" range. */
-#define VALUE_ON_MAX   0x63
+#define VALUE_ON_MAX  0x63
 /** Value: on. */
-#define VALUE_ON       0xFF
+#define VALUE_ON      0xFF
 
 /** Switch state. */
 static bool state;
@@ -58,8 +58,7 @@ static void apply(const struct zwave_cc_ctx *ctx, bool on)
 	zwave_cc_lifeline_report(ctx, buf, sizeof(buf));
 }
 
-static enum zwave_cc_status handle(const struct zwave_cc_ctx *ctx, const uint8_t *data,
-				   uint8_t len)
+static enum zwave_cc_status handle(const struct zwave_cc_ctx *ctx, const uint8_t *data, uint8_t len)
 {
 	uint8_t buf[5];
 
@@ -104,7 +103,7 @@ bool zwave_app_switch_get(void)
 	return state;
 }
 
-ZWAVE_CC_DEFINE(zwave_cc_switch_binary, .cc = ZWAVE_CC_SWITCH_BINARY, .version = 2,
-		.in_nif = true, .lifeline_cmds = {SWITCH_REPORT}, .handle = handle);
+ZWAVE_CC_DEFINE(zwave_cc_switch_binary, .cc = ZWAVE_CC_SWITCH_BINARY, .version = 2, .in_nif = true,
+		.lifeline_cmds = {SWITCH_REPORT}, .handle = handle);
 /* Never advertised in the NIF (5046 clause 2.2.14.1.1). */
 ZWAVE_CC_DEFINE(zwave_cc_basic, .cc = ZWAVE_CC_BASIC, .version = 2, .handle = handle);

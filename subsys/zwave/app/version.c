@@ -10,36 +10,40 @@
 #include "app_internal.h"
 
 /** Version Get. */
-#define VERSION_GET                0x11
+#define VERSION_GET                 0x11
 /** Version Report. */
-#define VERSION_REPORT             0x12
+#define VERSION_REPORT              0x12
 /** Version Command Class Get. */
-#define VERSION_CC_GET             0x13
+#define VERSION_CC_GET              0x13
 /** Version Command Class Report. */
-#define VERSION_CC_REPORT          0x14
+#define VERSION_CC_REPORT           0x14
 /** Version Capabilities Get. */
-#define VERSION_CAPABILITIES_GET   0x15
+#define VERSION_CAPABILITIES_GET    0x15
 /** Version Capabilities Report. */
 #define VERSION_CAPABILITIES_REPORT 0x16
 /** Version Capabilities Report: Version Get supported. */
-#define CAPABILITY_V               BIT(0)
+#define CAPABILITY_V                BIT(0)
 /** Version Capabilities Report: Version Command Class Get supported. */
-#define CAPABILITY_CC              BIT(1)
+#define CAPABILITY_CC               BIT(1)
 /** Z-Wave Library Type: Routing End Node (5046 Table 3.166). */
-#define LIBRARY_ROUTING_END_NODE   0x06
+#define LIBRARY_ROUTING_END_NODE    0x06
 
-static enum zwave_cc_status handle(const struct zwave_cc_ctx *ctx, const uint8_t *data,
-				   uint8_t len)
+static enum zwave_cc_status handle(const struct zwave_cc_ctx *ctx, const uint8_t *data, uint8_t len)
 {
 	const struct zwave_app_info *info = zwave_app_get_info();
 
 	switch (data[1]) {
 	case VERSION_GET: {
 		/* Only Firmware 0: no Firmware Targets follow. */
-		const uint8_t report[] = {ZWAVE_CC_VERSION, VERSION_REPORT,
-					  LIBRARY_ROUTING_END_NODE, ZWAVE_PROTOCOL_VERSION,
-					  ZWAVE_PROTOCOL_SUB_VERSION, info->fw_version,
-					  info->fw_sub_version, info->hw_version, 0};
+		const uint8_t report[] = {ZWAVE_CC_VERSION,
+					  VERSION_REPORT,
+					  LIBRARY_ROUTING_END_NODE,
+					  ZWAVE_PROTOCOL_VERSION,
+					  ZWAVE_PROTOCOL_SUB_VERSION,
+					  info->fw_version,
+					  info->fw_sub_version,
+					  info->hw_version,
+					  0};
 
 		zwave_cc_reply(ctx, report, sizeof(report));
 		return ZWAVE_CC_SUCCESS;

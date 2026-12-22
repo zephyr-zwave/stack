@@ -25,11 +25,11 @@
 /** Generic Device Class: Binary Switch (5046 clause 7.3.5.9.1). */
 #define GENERIC_SWITCH 0x10
 /** HomeID hash of @ref HOME_ID: 0xFF ^ 0xC0 ^ 0xFF ^ 0xEE ^ 0x01 (G.9959 8.1.3.10). */
-#define HOME_ID_HASH 0x2F
+#define HOME_ID_HASH   0x2F
 /** Long continuous beam, in ms (G.9959 8.1.3.12). */
-#define BEAM_LONG_MS 1100
+#define BEAM_LONG_MS   1100
 /** How long an FL node stays awake after communicating, with slack, in ms (5046 8.4.8). */
-#define FL_AWAKE_MS  2200
+#define FL_AWAKE_MS    2200
 
 static const struct zwave_app_info info = {
 	.generic = GENERIC_SWITCH,
@@ -77,8 +77,8 @@ ZTEST_SUITE(zwave_app, NULL, NULL, before, harness_stop, NULL);
 /** The NIF lists Z-Wave Plus Info first, Basic not (5046 clauses 3.2.53.1.1, 2.2.14.1.1). */
 ZTEST(zwave_app, test_nif)
 {
-	static const uint8_t must[] = {0x55, 0x9F, 0x6C, 0x85, 0x8E, 0x59,
-				       0x72, 0x73, 0x86, 0x87, 0x25, 0x5A, 0x7A, 0x80};
+	static const uint8_t must[] = {0x55, 0x9F, 0x6C, 0x85, 0x8E, 0x59, 0x72,
+				       0x73, 0x86, 0x87, 0x25, 0x5A, 0x7A, 0x80};
 	const struct logged *l;
 
 	CTL_SEND(0x01, 0x02); /* Request Node Information Frame */
@@ -709,9 +709,9 @@ static void s2_bootstrap(void)
 	zassert_ok(s2_network_key_expand(net_key, &cs.keys[ZWAVE_SEC_S2_UNAUTH]));
 	zwave_s2_included();
 
-	CTL_SEND(0x9F, 0x04); /* KEX Get */
+	CTL_SEND(0x9F, 0x04);                             /* KEX Get */
 	EXPECT(&ctl, 0x9F, 0x05, 0x04, 0x02, 0x01, 0x03); /* NLS supported */
-	CTL_SEND(0x9F, 0x06, 0x00, 0x02, 0x01, 0x01); /* KEX Set: S2 Unauthenticated */
+	CTL_SEND(0x9F, 0x06, 0x00, 0x02, 0x01, 0x01);     /* KEX Set: S2 Unauthenticated */
 	l = find(&ctl, (const uint8_t[]){0x9F, 0x08, 0x00}, 3);
 	zassert_not_null(l, "no Public Key Report");
 	zassert_equal(l->len, 3 + S2_X25519_LEN);
@@ -734,7 +734,7 @@ static void s2_bootstrap(void)
 	CS_EXPECT(ZWAVE_SEC_TEMP, 0x9F, 0x06, 0x01, 0x02, 0x01, 0x01);
 
 	CS_SEND(ZWAVE_SEC_TEMP, 0x9F, 0x05, 0x05, 0x02, 0x01, 0x03); /* KEX Report (Echo) */
-	CS_EXPECT(ZWAVE_SEC_TEMP, 0x9F, 0x09, 0x01); /* Network Key Get */
+	CS_EXPECT(ZWAVE_SEC_TEMP, 0x9F, 0x09, 0x01);                 /* Network Key Get */
 	{
 		uint8_t nkr[3 + S2_KEY_LEN] = {0x9F, 0x0A, 0x01};
 
@@ -746,7 +746,7 @@ static void s2_bootstrap(void)
 	cs_nonce_report();
 	CS_EXPECT(ZWAVE_SEC_S2_UNAUTH, 0x9F, 0x0B);
 
-	CS_SEND(ZWAVE_SEC_TEMP, 0x9F, 0x0C, 0x02); /* Transfer End: key verified */
+	CS_SEND(ZWAVE_SEC_TEMP, 0x9F, 0x0C, 0x02);   /* Transfer End: key verified */
 	CS_EXPECT(ZWAVE_SEC_TEMP, 0x9F, 0x0C, 0x01); /* Transfer End: key request complete */
 	zassert_equal(zwave_s2_highest(), ZWAVE_SEC_S2_UNAUTH);
 }
@@ -944,8 +944,8 @@ static const struct logged *find_explore(uint8_t cmd)
 		const struct logged *l = &ctl.log[i];
 
 		/* Explore header: Version 1, Inclusion Request; HomeID 0; then the DLPDU. */
-		if (l->src == 0 && l->len > 14 && l->data[0] == 0x21 &&
-		    l->data[12] == 0x01 && l->data[13] == cmd) {
+		if (l->src == 0 && l->len > 14 && l->data[0] == 0x21 && l->data[12] == 0x01 &&
+		    l->data[13] == cmd) {
 			/* TTL 4 and no repeater yet: the controller ignores other counts. */
 			zassert_equal(l->data[3], 0x40, "TTL or Repeater Count");
 			return l;
@@ -996,8 +996,8 @@ static void smart_start_include(uint32_t auth)
 	k_sleep(SETTLE);
 	zassert_equal(zwave_nwk_node_id(zwave_app_nwk()), DUT);
 	CTL_SEND(0x01, 0x05); /* Get Nodes In Range */
-	EXPECT(&ctl, 0x01, 0x06, 29, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-	       0, 0, 0, 0, 0, 0, 0, 0, 0, 0x00);
+	EXPECT(&ctl, 0x01, 0x06, 29, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+	       0, 0, 0, 0, 0, 0, 0, 0, 0x00);
 }
 
 /** SmartStart inclusion with S2 bootstrapping (5006 clause 4.5.4.3.5). */
@@ -1092,25 +1092,25 @@ ZTEST(zwave_app, test_s2_nls)
 }
 
 /** Firmware Update Meta Data. */
-#define FW_CC         0x7A
+#define FW_CC        0x7A
 /** Data bytes per Update Report in the tests: a report fits one frame. */
-#define FW_FRAGMENT   40
+#define FW_FRAGMENT  40
 /** Bytes of firmware in the test image. */
-#define FW_BODY       130
+#define FW_BODY      130
 /** The repeat interval of Update Get, and a bit. */
-#define FW_RETRY      K_MSEC(10100)
+#define FW_RETRY     K_MSEC(10100)
 /** The time after which a transfer is given up, and a retry interval. */
-#define FW_GIVE_UP    K_SECONDS(131)
+#define FW_GIVE_UP   K_SECONDS(131)
 /** The time to the reboot, and a bit. */
-#define FW_REBOOT     K_MSEC(1200)
+#define FW_REBOOT    K_MSEC(1200)
 /** WaitTime of a successful Status Report. */
-#define FW_WAIT       CONFIG_ZWAVE_APP_FIRMWARE_UPDATE_WAIT_TIME
+#define FW_WAIT      CONFIG_ZWAVE_APP_FIRMWARE_UPDATE_WAIT_TIME
 /** The upload slot. */
-#define FW_SLOT       PARTITION_ID(slot1_partition)
+#define FW_SLOT      PARTITION_ID(slot1_partition)
 /** The running slot. */
-#define FW_RUN_SLOT   PARTITION_ID(slot0_partition)
+#define FW_RUN_SLOT  PARTITION_ID(slot0_partition)
 /** MCUboot writes its magic at the end of a slot. */
-#define FW_MAGIC_LEN  16
+#define FW_MAGIC_LEN 16
 
 /** An MCUboot image: header, firmware, protected TLVs, and the start of the others. */
 static struct fw_image {
@@ -1186,8 +1186,8 @@ static void fw_img_init(void)
 static void fw_request(uint8_t len, bool delayed, uint8_t status)
 {
 	uint16_t crc = crc16_itu_t(TS_FCS_INIT, (const uint8_t *)&fw_img, sizeof(fw_img));
-	const uint8_t cmd[] = {FW_CC, 0x03, 0x12, 0x34, 0x56, 0x78, crc >> 8, crc & 0xFF,
-			       0, 0, FW_FRAGMENT, delayed, 3};
+	const uint8_t cmd[] = {FW_CC,      0x03, 0x12, 0x34,        0x56,    0x78, crc >> 8,
+			       crc & 0xFF, 0,    0,    FW_FRAGMENT, delayed, 3};
 
 	send_from(&ctl, DUT, cmd, len);
 	EXPECT(&ctl, FW_CC, 0x04, status, 0x00);
@@ -1298,8 +1298,8 @@ ZTEST(zwave_app, test_fw_activation)
 /** Requests the node must reject. */
 ZTEST(zwave_app, test_fw_request_rejected)
 {
-	static const uint8_t busy[] = {FW_CC, 0x03, 0x12, 0x34, 0x56, 0x78, 0, 0,
-				       0, 0, FW_FRAGMENT, 0, 3};
+	static const uint8_t busy[] = {FW_CC, 0x03, 0x12, 0x34,        0x56, 0x78, 0,
+				       0,     0,    0,    FW_FRAGMENT, 0,    3};
 	static const uint8_t erased[FW_MAGIC_LEN] = {[0 ... FW_MAGIC_LEN - 1] = 0xFF};
 	uint8_t magic[FW_MAGIC_LEN];
 	const struct flash_area *fa;

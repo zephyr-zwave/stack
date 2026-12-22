@@ -33,7 +33,7 @@ extern "C" {
  */
 
 /** Role Type of an always listening end node (5046 Z-Wave Plus Info Command Class). */
-#define ZWAVE_PLUS_ROLE_END_NODE_ALWAYS_ON 0x05
+#define ZWAVE_PLUS_ROLE_END_NODE_ALWAYS_ON          0x05
 /** Role Type of a frequently listening (FLiRS) end node: Listening Sleeping End Node (LSEN). */
 #define ZWAVE_PLUS_ROLE_END_NODE_LISTENING_SLEEPING 0x07
 

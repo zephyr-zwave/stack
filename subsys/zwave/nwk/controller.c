@@ -31,17 +31,17 @@
 LOG_MODULE_DECLARE(zwave_nwk, CONFIG_ZWAVE_NWK_LOG_LEVEL);
 
 /** nwkTransferPresentationRepeatTime (5006 Table 4.73). */
-#define TP_REPEAT         K_SECONDS(2)
+#define TP_REPEAT            K_SECONDS(2)
 /** Longest neighbour discovery: a fixed part, for no clause gives one... */
-#define DISCOVERY_MS      10000
+#define DISCOVERY_MS         10000
 /** ...and one for each node to probe, which may be gone: all the MAC's retransmissions. */
-#define DISCOVERY_NODE_MS 200
+#define DISCOVERY_NODE_MS    200
 /** The same for an FL node: the long beam too. */
 #define DISCOVERY_FL_NODE_MS 1400
 /** Data rate code of an enum zwave_radio_rate (5006 Table 4.34). */
-#define RATE_CODE(rate)   ((rate) + 1)
+#define RATE_CODE(rate)      ((rate) + 1)
 /** Return routes given to a node (nwkRecommendedNumberOfReturnRoutes, 5006 Table 4.73). */
-#define RETURN_ROUTES     4
+#define RETURN_ROUTES        4
 
 /** Settings subtree. */
 #define STORE      "zwave_ctl"
@@ -294,7 +294,8 @@ static bool probes(struct zwave_ctl *ctl, uint8_t id, bool fl)
  *
  * @param ctl The controller.
  * @param fl Whether to ask for the FL nodes instead of the AL ones.
- * @return 0, -ENOENT if there is none to ask for or the node sends no beams for it, or the error of @ref zwave_nwk_send.
+ * @return 0, -ENOENT if there is none to ask for or the node sends no beams for it, or the error of
+ * @ref zwave_nwk_send.
  */
 static int find_neighbours(struct zwave_ctl *ctl, bool fl)
 {
@@ -370,8 +371,7 @@ static void discovery_end(struct zwave_ctl *ctl, bool ok)
 	if (ctl->mode == MODE_ADD) {
 		finish(ctl, ZWAVE_CTL_EVT_NODE_ADDED, ctl->node_id);
 	} else {
-		finish(ctl,
-		       ok ? ZWAVE_CTL_EVT_NEIGHBOURS_UPDATED : ZWAVE_CTL_EVT_NEIGHBOURS_FAILED,
+		finish(ctl, ok ? ZWAVE_CTL_EVT_NEIGHBOURS_UPDATED : ZWAVE_CTL_EVT_NEIGHBOURS_FAILED,
 		       ctl->node_id);
 	}
 }
@@ -478,8 +478,8 @@ static void node_info(struct zwave_ctl *ctl, const struct zwave_mac_frame *f, co
 {
 	bool own = f->home_id == ctl->home.home_id;
 	bool joining = f->src == ZWAVE_NODE_ID_UNINIT || f->src == ZWAVE_NODE_ID_JOINING;
-	bool included = !joining && f->src <= ZWAVE_NODE_ID_MAX &&
-			!(own && f->src == ZWAVE_CTL_NODE_ID);
+	bool included =
+		!joining && f->src <= ZWAVE_NODE_ID_MAX && !(own && f->src == ZWAVE_CTL_NODE_ID);
 	struct zwave_ctl_nif nif;
 	enum ctl_mode mode;
 
@@ -657,10 +657,10 @@ static bool find_route(struct zwave_ctl *ctl, uint8_t from, uint8_t to,
 
 		for (int id = 1; id <= ZWAVE_NODE_ID_MAX; id++) {
 			if (parent[id] != 0 || !in_list(ctl, id) || !linked(ctl, at, id) ||
-			    (id == to ? at == from || (beam && !zwave_ctl_node_beams(entry(ctl, at)))
-				      : used[id] != 0 ||
-						repeaters[at] == ZWAVE_NWK_MAX_REPEATERS ||
-						!zwave_ctl_node_repeats(entry(ctl, id)))) {
+			    (id == to
+				     ? at == from || (beam && !zwave_ctl_node_beams(entry(ctl, at)))
+				     : used[id] != 0 || repeaters[at] == ZWAVE_NWK_MAX_REPEATERS ||
+					       !zwave_ctl_node_repeats(entry(ctl, id)))) {
 				continue;
 			}
 			parent[id] = at;
@@ -756,8 +756,7 @@ int zwave_ctl_delete_return_routes(struct zwave_ctl *ctl, uint8_t node_id)
 	 * range alone. shortcut: other destinations keep theirs, needed if nodes associated with
 	 * each other are to forget them.
 	 */
-	return assign_route(ctl, node_id, ZWAVE_CTL_NODE_ID, 0,
-			    &(const struct zwave_nwk_route){0});
+	return assign_route(ctl, node_id, ZWAVE_CTL_NODE_ID, 0, &(const struct zwave_nwk_route){0});
 }
 
 int zwave_ctl_node(struct zwave_ctl *ctl, uint8_t node_id, struct zwave_ctl_node *node)

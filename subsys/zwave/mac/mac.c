@@ -511,7 +511,7 @@ int zwave_mac_send(struct zwave_mac *mac, const struct zwave_mac_tx *tx)
 		.home_id = tx->home_id != 0 ? tx->home_id : mac->home_id,
 		.src = tx->keep_src ? tx->src : mac->node_id,
 		.dst = tx->dst,
-		.header_type = tx->explore ? ZWAVE_MAC_HDR_EXPLORE
+		.header_type = tx->explore              ? ZWAVE_MAC_HDR_EXPLORE
 			       : tx->mcast_mask != NULL ? ZWAVE_MAC_HDR_MULTICAST
 							: ZWAVE_MAC_HDR_SINGLECAST,
 		.routed = tx->routed,

@@ -260,7 +260,8 @@ ZTEST(zwave_mac, test_retransmission)
 		int64_t wait = ACK_WAIT_R2_MS + CONFIG_ZWAVE_MAC_ACK_WAIT_MARGIN_US / USEC_PER_MSEC;
 
 		zassert_true(gap >= wait + MIN_RETRANSMIT_DELAY_MS - 1, "gap %lld ms", gap);
-		zassert_true(gap <= wait + MAX_RETRANSMIT_DELAY_MS + FRAME_MS + SLACK_MS, "gap %lld ms", gap);
+		zassert_true(gap <= wait + MAX_RETRANSMIT_DELAY_MS + FRAME_MS + SLACK_MS,
+			     "gap %lld ms", gap);
 	}
 }
 
@@ -343,8 +344,8 @@ ZTEST(zwave_mac, test_filtering)
 
 	/* In learn mode B acknowledges another domain too, on its own HomeID. */
 	zwave_mac_set_ack_any_home(&mac_b, true);
-	zassert_ok(send_a((struct zwave_mac_tx){
-		.dst = NODE_B, .ack_req = true, .ack_home_id = HOME_ID}));
+	zassert_ok(send_a(
+		(struct zwave_mac_tx){.dst = NODE_B, .ack_req = true, .ack_home_id = HOME_ID}));
 }
 
 /** 5011 3.28: the ACK to a low-power frame has its Low power bit set. */

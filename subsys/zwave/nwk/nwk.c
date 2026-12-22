@@ -51,33 +51,33 @@ LOG_MODULE_REGISTER(zwave_nwk, CONFIG_ZWAVE_NWK_LOG_LEVEL);
 #define MAC_SEQ_MAX 0xF
 
 /** Explore frame header: Version (5006 clause 4.2.3.1.1). */
-#define EXPLORE_VERSION          GENMASK(7, 5)
+#define EXPLORE_VERSION            GENMASK(7, 5)
 /** Explore frame header: Command. */
-#define EXPLORE_CMD              GENMASK(4, 0)
+#define EXPLORE_CMD                GENMASK(4, 0)
 /** Explore frame header: TTL. */
-#define EXPLORE_TTL              GENMASK(7, 4)
+#define EXPLORE_TTL                GENMASK(7, 4)
 /** Explore frame header: Repeater Count. */
-#define EXPLORE_REPEATER_COUNT   GENMASK(3, 0)
+#define EXPLORE_REPEATER_COUNT     GENMASK(3, 0)
 /** The Version a sender sets. */
-#define EXPLORE_VERSION_1        1
+#define EXPLORE_VERSION_1          1
 /** Inclusion Request Explore Frame (5006 Table 4.15). */
-#define EXPLORE_INCLUSION_REQUEST 0x01
+#define EXPLORE_INCLUSION_REQUEST  0x01
 /** nwkRecommendedSessionTxRandomInterval. */
 #define EXPLORE_TX_RANDOM_INTERVAL 250
 /** TTL of a new Explore Frame. */
-#define EXPLORE_NEW_TTL          4
+#define EXPLORE_NEW_TTL            4
 /** General Explore Frame header length (5006 Table 4.14). */
-#define EXPLORE_HDR_LEN          8
+#define EXPLORE_HDR_LEN            8
 /** Inclusion Request Explore Frame: Network HomeID, 0 from the sender. */
-#define EXPLORE_HOME_ID_LEN      4
+#define EXPLORE_HOME_ID_LEN        4
 /** nwkSmartStartInclusionRequestDuration. */
-#define SMART_START_GAP          K_SECONDS(4)
+#define SMART_START_GAP            K_SECONDS(4)
 /** Backoff after the first SmartStart request, upper bound in seconds (5006 Table 4.75). */
-#define SMART_START_FIRST_MAX_S  16
+#define SMART_START_FIRST_MAX_S    16
 /** From the 8th request: 512 s, also as aNwkSmartStartMaxInclusionRequestInterval (4 * 128 s). */
-#define SMART_START_MAX_S        512
+#define SMART_START_MAX_S          512
 /** Requests after which the backoff stops growing. */
-#define SMART_START_GROWING      7
+#define SMART_START_GROWING        7
 
 /** Next MAC sequence number, 1..15. */
 static uint8_t next_seq(struct zwave_nwk *nwk)
@@ -310,8 +310,8 @@ static void smart_start_fn(struct k_work *work)
  */
 static void update_sleep(struct zwave_nwk *nwk)
 {
-	zwave_mac_allow_sleep(&nwk->mac, nwk->node_id != ZWAVE_NODE_ID_UNINIT &&
-						 !nwk->learning && !nwk->keep_awake);
+	zwave_mac_allow_sleep(&nwk->mac, nwk->node_id != ZWAVE_NODE_ID_UNINIT && !nwk->learning &&
+						 !nwk->keep_awake);
 }
 
 /** Leave learn mode and report @p event, if any. */
@@ -865,7 +865,8 @@ static bool foreign_for_us(struct zwave_nwk *nwk, const struct zwave_mac_frame *
 	return f->dst == ZWAVE_NODE_ID_BROADCAST ||
 	       (nwk->node_id != ZWAVE_NODE_ID_UNINIT && f->dst == nwk->node_id &&
 		f->header_type == ZWAVE_MAC_HDR_SINGLECAST && f->payload_len >= ASSIGN_ID_LEN &&
-		f->payload[DL_CC] == ZWAVE_CC_PROTOCOL && f->payload[DL_CMD] == ZWAVE_CMD_ASSIGN_ID);
+		f->payload[DL_CC] == ZWAVE_CC_PROTOCOL &&
+		f->payload[DL_CMD] == ZWAVE_CMD_ASSIGN_ID);
 }
 
 /** Handle queued frames, in the network layer's thread. */
@@ -1033,8 +1034,8 @@ int zwave_nwk_learn_mode(struct zwave_nwk *nwk, bool on)
 static int send_routed(struct zwave_nwk *nwk, uint8_t dst, const struct zwave_nwk_route *route,
 		       uint16_t wake_up_ms, const uint8_t *data, uint8_t len)
 {
-	const uint8_t ext_body = wake_up_ms == ZWAVE_MAC_FL_250MS ? EXT_WAKE_UP_250MS
-								  : EXT_WAKE_UP_1000MS;
+	const uint8_t ext_body =
+		wake_up_ms == ZWAVE_MAC_FL_250MS ? EXT_WAKE_UP_250MS : EXT_WAKE_UP_1000MS;
 	struct zwave_nwk_rhdr h = {
 		.repeaters = route->hops,
 		.ext_type = EXT_DST_WAKE_UP,

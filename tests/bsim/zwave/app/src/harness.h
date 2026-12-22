@@ -24,19 +24,19 @@
 #include "s2_crypto.h"
 
 /** HomeID of the network. */
-#define HOME_ID      0xC0FFEE01
+#define HOME_ID     0xC0FFEE01
 /** NodeID of the controller, on radio A. */
-#define CTL          1
+#define CTL         1
 /** NodeID of the node under test, on radio B. */
-#define DUT          2
+#define DUT         2
 /** NodeID of the other scripted node, on radio C. */
-#define OTHER        3
+#define OTHER       3
 /** EU channel F2, the R1/R2 channel (5005 Table 3.1). */
-#define EU_CH_R1_R2  1
+#define EU_CH_R1_R2 1
 /** How long the node may take to answer. */
-#define SETTLE       K_MSEC(200)
+#define SETTLE      K_MSEC(200)
 /** Most frames a scripted node records. */
-#define MAX_LOG      16
+#define MAX_LOG     16
 
 static const struct device *const radio_a = DEVICE_DT_GET(DT_NODELABEL(radio_a));
 static const struct device *const radio_b = DEVICE_DT_GET(DT_NODELABEL(radio_b));
@@ -104,10 +104,10 @@ static inline void send_from(struct peer *p, uint8_t dst, const uint8_t *data, u
 }
 
 /** Send from the controller. */
-#define CTL_SEND(...)                                                                          \
-	do {                                                                                   \
-		const uint8_t cmd_[] = {__VA_ARGS__};                                          \
-		send_from(&ctl, DUT, cmd_, sizeof(cmd_));                                      \
+#define CTL_SEND(...)                                                                              \
+	do {                                                                                       \
+		const uint8_t cmd_[] = {__VA_ARGS__};                                              \
+		send_from(&ctl, DUT, cmd_, sizeof(cmd_));                                          \
 	} while (0)
 
 /**
@@ -132,19 +132,19 @@ static inline const struct logged *find(const struct peer *p, const uint8_t *dat
 }
 
 /** Assert that a scripted node got exactly this frame. */
-#define EXPECT(p, ...)                                                                         \
-	do {                                                                                   \
-		const uint8_t exp_[] = {__VA_ARGS__};                                          \
-		const struct logged *l_ = find(p, exp_, sizeof(exp_));                         \
-		zassert_not_null(l_, "no frame starting %02x %02x", exp_[0], exp_[1]);         \
-		zassert_equal(l_->len, sizeof(exp_), "length %u", l_->len);                    \
+#define EXPECT(p, ...)                                                                             \
+	do {                                                                                       \
+		const uint8_t exp_[] = {__VA_ARGS__};                                              \
+		const struct logged *l_ = find(p, exp_, sizeof(exp_));                             \
+		zassert_not_null(l_, "no frame starting %02x %02x", exp_[0], exp_[1]);             \
+		zassert_equal(l_->len, sizeof(exp_), "length %u", l_->len);                        \
 	} while (0)
 
 /** Assert that a scripted node got no frame starting with these bytes. */
-#define EXPECT_NONE(p, ...)                                                                    \
-	do {                                                                                   \
-		const uint8_t exp_[] = {__VA_ARGS__};                                          \
-		zassert_is_null(find(p, exp_, sizeof(exp_)));                                  \
+#define EXPECT_NONE(p, ...)                                                                        \
+	do {                                                                                       \
+		const uint8_t exp_[] = {__VA_ARGS__};                                              \
+		zassert_is_null(find(p, exp_, sizeof(exp_)));                                      \
 	} while (0)
 
 /** Start a scripted node. */
@@ -157,8 +157,8 @@ static inline void peer_start(struct peer *p, const struct device *radio, uint8_
 }
 
 /** What the node under test stores. */
-static const char *const stored_keys[] = {"zwave/id", "zwave/routes", "zwave/lifeline",
-					  "zwave/s2", "zwave/s0"};
+static const char *const stored_keys[] = {"zwave/id", "zwave/routes", "zwave/lifeline", "zwave/s2",
+					  "zwave/s0"};
 
 /**
  * @brief Start the scripted nodes and the node under test, included and with nothing stored.
@@ -207,7 +207,7 @@ static const uint8_t net_key[S2_KEY_LEN] = {0x10, 0x21, 0x32, 0x43, 0x54, 0x65, 
 					    0x98, 0xA9, 0xBA, 0xCB, 0xDC, 0xED, 0xFE, 0x0F};
 
 static inline size_t cs_aad(uint8_t *aad, uint8_t src, uint8_t dst, const uint8_t *f, uint8_t len,
-		     uint8_t hdr)
+			    uint8_t hdr)
 {
 	aad[0] = src;
 	aad[1] = dst;
@@ -263,18 +263,19 @@ static inline size_t cs_decrypt(uint8_t sec, uint8_t *out)
 	aad_len = cs_aad(aad, DUT, CTL, l->data, l->len, hdr);
 	zassert_ok(s2_drbg_generate(&cs.span, nonce));
 	zassert_ok(s2_ccm_decrypt(cs.keys[sec].ccm, nonce, aad, aad_len, &l->data[hdr],
-				  l->len - hdr, out), "not authentic");
+				  l->len - hdr, out),
+		   "not authentic");
 
 	return l->len - hdr - S2_TAG_LEN;
 }
 
 /** Assert the node's last S2 frame to the controller decrypts to these bytes. */
-#define CS_EXPECT(sec, ...)                                                                    \
-	do {                                                                                   \
-		const uint8_t exp_[] = {__VA_ARGS__};                                          \
-		uint8_t pt_[ZWAVE_RADIO_MAX_FRAME_SIZE];                                       \
-		zassert_equal(cs_decrypt(sec, pt_), sizeof(exp_));                             \
-		zassert_mem_equal(pt_, exp_, sizeof(exp_));                                    \
+#define CS_EXPECT(sec, ...)                                                                        \
+	do {                                                                                       \
+		const uint8_t exp_[] = {__VA_ARGS__};                                              \
+		uint8_t pt_[ZWAVE_RADIO_MAX_FRAME_SIZE];                                           \
+		zassert_equal(cs_decrypt(sec, pt_), sizeof(exp_));                                 \
+		zassert_mem_equal(pt_, exp_, sizeof(exp_));                                        \
 	} while (0)
 
 /**
@@ -289,7 +290,7 @@ static inline size_t cs_decrypt(uint8_t sec, uint8_t *out)
  * @param len Its length.
  */
 static inline void cs_send_ext(uint8_t sec, const uint8_t *uext, uint8_t ulen, const uint8_t *eext,
-			uint8_t elen, const uint8_t *cmd, uint8_t len)
+			       uint8_t elen, const uint8_t *cmd, uint8_t len)
 {
 	uint8_t f[ZWAVE_RADIO_MAX_FRAME_SIZE] = {0x9F, 0x03};
 	uint8_t aad[64], nonce[S2_KEY_LEN];
@@ -337,10 +338,10 @@ static inline void cs_send(uint8_t sec, const uint8_t *cmd, uint8_t len)
 	cs_send_ext(sec, NULL, 0, NULL, 0, cmd, len);
 }
 
-#define CS_SEND(sec, ...)                                                                      \
-	do {                                                                                   \
-		const uint8_t cmd_[] = {__VA_ARGS__};                                          \
-		cs_send(sec, cmd_, sizeof(cmd_));                                              \
+#define CS_SEND(sec, ...)                                                                          \
+	do {                                                                                       \
+		const uint8_t cmd_[] = {__VA_ARGS__};                                              \
+		cs_send(sec, cmd_, sizeof(cmd_));                                                  \
 	} while (0)
 
 #endif /* ZWAVE_TESTS_APP_HARNESS_H_ */

@@ -124,7 +124,8 @@ static uint8_t put(const uint8_t *data, size_t len)
 {
 	uint8_t checksum = 0;
 
-	/* shortcut: polled, so other threads below this one wait; use the TX interrupt if it hurts. */
+	/* shortcut: polled, so other threads below this one wait; use the TX interrupt if it hurts.
+	 */
 	for (size_t i = 0; i < len; i++) {
 		uart_poll_out(uart, data[i]);
 		checksum ^= data[i];

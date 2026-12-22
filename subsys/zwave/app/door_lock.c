@@ -15,43 +15,43 @@
 #include "app_internal.h"
 
 /** Door Lock Operation Set. */
-#define OPERATION_SET          0x01
+#define OPERATION_SET           0x01
 /** Door Lock Operation Get. */
-#define OPERATION_GET          0x02
+#define OPERATION_GET           0x02
 /** Door Lock Operation Report. */
-#define OPERATION_REPORT       0x03
+#define OPERATION_REPORT        0x03
 /** Door Lock Configuration Set. */
-#define CONFIGURATION_SET      0x04
+#define CONFIGURATION_SET       0x04
 /** Door Lock Configuration Get. */
-#define CONFIGURATION_GET      0x05
+#define CONFIGURATION_GET       0x05
 /** Door Lock Configuration Report. */
-#define CONFIGURATION_REPORT   0x06
+#define CONFIGURATION_REPORT    0x06
 /** Door Lock Capabilities Get. */
-#define CAPABILITIES_GET       0x07
+#define CAPABILITIES_GET        0x07
 /** Door Lock Capabilities Report. */
-#define CAPABILITIES_REPORT    0x08
+#define CAPABILITIES_REPORT     0x08
 /** Basic Set. */
-#define BASIC_SET              0x01
+#define BASIC_SET               0x01
 /** Basic Get. */
-#define BASIC_GET              0x02
+#define BASIC_GET               0x02
 /** Basic Report. */
-#define BASIC_REPORT           0x03
+#define BASIC_REPORT            0x03
 /** Door Lock Mode: door unsecured; also the Basic value. */
-#define MODE_UNSECURED         0x00
+#define MODE_UNSECURED          0x00
 /** Door Lock Mode: door secured; also the Basic value. */
-#define MODE_SECURED           0xFF
+#define MODE_SECURED            0xFF
 /** Door Condition: the bolt is unlocked. The door and latch bits are not supported: 0. */
 #define CONDITION_BOLT_UNLOCKED BIT(1)
 /** Lock timeout minutes and seconds in constant operation. */
-#define NO_TIMEOUT             0xFE
+#define NO_TIMEOUT              0xFE
 /** Operation Type: constant. */
-#define OPERATION_CONSTANT     0x01
+#define OPERATION_CONSTANT      0x01
 /** Door Handles Modes: no handles. */
-#define NO_HANDLES             0x00
+#define NO_HANDLES              0x00
 /** Supported Operation Type bit mask: only constant operation. */
-#define OPERATION_TYPES        BIT(OPERATION_CONSTANT)
+#define OPERATION_TYPES         BIT(OPERATION_CONSTANT)
 /** Supported Door Components: the bolt. */
-#define COMPONENT_BOLT         BIT(1)
+#define COMPONENT_BOLT          BIT(1)
 
 /**
  * Whether the bolt is out.
@@ -69,9 +69,15 @@ static uint8_t mode(void)
 static void operation_report(const struct zwave_cc_ctx *ctx, bool lifeline)
 {
 	/* Changes are instant: the target is the current mode and the duration 0. */
-	const uint8_t buf[] = {ZWAVE_CC_DOOR_LOCK, OPERATION_REPORT, mode(), NO_HANDLES,
-			       locked ? 0 : CONDITION_BOLT_UNLOCKED, NO_TIMEOUT, NO_TIMEOUT,
-			       mode(), 0};
+	const uint8_t buf[] = {ZWAVE_CC_DOOR_LOCK,
+			       OPERATION_REPORT,
+			       mode(),
+			       NO_HANDLES,
+			       locked ? 0 : CONDITION_BOLT_UNLOCKED,
+			       NO_TIMEOUT,
+			       NO_TIMEOUT,
+			       mode(),
+			       0};
 
 	if (lifeline) {
 		zwave_cc_lifeline_report(ctx, buf, sizeof(buf));
@@ -97,18 +103,26 @@ static enum zwave_cc_status set(const struct zwave_cc_ctx *ctx, const uint8_t *d
 	return ZWAVE_CC_SUCCESS;
 }
 
-static enum zwave_cc_status handle(const struct zwave_cc_ctx *ctx, const uint8_t *data,
-				   uint8_t len)
+static enum zwave_cc_status handle(const struct zwave_cc_ctx *ctx, const uint8_t *data, uint8_t len)
 {
 	/* No auto-relock, hold and release, twist assist or block to block. */
 	static const uint8_t configuration[] = {
-		ZWAVE_CC_DOOR_LOCK, CONFIGURATION_REPORT, OPERATION_CONSTANT, NO_HANDLES,
-		NO_TIMEOUT, NO_TIMEOUT, 0, 0, 0, 0, 0,
+		ZWAVE_CC_DOOR_LOCK,
+		CONFIGURATION_REPORT,
+		OPERATION_CONSTANT,
+		NO_HANDLES,
+		NO_TIMEOUT,
+		NO_TIMEOUT,
+		0,
+		0,
+		0,
+		0,
+		0,
 	};
 	/* One octet of Operation Types, two Door Lock Modes. */
 	static const uint8_t capabilities[] = {
-		ZWAVE_CC_DOOR_LOCK, CAPABILITIES_REPORT, 1, OPERATION_TYPES, 2, MODE_UNSECURED,
-		MODE_SECURED, NO_HANDLES, COMPONENT_BOLT, 0,
+		ZWAVE_CC_DOOR_LOCK, CAPABILITIES_REPORT, 1,          OPERATION_TYPES, 2,
+		MODE_UNSECURED,     MODE_SECURED,        NO_HANDLES, COMPONENT_BOLT,  0,
 	};
 
 	switch (data[1]) {

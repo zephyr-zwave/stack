@@ -138,13 +138,12 @@ static int cmd_info(const struct shell *sh, size_t argc, char **argv)
 	return 0;
 }
 
-SHELL_STATIC_SUBCMD_SET_CREATE(zwave_cmds,
-	SHELL_CMD_ARG(learn, NULL, "Learn mode [on|off]", cmd_learn, 1, 1),
+SHELL_STATIC_SUBCMD_SET_CREATE(
+	zwave_cmds, SHELL_CMD_ARG(learn, NULL, "Learn mode [on|off]", cmd_learn, 1, 1),
 	SHELL_CMD_ARG(reset, NULL, "Reset to factory default", cmd_reset, 1, 0),
 	SHELL_CMD_ARG(info, NULL, "HomeID and NodeID", cmd_info, 1, 0),
 	SHELL_CMD_ARG(dsk, NULL, "DSK; its first 5 digits are the PIN", cmd_dsk, 1, 0),
-	SHELL_CMD_ARG(qr, NULL, "SmartStart QR code string", cmd_qr, 1, 0),
-	SHELL_SUBCMD_SET_END);
+	SHELL_CMD_ARG(qr, NULL, "SmartStart QR code string", cmd_qr, 1, 0), SHELL_SUBCMD_SET_END);
 
 SHELL_CMD_REGISTER(zwave, &zwave_cmds, "Z-Wave node", NULL);
 #endif /* CONFIG_SHELL */

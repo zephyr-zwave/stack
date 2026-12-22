@@ -55,94 +55,94 @@ enum kex_fail {
 };
 
 /** Nonce Report: SPAN Out of Sync. */
-#define NONCE_SOS          BIT(0)
+#define NONCE_SOS           BIT(0)
 /** Nonce Report: MPAN Out of Sync. */
-#define NONCE_MOS          BIT(1)
+#define NONCE_MOS           BIT(1)
 /** Message Encapsulation: unencrypted extensions follow. */
-#define ENCAP_EXT          BIT(0)
+#define ENCAP_EXT           BIT(0)
 /** Message Encapsulation: encrypted extensions follow. */
-#define ENCAP_ENC_EXT      BIT(1)
+#define ENCAP_ENC_EXT       BIT(1)
 /** Message Encapsulation header: Command Class, Command, Sequence Number, flags. */
-#define ENCAP_HDR_LEN      4
+#define ENCAP_HDR_LEN       4
 /** Extension: More to follow. */
-#define EXT_MORE           BIT(7)
+#define EXT_MORE            BIT(7)
 /** Extension: Critical. */
-#define EXT_CRITICAL       BIT(6)
+#define EXT_CRITICAL        BIT(6)
 /** Extension: Type. */
-#define EXT_TYPE           GENMASK(5, 0)
+#define EXT_TYPE            GENMASK(5, 0)
 /** Extension types (5046 Table 4.12). */
-#define EXT_SPAN           0x01
-#define EXT_MPAN           0x02
-#define EXT_MGRP           0x03
-#define EXT_MOS            0x04
+#define EXT_SPAN            0x01
+#define EXT_MPAN            0x02
+#define EXT_MGRP            0x03
+#define EXT_MOS             0x04
 /** SPAN Extension length: Length, Type, Sender's Entropy Input. */
-#define EXT_SPAN_LEN       (2 + S2_EI_LEN)
+#define EXT_SPAN_LEN        (2 + S2_EI_LEN)
 /** MPAN Extension length: Length, Type, Group ID, inner MPAN state. */
-#define EXT_MPAN_LEN       (3 + S2_KEY_LEN)
+#define EXT_MPAN_LEN        (3 + S2_KEY_LEN)
 /** MGRP Extension length: Length, Type, Group ID. */
-#define EXT_MGRP_LEN       3
+#define EXT_MGRP_LEN        3
 /** MOS Extension length: Length, Type. */
-#define EXT_MOS_LEN        2
+#define EXT_MOS_LEN         2
 /** Supervision Get, to put a MOS Extension in its report. */
-#define SUPERVISION_GET    0x01
+#define SUPERVISION_GET     0x01
 /** MPAN table entries: at least 5 for an always listening node (5046 clause 4.2.6.5.3). */
-#define MPAN_ENTRIES       5
+#define MPAN_ENTRIES        5
 /** MPANs tried ahead before giving up: exactly 5 (5046 clause 4.2.6.5.3). */
-#define MPAN_TRIES         5
+#define MPAN_TRIES          5
 /** Smallest extension: Length and Type. */
-#define EXT_MIN_LEN        2
+#define EXT_MIN_LEN         2
 /** AAD: Sender, Destination Tag, HomeID, Message Length, Sequence Number, flags. */
-#define AAD_FIXED_LEN      10
+#define AAD_FIXED_LEN       10
 /** KEX Report and KEX Set: Echo flag. */
-#define KEX_ECHO           BIT(0)
+#define KEX_ECHO            BIT(0)
 /** KEX Report and KEX Set: Request CSA flag. */
-#define KEX_CSA            BIT(1)
+#define KEX_CSA             BIT(1)
 /** KEX Report: NLS Support (5046 Table 4.27). */
-#define KEX_NLS_SUPPORT    BIT(2)
+#define KEX_NLS_SUPPORT     BIT(2)
 /** NLS State Report: Capability. */
-#define NLS_CAPABILITY     BIT(0)
+#define NLS_CAPABILITY      BIT(0)
 /** NLS State Report: NLS State. */
-#define NLS_ENABLED        BIT(1)
+#define NLS_ENABLED         BIT(1)
 /** NLS State Set: enable, the only value allowed. */
-#define NLS_STATE_ENABLE   0x01
+#define NLS_STATE_ENABLE    0x01
 /** KEX Scheme 1 (5046 Table 4.17). */
-#define KEX_SCHEME_1       BIT(1)
+#define KEX_SCHEME_1        BIT(1)
 /** ECDH profile Curve25519 (5046 Table 4.18). */
-#define KEX_CURVE_25519    BIT(0)
+#define KEX_CURVE_25519     BIT(0)
 /** KEX Report and KEX Set length. */
-#define KEX_LEN            6
+#define KEX_LEN             6
 /** Public Key Report: Including Node flag. */
-#define PUBKEY_INCLUDING   BIT(0)
+#define PUBKEY_INCLUDING    BIT(0)
 /** DSK bytes obfuscated in the Public Key Report when authentication is used. */
-#define PUBKEY_OBFUSCATED  2
+#define PUBKEY_OBFUSCATED   2
 /** Transfer End: Key Request Complete. */
 #define TE_KEY_REQ_COMPLETE BIT(0)
 /** Transfer End: Key Verified. */
-#define TE_KEY_VERIFIED    BIT(1)
+#define TE_KEY_VERIFIED     BIT(1)
 /** Security Classes that need authentication (5046 Table 4.19). */
-#define AUTH_KEYS          (BIT(ZWAVE_SEC_S2_AUTH - 1) | BIT(ZWAVE_SEC_S2_ACCESS - 1))
+#define AUTH_KEYS           (BIT(ZWAVE_SEC_S2_AUTH - 1) | BIT(ZWAVE_SEC_S2_ACCESS - 1))
 /** Keys this node can be granted: the S2 classes. */
-#define S2_KEYS            GENMASK(ZWAVE_SEC_S2_ACCESS - 1, 0)
+#define S2_KEYS             GENMASK(ZWAVE_SEC_S2_ACCESS - 1, 0)
 /** SPAN table entries: at least 5 for an always listening node (5046 clause 4.2.6.5.2). */
-#define SPAN_ENTRIES       8
+#define SPAN_ENTRIES        8
 /** Nonces tried ahead of the SPAN state before giving up (1..5 allowed). */
-#define SPAN_TRIES         2
+#define SPAN_TRIES          2
 /** Longest command encapsulated. */
-#define PAYLOAD_MAX        96
+#define PAYLOAD_MAX         96
 /** How long a frame waits for a Nonce Report: 250 ms plus a round trip. */
-#define NONCE_WAIT_MS      1000
+#define NONCE_WAIT_MS       1000
 /** Poll period of zwave_s2_flush(). */
-#define FLUSH_POLL_MS      10
+#define FLUSH_POLL_MS       10
 /** TB1, for a node supporting S2 only. */
-#define TB1                K_SECONDS(30)
+#define TB1                 K_SECONDS(30)
 /** TB2. */
-#define TB2                K_SECONDS(240)
+#define TB2                 K_SECONDS(240)
 /** TB3, TB4 and TB5. */
-#define TB_SHORT           K_SECONDS(10)
+#define TB_SHORT            K_SECONDS(10)
 /** KEX Set (Echo) is repeated this often... */
-#define ECHO_INTERVAL      K_SECONDS(10)
+#define ECHO_INTERVAL       K_SECONDS(10)
 /** ...this many times (240 s in total, 5046 clause 4.2.6.6.4 step 16). */
-#define ECHO_REPEATS       24
+#define ECHO_REPEATS        24
 
 /** What a SPAN table entry holds (5046 Table 4.8). */
 enum span_type {
@@ -588,8 +588,8 @@ static bool mpan_follow_up(uint8_t owner, uint8_t group)
 }
 
 /** S2 Multicast frame: decrypt with the group's MPAN and dispatch (5046 4.2.6.5.3). */
-static void mc_decap(const struct zwave_cc_ctx *ctx, const uint8_t *data, uint8_t len,
-		     uint8_t off, uint8_t group)
+static void mc_decap(const struct zwave_cc_ctx *ctx, const uint8_t *data, uint8_t len, uint8_t off,
+		     uint8_t group)
 {
 	uint8_t aad[AAD_FIXED_LEN + UINT8_MAX];
 	uint8_t pt[ZWAVE_RADIO_MAX_FRAME_SIZE];
@@ -1060,8 +1060,7 @@ static void commands_supported(const struct zwave_cc_ctx *ctx)
 	zwave_cc_reply(ctx, rsp, n);
 }
 
-static enum zwave_cc_status handle(const struct zwave_cc_ctx *ctx, const uint8_t *data,
-				   uint8_t len)
+static enum zwave_cc_status handle(const struct zwave_cc_ctx *ctx, const uint8_t *data, uint8_t len)
 {
 	if (!started) {
 		return ZWAVE_CC_NO_SUPPORT;

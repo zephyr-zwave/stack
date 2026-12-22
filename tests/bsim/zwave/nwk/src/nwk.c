@@ -20,37 +20,37 @@
 #include "zwave_radio_remote.h"
 
 /** HomeID of the controller's network. */
-#define HOME_ID        0xC0FFEE01
+#define HOME_ID         0xC0FFEE01
 /** HomeID of another network. */
 #define FOREIGN_HOME_ID 0xC0FFEE02
 /** NodeID of the controller. */
-#define CTL            1
+#define CTL             1
 /** NodeID given to end node B. */
-#define NODE_B         2
+#define NODE_B          2
 /** NodeID given to end node C. */
-#define NODE_C         3
+#define NODE_C          3
 /** A NodeID no node has. */
-#define NODE_NONE      9
+#define NODE_NONE       9
 /** Transfer Presentation Option: NWI and include (5006 Table 4.39). */
-#define TP_INCLUDE     0x05
+#define TP_INCLUDE      0x05
 /** Transfer Presentation Option: NWI and exclude. */
-#define TP_EXCLUDE     0x03
+#define TP_EXCLUDE      0x03
 /** EU channel F2, the R1/R2 channel (5005 Table 3.1). */
-#define EU_CH_R1_R2    1
+#define EU_CH_R1_R2     1
 /** How long the network may take to settle after a step. */
-#define SETTLE         K_MSEC(300)
+#define SETTLE          K_MSEC(300)
 /** Most frames the controller records. */
-#define MAX_LOG        16
+#define MAX_LOG         16
 /** HomeID hash of @ref HOME_ID: 0xFF ^ 0xC0 ^ 0xFF ^ 0xEE ^ 0x01 (G.9959 8.1.3.10). */
-#define HOME_ID_HASH   0x2F
+#define HOME_ID_HASH    0x2F
 /** Long continuous beam, in ms (G.9959 8.1.3.12). */
-#define BEAM_LONG_MS   1100
+#define BEAM_LONG_MS    1100
 /** How long an FL node stays awake after communicating, with slack, in ms (5046 8.4.8). */
-#define FL_AWAKE_MS    2200
+#define FL_AWAKE_MS     2200
 /** Generic Device Class of the test nodes: Binary Switch. */
-#define GENERIC_SWITCH 0x10
+#define GENERIC_SWITCH  0x10
 /** Specific Device Class: Power Switch. */
-#define SPECIFIC_POWER 0x01
+#define SPECIFIC_POWER  0x01
 
 static const struct device *const radio_a = DEVICE_DT_GET(DT_NODELABEL(radio_a));
 static const struct device *const radio_b = DEVICE_DT_GET(DT_NODELABEL(radio_b));
@@ -575,7 +575,8 @@ ZTEST(zwave_nwk, test_fl_node)
 	k_msleep(FL_AWAKE_MS);
 	zassert_false(b_answers(), "awake");
 	zassert_ok(zwave_radio_tx_beam(
-		radio_c, &(struct zwave_radio_beam){.node_id = NODE_B, .home_id_hash = HOME_ID_HASH},
+		radio_c,
+		&(struct zwave_radio_beam){.node_id = NODE_B, .home_id_hash = HOME_ID_HASH},
 		BEAM_LONG_MS));
 	zassert_true(b_answers());
 

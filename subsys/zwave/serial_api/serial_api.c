@@ -462,8 +462,8 @@ static void soft_reset(const uint8_t *p, uint8_t len)
 static void get_protocol_version(const uint8_t *p, uint8_t len)
 {
 	/* Revision and build number: none. */
-	static const uint8_t res[] = {PROTOCOL_TYPE_ZWAVE, ZWAVE_PROTOCOL_VERSION,
-				      ZWAVE_PROTOCOL_SUB_VERSION, 0, 0, 0};
+	static const uint8_t res[] = {
+		PROTOCOL_TYPE_ZWAVE, ZWAVE_PROTOCOL_VERSION, ZWAVE_PROTOCOL_SUB_VERSION, 0, 0, 0};
 
 	ARG_UNUSED(p);
 	ARG_UNUSED(len);
@@ -722,7 +722,8 @@ static void request_neighbor_update(const uint8_t *p, uint8_t len)
 	if (ret == 0) {
 		discovery_session = p[1];
 	}
-	call_back(CMD_REQUEST_NEIGHBOR_UPDATE, p[1], ret == 0 ? DISCOVERY_STARTED : DISCOVERY_FAILED);
+	call_back(CMD_REQUEST_NEIGHBOR_UPDATE, p[1],
+		  ret == 0 ? DISCOVERY_STARTED : DISCOVERY_FAILED);
 	k_sched_unlock();
 }
 

@@ -19,27 +19,27 @@
 LOG_MODULE_DECLARE(zwave_app, CONFIG_ZWAVE_APP_LOG_LEVEL);
 
 /** NWI and Auth HomeIDs: bits 7 and 6 of the first byte set (5006 Figures 4.11 and 4.12)... */
-#define HOME_ID_SET      0xC0000000U
+#define HOME_ID_SET     0xC0000000U
 /** ...and bit 0 of the last byte cleared. */
-#define HOME_ID_CLEAR    BIT(0)
+#define HOME_ID_CLEAR   BIT(0)
 /** DSK bytes 9..12 make the NWI HomeID. */
-#define DSK_NWI_OFFSET   8
+#define DSK_NWI_OFFSET  8
 /** DSK bytes 13..16 make the Auth HomeID. */
-#define DSK_AUTH_OFFSET  12
+#define DSK_AUTH_OFFSET 12
 /** QR code: Lead-in "Z" (5044 Table 1). */
-#define QR_LEAD_IN       90
+#define QR_LEAD_IN      90
 /** QR code: Version 1, a SmartStart device. */
-#define QR_VERSION       1
+#define QR_VERSION      1
 /** QR code: Lead-in, Version and Checksum digits. */
-#define QR_HEAD_LEN      9
+#define QR_HEAD_LEN     9
 /** QR TLV TypeCritical of ProductType: type 0, not critical (5043). */
-#define QR_PRODUCT_TYPE  0x00
+#define QR_PRODUCT_TYPE 0x00
 /** QR TLV TypeCritical of ProductID: type 1, not critical. */
-#define QR_PRODUCT_ID    0x02
+#define QR_PRODUCT_ID   0x02
 /** Digits of a 16-bit value. */
-#define QR_U16_DIGITS    5
+#define QR_U16_DIGITS   5
 /** SHA-1 hash length. */
-#define SHA1_LEN         20
+#define SHA1_LEN        20
 
 /** SmartStart Learn Mode is on. */
 static bool learning;

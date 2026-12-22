@@ -17,17 +17,17 @@
 #include <zephyr/zwave/serial_api.h>
 
 /** Device number of the controller. */
-#define DEV_CONTROLLER 0
+#define DEV_CONTROLLER        0
 /** Time for the host to open the port, whose name device 0 prints when it starts. */
-#define HOST_DELAY     K_MSEC(100)
+#define HOST_DELAY            K_MSEC(100)
 /** Time between two learn modes of the light: more than one lasts. */
-#define LEARN_PERIOD   K_SECONDS(60)
+#define LEARN_PERIOD          K_SECONDS(60)
 /** Generic Device Class: Binary Switch (5046 clause 7.3.5). */
 #define GENERIC_SWITCH_BINARY 0x10
 /** What the controller says it is; the host checks it. */
-#define MANUFACTURER_ID 0x1234
-#define PRODUCT_TYPE_ID 0x5678
-#define PRODUCT_ID      0x9ABC
+#define MANUFACTURER_ID       0x1234
+#define PRODUCT_TYPE_ID       0x5678
+#define PRODUCT_ID            0x9ABC
 
 static const struct device *const radio = DEVICE_DT_GET(DT_CHOSEN(zephyr_zwave_radio));
 

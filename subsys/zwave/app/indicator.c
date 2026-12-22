@@ -11,35 +11,35 @@
 #include "app_internal.h"
 
 /** Indicator Set. */
-#define INDICATOR_SET             0x01
+#define INDICATOR_SET              0x01
 /** Indicator Get. */
-#define INDICATOR_GET             0x02
+#define INDICATOR_GET              0x02
 /** Indicator Report. */
-#define INDICATOR_REPORT          0x03
+#define INDICATOR_REPORT           0x03
 /** Indicator Supported Get. */
-#define INDICATOR_SUPPORTED_GET   0x04
+#define INDICATOR_SUPPORTED_GET    0x04
 /** Indicator Supported Report. */
 #define INDICATOR_SUPPORTED_REPORT 0x05
 /** Indicator Set/Report: Indicator Object Count. */
-#define OBJECT_COUNT              GENMASK(4, 0)
+#define OBJECT_COUNT               GENMASK(4, 0)
 /** Octets before the indicator objects. */
-#define OBJECTS_OFFSET            4
+#define OBJECTS_OFFSET             4
 /** Octets per indicator object: Indicator ID, Property ID, Value. */
-#define OBJECT_LEN                3
+#define OBJECT_LEN                 3
 /** Indicator ID: Node Identify (5042 registry). */
-#define INDICATOR_IDENTIFY        0x50
+#define INDICATOR_IDENTIFY         0x50
 /** Property ID: On/Off Periods, in 1/10 s (5042 registry). */
-#define PROP_PERIOD               0x03
+#define PROP_PERIOD                0x03
 /** Property ID: On/Off Cycles. */
-#define PROP_CYCLES               0x04
+#define PROP_CYCLES                0x04
 /** Property ID: On time within an On/Off period, in 1/10 s; 0 means symmetric. */
-#define PROP_ON_TIME              0x05
+#define PROP_ON_TIME               0x05
 /** On/Off Cycles: run until stopped. */
-#define CYCLES_FOREVER            0xFF
+#define CYCLES_FOREVER             0xFF
 /** Period used when a controller sets Indicator 0, mapped to On/Off Cycles; 1/10 s. */
-#define INDICATOR_0_PERIOD        10
+#define INDICATOR_0_PERIOD         10
 /** Milliseconds per period unit. */
-#define MS_PER_DECISECOND         100
+#define MS_PER_DECISECOND          100
 
 /** Identify state: the last values set, cycles counting down. */
 static struct {
@@ -81,8 +81,7 @@ static void identify_step(struct k_work *work)
 
 	if (id.on) {
 		set_led(false);
-		k_work_reschedule(&identify_work,
-				  K_MSEC(id.period * MS_PER_DECISECOND - on_ms()));
+		k_work_reschedule(&identify_work, K_MSEC(id.period * MS_PER_DECISECOND - on_ms()));
 		return;
 	}
 	if (id.cycles != CYCLES_FOREVER && id.cycles > 0) {
@@ -150,8 +149,7 @@ static uint8_t report(uint8_t ind, uint8_t *buf)
 }
 
 /** Indicator Set: Indicator 0, or Identify objects; unspecified properties are 0. */
-static enum zwave_cc_status set(const struct zwave_cc_ctx *ctx, const uint8_t *data,
-				uint8_t len)
+static enum zwave_cc_status set(const struct zwave_cc_ctx *ctx, const uint8_t *data, uint8_t len)
 {
 	uint8_t count = len > 3 ? FIELD_GET(OBJECT_COUNT, data[3]) : 0;
 	uint8_t period = 0, cycles = 0, on_time = 0;
@@ -198,8 +196,7 @@ static enum zwave_cc_status set(const struct zwave_cc_ctx *ctx, const uint8_t *d
 	return ZWAVE_CC_SUCCESS;
 }
 
-static enum zwave_cc_status handle(const struct zwave_cc_ctx *ctx, const uint8_t *data,
-				   uint8_t len)
+static enum zwave_cc_status handle(const struct zwave_cc_ctx *ctx, const uint8_t *data, uint8_t len)
 {
 	uint8_t buf[16];
 

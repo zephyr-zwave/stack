@@ -22,26 +22,26 @@
 #include "nwk_internal.h"
 
 /** Device numbers. */
-#define DEV_CONTROLLER 0
-#define DEV_REPEATER   1
+#define DEV_CONTROLLER            0
+#define DEV_REPEATER              1
 /** NodeIDs they get. */
-#define REPEATER       2
-#define FL_NODE        3
+#define REPEATER                  2
+#define FL_NODE                   3
 /** When the end nodes enter learn mode. */
-#define JOIN_REPEATER  K_TIMEOUT_ABS_MS(2000)
-#define JOIN_FL_NODE   K_TIMEOUT_ABS_MS(25000)
+#define JOIN_REPEATER             K_TIMEOUT_ABS_MS(2000)
+#define JOIN_FL_NODE              K_TIMEOUT_ABS_MS(25000)
 /** After the cut that routing.sh sets up, and after the FL node's S2 bootstrapping. */
-#define CUT            K_TIMEOUT_ABS_MS(52000)
+#define CUT                       K_TIMEOUT_ABS_MS(52000)
 /** When the FL node's radio stops. */
-#define FL_NODE_DEAD   K_TIMEOUT_ABS_MS(120000)
+#define FL_NODE_DEAD              K_TIMEOUT_ABS_MS(120000)
 /** Longest wait for a node to be added or asked for its neighbours. */
-#define EVENT_WAIT     K_SECONDS(22)
+#define EVENT_WAIT                K_SECONDS(22)
 /** Longest wait for a report. */
-#define REPORT_WAIT    K_SECONDS(3)
+#define REPORT_WAIT               K_SECONDS(3)
 /** Longest time for a frame over a known route: a beam, two hops and their acknowledgements. */
-#define ROUTED_MAX_MS  1500
+#define ROUTED_MAX_MS             1500
 /** Time after which an FL node sleeps again (5046 clause 8.4.8), with a margin. */
-#define FL_SLEEP       K_MSEC(3000)
+#define FL_SLEEP                  K_MSEC(3000)
 /** Generic Device Class: Static Controller (5046 clause 7.3.5). */
 #define GENERIC_STATIC_CONTROLLER 0x02
 /** Generic Device Class: Binary Switch. */

@@ -10,17 +10,17 @@
 #include "harness.h"
 
 /** Length of a nonce and of the MAC. */
-#define S0_LEN     8
+#define S0_LEN    8
 /** Sequencing octet flag: the command takes two frames. */
-#define SEQUENCED  0x10
+#define SEQUENCED 0x10
 /** Sequencing octet flag: the second of them. */
-#define SECOND     0x20
+#define SECOND    0x20
 /** Most command octets of a frame from the controller. */
-#define PART       28
+#define PART      28
 /** Longest frame that needs no Transport Service. */
-#define FRAME_MAX  46
+#define FRAME_MAX 46
 /** Later than any S0 bootstrapping step may take. */
-#define TOO_LATE   K_SECONDS(11)
+#define TOO_LATE  K_SECONDS(11)
 
 static const struct zwave_app_info info = {
 	.manufacturer_id = 0x1234,
@@ -137,10 +137,10 @@ static void s0_send(const uint8_t *net, const uint8_t *data, uint8_t len)
 	send_from(&ctl, DUT, last, last_len);
 }
 
-#define S0_SEND(net, ...)                                                                      \
-	do {                                                                                   \
-		const uint8_t s0_[] = {__VA_ARGS__};                                           \
-		s0_send(net, s0_, sizeof(s0_));                                                \
+#define S0_SEND(net, ...)                                                                          \
+	do {                                                                                       \
+		const uint8_t s0_[] = {__VA_ARGS__};                                               \
+		s0_send(net, s0_, sizeof(s0_));                                                    \
 	} while (0)
 
 /**
@@ -178,8 +178,7 @@ static size_t s0_receive(const uint8_t *net, uint8_t *out)
 		zassert_mem_equal(mac, &l->data[11 + len], S0_LEN, "not authentic");
 		memcpy(part, &l->data[10], len);
 		s0_ofb(net, iv, part, len);
-		zassert_equal(part[0] & 0xF0,
-			      more ? SEQUENCED : (n > 0 ? SEQUENCED | SECOND : 0));
+		zassert_equal(part[0] & 0xF0, more ? SEQUENCED : (n > 0 ? SEQUENCED | SECOND : 0));
 		memcpy(&out[n], &part[1], len - 1);
 		n += len - 1;
 	}
@@ -187,12 +186,12 @@ static size_t s0_receive(const uint8_t *net, uint8_t *out)
 	return n;
 }
 
-#define S0_EXPECT(net, ...)                                                                    \
-	do {                                                                                   \
-		const uint8_t exp_[] = {__VA_ARGS__};                                          \
-		uint8_t pt_[ZWAVE_RADIO_MAX_FRAME_SIZE];                                       \
-		zassert_equal(s0_receive(net, pt_), sizeof(exp_));                             \
-		zassert_mem_equal(pt_, exp_, sizeof(exp_));                                    \
+#define S0_EXPECT(net, ...)                                                                        \
+	do {                                                                                       \
+		const uint8_t exp_[] = {__VA_ARGS__};                                              \
+		uint8_t pt_[ZWAVE_RADIO_MAX_FRAME_SIZE];                                           \
+		zassert_equal(s0_receive(net, pt_), sizeof(exp_));                                 \
+		zassert_mem_equal(pt_, exp_, sizeof(exp_));                                        \
 	} while (0)
 
 /** Start the node as if S0 bootstrapping had succeeded. */

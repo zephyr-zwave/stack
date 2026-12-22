@@ -12,16 +12,15 @@
 #include "app_internal.h"
 
 /** Z-Wave Plus Info Get. */
-#define ZWAVEPLUS_INFO_GET     0x01
+#define ZWAVEPLUS_INFO_GET    0x01
 /** Z-Wave Plus Info Report. */
-#define ZWAVEPLUS_INFO_REPORT  0x02
+#define ZWAVEPLUS_INFO_REPORT 0x02
 /** Z-Wave Plus Version of a node after the Device Type v2 Specification. */
-#define ZWAVEPLUS_VERSION_2    0x02
+#define ZWAVEPLUS_VERSION_2   0x02
 /** Node Type: Z-Wave Plus node (5046 Table 3.201). */
-#define NODE_TYPE_ZWAVEPLUS    0x00
+#define NODE_TYPE_ZWAVEPLUS   0x00
 
-static enum zwave_cc_status handle(const struct zwave_cc_ctx *ctx, const uint8_t *data,
-				   uint8_t len)
+static enum zwave_cc_status handle(const struct zwave_cc_ctx *ctx, const uint8_t *data, uint8_t len)
 {
 	const struct zwave_app_info *info = zwave_app_get_info();
 	uint8_t report[9] = {ZWAVE_CC_ZWAVEPLUS_INFO, ZWAVEPLUS_INFO_REPORT, ZWAVEPLUS_VERSION_2,

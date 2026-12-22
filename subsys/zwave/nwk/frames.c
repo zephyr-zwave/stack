@@ -155,9 +155,8 @@ int zwave_nwk_nif_encode(const struct zwave_nwk_node_info *info, uint8_t *buf, s
 	buf[0] = ZWAVE_CC_PROTOCOL;
 	buf[1] = ZWAVE_CMD_NODE_INFO;
 	/* Every classic data rate is supported; only an AL node repeats. */
-	buf[2] = (info->fl_interval_ms == 0 ? NIF0_LISTENING | NIF0_ROUTING : 0) |
-		 NIF0_SPEED_9K6 | NIF0_SPEED_40K |
-		 FIELD_PREP(NIF0_PROTOCOL_VERSION, NIF_PROTOCOL_VERSION);
+	buf[2] = (info->fl_interval_ms == 0 ? NIF0_LISTENING | NIF0_ROUTING : 0) | NIF0_SPEED_9K6 |
+		 NIF0_SPEED_40K | FIELD_PREP(NIF0_PROTOCOL_VERSION, NIF_PROTOCOL_VERSION);
 	buf[3] = NIF1_OPTIONAL | NIF1_BEAM | NIF1_SPECIFIC_DEVICE |
 		 (controller ? NIF1_CONTROLLER : NIF1_ROUTING_END_NODE);
 	if (info->fl_interval_ms == ZWAVE_MAC_FL_1000MS) {

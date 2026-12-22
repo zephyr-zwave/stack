@@ -20,16 +20,16 @@
 #include <zephyr/ztest.h>
 
 /** Device number of the controller. */
-#define DEV_CONTROLLER 0
+#define DEV_CONTROLLER            0
 /** Time between two steps: enough for one, with neighbour discovery. */
-#define STEP_S         20
+#define STEP_S                    20
 /** Time in a step after which its frames are over. */
-#define STEP_MARGIN_S  5
+#define STEP_MARGIN_S             5
 /** Time for a command to take effect. */
-#define SETTLE         K_MSEC(300)
+#define SETTLE                    K_MSEC(300)
 /** NodeIDs the light gets in the first network: they are not reused. */
-#define FIRST_ID       2
-#define SECOND_ID      3
+#define FIRST_ID                  2
+#define SECOND_ID                 3
 /** Generic Device Class: Static Controller (5046 clause 7.3.5). */
 #define GENERIC_STATIC_CONTROLLER 0x02
 /** Generic Device Class: Binary Switch. */
