@@ -1,11 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
 
-# shortcut: 64-bit only, like the BabbleSim libraries it links with in the test container; add a
-# 32-bit variant, as native_sim has, for a CI that runs 32-bit programs.
 config BOARD_EFR32ZG23_BSIM
 	select NATIVE_LIBRARY
 	select NATIVE_SIM_TIMER
-	select 64BIT
 	select ARCH_HAS_IRQ_PENDING_OPS
 	select ARCH_HAS_IRQ_GET_ACTIVE
 	select RAIL_HW_MODELS

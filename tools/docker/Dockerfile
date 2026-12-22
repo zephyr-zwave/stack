@@ -1,10 +1,11 @@
-# Linux environment for the simulated tests: twister, CMake and a host GCC, on the host's own
-# architecture. 26.04 is the first LTS whose Node.js is new enough for zwave-js.
-FROM ubuntu:26.04
+# x86-64 Linux environment for the simulated tests: twister, CMake and a host GCC, which builds the
+# 32-bit programs of BabbleSim. 26.04 is the first LTS whose Node.js is new enough for zwave-js.
+FROM --platform=linux/amd64 ubuntu:26.04
 
 ARG DEBIAN_FRONTEND=noninteractive
 RUN apt-get update && apt-get install -y --no-install-recommends \
-	gcc g++ make cmake ninja-build device-tree-compiler git file python3 python3-venv \
+	gcc g++ gcc-multilib g++-multilib make cmake ninja-build \
+	device-tree-compiler git file python3 python3-venv \
 	nodejs npm \
 	&& rm -rf /var/lib/apt/lists/*
 

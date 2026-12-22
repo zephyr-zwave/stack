@@ -53,7 +53,7 @@ manifest:
         - babblesim
     - name: ext_SubG_libPhyComv1
       remote: yagoor
-      revision: 8d823de4425257ec49f5daf6667bf0ceda02dc7c
+      revision: 4bd39963eb953bc2dc54c136c825cdcc02435502
       path: tools/bsim/components/ext_SubG_libPhyComv1
       groups:
         - babblesim
@@ -65,13 +65,13 @@ manifest:
         - babblesim
     - name: ext_SubG_phy_v1
       remote: yagoor
-      revision: c32eeb192bad60bddb14067d2e317732b84d8a04
+      revision: 04bf60263a3d62174625ac5d4334cd5cbfeffd25
       path: tools/bsim/components/ext_SubG_phy_v1
       groups:
         - babblesim
     - name: ext_rail_hw_models
       remote: yagoor
-      revision: 06ff42a97796d0f450cd14cb544b5a3100ac810c
+      revision: 37b01bbf4c720b7672ccf638fe27d0dec5268c44
       path: modules/bsim_hw_models/rail_hw_models
       groups:
         - babblesim
