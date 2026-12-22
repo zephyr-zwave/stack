@@ -19,6 +19,8 @@
 #include <zephyr/zwave/controller.h>
 #include <zephyr/ztest.h>
 
+#include "nwk_internal.h"
+
 /** Device numbers. */
 #define DEV_CONTROLLER 0
 #define DEV_REPEATER   1
@@ -44,6 +46,8 @@
 #define GENERIC_STATIC_CONTROLLER 0x02
 /** Generic Device Class: Binary Switch. */
 #define GENERIC_SWITCH_BINARY     0x10
+/** Beam capability, in the second capability byte of a node (5006 clause 4.3.2.1). */
+#define NIF1_BEAM                 BIT(4)
 /** Binary Switch Command Class, and its commands. */
 #define CC_SWITCH_BINARY          0x25
 #define SWITCH_BINARY_SET         0x01
@@ -174,6 +178,7 @@ static int64_t check_switch(uint8_t value)
 /** A node moves out of the controller's range (5006 clauses 4.3.2, 4.5.1 and 4.5.6). */
 ZTEST(zwave_routing, test_fl_node_behind_repeater)
 {
+	struct zwave_nwk_route route;
 	int64_t took;
 
 	zassert_ok(zwave_ctl_init(&ctl, &nwk, radio, &ctl_info, &nwk_cb, &ctl_cb));
@@ -214,6 +219,12 @@ ZTEST(zwave_routing, test_fl_node_behind_repeater)
 	zassert_equal(zwave_ctl_assign_return_routes(&ctl, FL_NODE, FL_NODE + 1), -ENOENT);
 	(void)check_switch(0x00);
 	zassert_ok(zwave_ctl_delete_return_routes(&ctl, FL_NODE));
+
+	/* A repeater that sends no beams is no way to an FL node. */
+	ctl.nodes[REPEATER - 1].capability[1] &= ~NIF1_BEAM;
+	zassert_equal(zwave_ctl_routes(&ctl, ZWAVE_CTL_NODE_ID, FL_NODE, &route, 1), 0);
+	ctl.nodes[REPEATER - 1].capability[1] |= NIF1_BEAM;
+	zassert_equal(zwave_ctl_routes(&ctl, ZWAVE_CTL_NODE_ID, FL_NODE, &route, 1), 1);
 
 	/* It answers, so it stays; then it does not. */
 	zassert_equal(zwave_ctl_remove_failed(&ctl, FL_NODE), -EBUSY);

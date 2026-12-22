@@ -11,5 +11,5 @@ so it also works as a sniffer) and transmit PSDUs.
 
    uart:~$ zwave_radio region eu
    uart:~$ zwave_radio rx on
-   uart:~$ zwave_radio tx 1 r2 c0ffee01410d0a
+   uart:~$ zwave_radio tx 1 r2 c0ffee010141010a02
    rx ch1 r2 -48 dBm 7: c0 ff ee 01 41 0d 0a

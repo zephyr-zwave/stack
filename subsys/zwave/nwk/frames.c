@@ -55,6 +55,8 @@
 #define NIF1_SENSOR_1000MS    BIT(6)
 /** NIF octet 2: an FL node waking up every 250 ms. */
 #define NIF1_SENSOR_250MS     BIT(5)
+/** NIF octet 2: Beam capability, to wake FL nodes. */
+#define NIF1_BEAM             BIT(4)
 /** NIF octet 2: Controller. */
 #define NIF1_CONTROLLER       BIT(1)
 /** NIF octet 2: Routing End Node. */
@@ -156,7 +158,7 @@ int zwave_nwk_nif_encode(const struct zwave_nwk_node_info *info, uint8_t *buf, s
 	buf[2] = (info->fl_interval_ms == 0 ? NIF0_LISTENING | NIF0_ROUTING : 0) |
 		 NIF0_SPEED_9K6 | NIF0_SPEED_40K |
 		 FIELD_PREP(NIF0_PROTOCOL_VERSION, NIF_PROTOCOL_VERSION);
-	buf[3] = NIF1_OPTIONAL | NIF1_SPECIFIC_DEVICE |
+	buf[3] = NIF1_OPTIONAL | NIF1_BEAM | NIF1_SPECIFIC_DEVICE |
 		 (controller ? NIF1_CONTROLLER : NIF1_ROUTING_END_NODE);
 	if (info->fl_interval_ms == ZWAVE_MAC_FL_1000MS) {
 		buf[3] |= NIF1_SENSOR_1000MS;
@@ -216,6 +218,11 @@ uint16_t zwave_ctl_node_fl_interval_ms(const struct zwave_ctl_node *node)
 	}
 
 	return (node->capability[1] & NIF1_SENSOR_250MS) != 0 ? ZWAVE_MAC_FL_250MS : 0;
+}
+
+bool zwave_ctl_node_beams(const struct zwave_ctl_node *node)
+{
+	return (node->capability[1] & NIF1_BEAM) != 0;
 }
 
 bool zwave_ctl_node_repeats(const struct zwave_ctl_node *node)

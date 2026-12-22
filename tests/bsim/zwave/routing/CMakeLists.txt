@@ -6,6 +6,7 @@ project(zwave_routing)
 
 target_sources(app PRIVATE src/routing.c)
 target_include_directories(app PRIVATE
+  ${ZEPHYR_ZWAVE_MODULE_DIR}/subsys/zwave/nwk
   ${BSIM_COMPONENTS_PATH}/libUtilv1/src
   ${BSIM_COMPONENTS_PATH}/libPhyComv1/src
 )

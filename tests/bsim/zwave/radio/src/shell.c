@@ -84,11 +84,11 @@ static void before(void *fixture)
 /** tx sends the PSDU given in hex; bad arguments are refused. */
 ZTEST(zwave_radio_shell, test_tx)
 {
-	static const uint8_t psdu[] = {0x01, 0x02, 0x03};
+	static const uint8_t psdu[] = {0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x0a};
 
 	zassert_ok(zwave_radio_start(b, b_rx, NULL));
 	zassert_ok(run("zwave_radio rx on"));
-	zassert_ok(run("zwave_radio tx 1 r2 010203"));
+	zassert_ok(run("zwave_radio tx 1 r2 010203040506070a"));
 	zassert_ok(k_sem_take(&b_rx_sem, RX_WAIT));
 	zassert_equal(b_rx_len, sizeof(psdu));
 
@@ -100,7 +100,7 @@ ZTEST(zwave_radio_shell, test_tx)
 /** rx on prints every received frame with its channel, rate and RSSI. */
 ZTEST(zwave_radio_shell, test_rx_print)
 {
-	static const uint8_t psdu[] = {0xc0, 0xff, 0xee};
+	static const uint8_t psdu[] = {0xc0, 0xff, 0xee, 0x01, 0x41, 0x01, 0x0d, 0x0a};
 	const struct shell *sh = shell_backend_dummy_get_ptr();
 	size_t size;
 	const char *out;
@@ -112,7 +112,7 @@ ZTEST(zwave_radio_shell, test_rx_print)
 	k_sleep(RX_WAIT);
 
 	out = shell_backend_dummy_get_output(sh, &size);
-	zassert_not_null(strstr(out, "rx ch0 r3 -50 dBm 3: c0 ff ee"), "got: %s", out);
+	zassert_not_null(strstr(out, "rx ch0 r3 -50 dBm 8: c0 ff ee 01 41 01 0d 0a"), "got: %s", out);
 
 	zassert_ok(run("zwave_radio rx off"));
 	zassert_ok(zwave_radio_tx(b, EU_CH_R3, ZWAVE_RADIO_RATE_R3, psdu, sizeof(psdu), 0));

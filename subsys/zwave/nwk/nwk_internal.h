@@ -216,6 +216,9 @@ int zwave_nwk_send_direct(struct zwave_nwk *nwk, uint32_t home_id, uint32_t ack_
 			  uint8_t dst, const uint8_t *data, uint8_t len, bool ack,
 			  enum zwave_radio_rate rate, uint16_t wake_up_ms);
 
+/** Whether a node can wake FL nodes with a beam (5006 clause 4.3.2.1). */
+bool zwave_ctl_node_beams(const struct zwave_ctl_node *node);
+
 /** Whether a node repeats routed frames: listening and routing (5006 Table 4.25). */
 bool zwave_ctl_node_repeats(const struct zwave_ctl_node *node);
 

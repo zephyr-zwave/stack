@@ -100,7 +100,7 @@ ZTEST(zwave_nwk_frames, test_nif)
 		.cmd_classes = ccs,
 		.cmd_classes_len = sizeof(ccs),
 	};
-	uint8_t expected[] = {0x01, 0x01, 0xdb, 0x8c, 0x01, 0x10, 0x01, 0x5e, 0x25, 0x86};
+	uint8_t expected[] = {0x01, 0x01, 0xdb, 0x9c, 0x01, 0x10, 0x01, 0x5e, 0x25, 0x86};
 	struct zwave_nwk_node_info fl = info;
 	uint8_t buf[64];
 
@@ -110,11 +110,11 @@ ZTEST(zwave_nwk_frames, test_nif)
 	/* An FL node neither listens nor repeats, and says how often it wakes up. */
 	fl.fl_interval_ms = ZWAVE_MAC_FL_1000MS;
 	expected[2] = 0x1b;
-	expected[3] = 0xcc;
+	expected[3] = 0xdc;
 	zassert_equal(zwave_nwk_nif_encode(&fl, buf, sizeof(buf)), sizeof(expected));
 	zassert_mem_equal(buf, expected, sizeof(expected));
 	fl.fl_interval_ms = ZWAVE_MAC_FL_250MS;
-	expected[3] = 0xac;
+	expected[3] = 0xbc;
 	zassert_equal(zwave_nwk_nif_encode(&fl, buf, sizeof(buf)), sizeof(expected));
 	zassert_mem_equal(buf, expected, sizeof(expected));
 }
@@ -123,7 +123,7 @@ ZTEST(zwave_nwk_frames, test_nif)
 ZTEST(zwave_nwk_frames, test_nif_decode)
 {
 	static const uint8_t ccs[] = {0x5e, 0x25};
-	const uint8_t expected[] = {0x01, 0x01, 0xdb, 0x86, 0x01, 0x02, 0x02, 0x07, 0x5e, 0x25};
+	const uint8_t expected[] = {0x01, 0x01, 0xdb, 0x96, 0x01, 0x02, 0x02, 0x07, 0x5e, 0x25};
 	/* No Specific Device Class, no Command Classes. */
 	const uint8_t shortest[] = {0x01, 0x01, 0x53, 0x20, 0x00, 0x10};
 	struct zwave_nwk_node_info info = {

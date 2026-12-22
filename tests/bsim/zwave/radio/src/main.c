@@ -27,6 +27,9 @@ static const struct device *const b = DEVICE_DT_GET(DT_NODELABEL(radio_b));
 /** How long a frame may take to arrive. */
 #define RX_WAIT K_MSEC(100)
 
+/** Shortest frame: a radio reads the length of a frame from its 8th byte. */
+#define MIN_PSDU 8
+
 /** Longest PSDU without FCS at R3. */
 #define MAX_PSDU_R3 (ZWAVE_RADIO_MAX_FRAME_SIZE - ZWAVE_RADIO_FCS_SIZE_R3)
 
@@ -119,7 +122,7 @@ ZTEST(zwave_radio, test_tx_checks)
 /** A stopped radio neither sends nor receives, and keeps its plan while started. */
 ZTEST(zwave_radio, test_stopped)
 {
-	static const uint8_t psdu[] = {0x01};
+	static const uint8_t psdu[MIN_PSDU] = {0x01};
 
 	zassert_equal(zwave_radio_tx(a, EU_CH_R3, ZWAVE_RADIO_RATE_R3, psdu, sizeof(psdu), 0),
 		      -ENETDOWN);
@@ -134,7 +137,7 @@ ZTEST(zwave_radio, test_stopped)
 /** Radios on different plans do not hear each other. */
 ZTEST(zwave_radio, test_other_region)
 {
-	static const uint8_t psdu[] = {0x01};
+	static const uint8_t psdu[MIN_PSDU] = {0x01};
 
 	zassert_ok(zwave_radio_set_region(b, ZWAVE_RADIO_REGION_US));
 	zassert_ok(zwave_radio_start(a, rx_cb, NULL));

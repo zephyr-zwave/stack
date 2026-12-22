@@ -294,7 +294,7 @@ static bool probes(struct zwave_ctl *ctl, uint8_t id, bool fl)
  *
  * @param ctl The controller.
  * @param fl Whether to ask for the FL nodes instead of the AL ones.
- * @return 0, -ENOENT if there is none to ask for, or the error of @ref zwave_nwk_send.
+ * @return 0, -ENOENT if there is none to ask for or the node sends no beams for it, or the error of @ref zwave_nwk_send.
  */
 static int find_neighbours(struct zwave_ctl *ctl, bool fl)
 {
@@ -308,7 +308,8 @@ static int find_neighbours(struct zwave_ctl *ctl, bool fl)
 	int ret;
 
 	for (int id = 1; id <= ZWAVE_NODE_ID_MAX; id++) {
-		if (probes(ctl, id, fl)) {
+		if (probes(ctl, id, fl) &&
+		    (!fl || zwave_ctl_node_beams(entry(ctl, ctl->node_id)))) {
 			mask[(id - 1) / BITS_PER_BYTE] |= BIT((id - 1) % BITS_PER_BYTE);
 			mask_len = (id - 1) / BITS_PER_BYTE + 1;
 			count++;
@@ -644,6 +645,8 @@ static bool find_route(struct zwave_ctl *ctl, uint8_t from, uint8_t to,
 	uint8_t parent[ZWAVE_NODE_ID_MAX + 1] = {0};
 	uint8_t repeaters[ZWAVE_NODE_ID_MAX + 1] = {0};
 	uint8_t queue[ZWAVE_NODE_ID_MAX];
+	/* The last repeater is to wake an FL node. */
+	const bool beam = zwave_ctl_node_fl_interval_ms(entry(ctl, to)) != 0;
 	int head = 0;
 	int tail = 0;
 
@@ -654,7 +657,7 @@ static bool find_route(struct zwave_ctl *ctl, uint8_t from, uint8_t to,
 
 		for (int id = 1; id <= ZWAVE_NODE_ID_MAX; id++) {
 			if (parent[id] != 0 || !in_list(ctl, id) || !linked(ctl, at, id) ||
-			    (id == to ? at == from
+			    (id == to ? at == from || (beam && !zwave_ctl_node_beams(entry(ctl, at)))
 				      : used[id] != 0 ||
 						repeaters[at] == ZWAVE_NWK_MAX_REPEATERS ||
 						!zwave_ctl_node_repeats(entry(ctl, id)))) {

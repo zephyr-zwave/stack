@@ -61,8 +61,11 @@ LOG_MODULE_REGISTER(zwave_radio_efr32, CONFIG_ZWAVE_RADIO_LOG_LEVEL);
 /** Preamble of a beam fragment, in bits: 20 bytes. */
 #define BEAM_PREAMBLE_BITS 160
 
-/** Air time of a beam fragment at R2, in µs: preamble, start of frame and 3 bytes. */
-#define BEAM_FRAGMENT_US 4800
+/**
+ * Time of a beam fragment at R2, in µs: 4800 of preamble, start of frame and 3 bytes, and the
+ * gap RAIL leaves between them (measured: 229 fragments in 1166 ms).
+ */
+#define BEAM_FRAGMENT_US 5090
 
 /** Longest a beam check can take before it is deemed failed. */
 #define BEAM_TIMEOUT K_MSEC(200)
@@ -540,6 +543,12 @@ static int efr32_tx_beam(const struct device *dev, const struct zwave_radio_beam
 		goto out;
 	}
 
+	/*
+	 * RAIL takes the length of a frame from its 8th byte, which a fragment does not have. The
+	 * fixed length applies to the receiver too, so stop it first.
+	 */
+	(void)sl_rail_idle(data->handle, SL_RAIL_IDLE_ABORT, true);
+	(void)sl_rail_set_fixed_length(data->handle, sizeof(fragment));
 	/* The same fragment, back to back, with RAIL's repeated transmissions. */
 	k_sem_reset(&data->tx_sem);
 	data->tx_left = count;
@@ -554,12 +563,16 @@ static int efr32_tx_beam(const struct device *dev, const struct zwave_radio_beam
 				     &cca, NULL) != SL_RAIL_STATUS_NO_ERROR) {
 		LOG_ERR("beam start failed");
 		ret = -EIO;
-		goto out;
-	}
-	if (k_sem_take(&data->tx_sem, K_MSEC(duration_ms + TX_TIMEOUT_MS)) == 0) {
+	} else if (k_sem_take(&data->tx_sem, K_MSEC(duration_ms + TX_TIMEOUT_MS)) == 0) {
 		ret = data->tx_status;
 	} else {
 		ret = -EIO;
+	}
+	/* RAIL went back to receiving by itself, with the wrong length. */
+	(void)sl_rail_idle(data->handle, SL_RAIL_IDLE_ABORT, true);
+	(void)sl_rail_set_fixed_length(data->handle, SL_RAIL_SET_FIXED_LENGTH_INVALID);
+	if (sl_rail_start_rx(data->handle, 0, NULL) != SL_RAIL_STATUS_NO_ERROR) {
+		LOG_ERR("RX restart failed");
 	}
 out:
 	k_mutex_unlock(&data->lock);

@@ -47,7 +47,7 @@ Labs' Serial API controller driven by zwave-js 15.34.1.
 | Specification | Area | Status | Notes |
 |---------------|------|--------|-------|
 | ITU-T G.9959 clause 7, 5005, 5013 | PHY and frequency plans | Partial | Radio driver API and EFR32 (RAIL) driver, which also runs in simulation, on models of RAIL; R1, R2 and R3; the frequency plans of all 10 regions are in the drivers, only EU is tested on hardware. The 5013 test cases were not run as such. |
-| ITU-T G.9959 clause 8, 5004, 5011 | MAC | Partial | Singlecast, multicast, broadcast, ACK, retransmission, LBT and random backoff, HomeID filtering, Explore MPDUs (sending), channel configurations 1 and 2. Beams, 1000 ms and 250 ms: receiving (FLiRS nodes), and sending (tested in simulation only). Missing: channel configuration 3 (JP, KR); CCA finding the channel busy is untested. Sim tests follow 5011. |
+| ITU-T G.9959 clause 8, 5004, 5011 | MAC | Partial | Singlecast, multicast, broadcast, ACK, retransmission, LBT and random backoff, HomeID filtering, Explore MPDUs (sending), channel configurations 1 and 2. Beams, 1000 ms and 250 ms: receiving (FLiRS nodes), and sending (1000 ms on hardware, 250 ms in simulation only). Missing: channel configuration 3 (JP, KR); CCA finding the channel busy is untested. Sim tests follow 5011. |
 | ITU-T G.9959 clause 10 | SAR (Transport Service) | Yes | As the Transport Service Command Class, below. |
 | 5006 chapter 4, 5012 | Classic network layer | Partial | End nodes, and a controller that adds nodes and routes to them; see the network layer table. The 5012 test cases were not run as such. |
 | 5006 chapter 6, 5009, 5007, 5008, 5010 | Z-Wave Long Range | No | |
@@ -55,12 +55,13 @@ Labs' Serial API controller driven by zwave-js 15.34.1.
 | 5046 chapter 7 | Z-Wave Plus v2 device types | Partial | Binary Switch, always listening (`samples/zwave/light`) or battery powered (`samples/zwave/siren`), and Door Lock (`samples/zwave/door_lock`), which lacks the Security 0 its device type mandates. Every command class Z-Wave Plus v2 requires is there, some in part. |
 | 5046 clauses 4.2.5 to 4.2.7 | Security | Partial | S2 version 2 for a joining node; see the security table. No S0. |
 | 5044, 5043 | SmartStart QR code, provisioning information | Partial | QR code version 1 with the ProductType and ProductID TLVs; none of the other 5043 types. |
-| 5023 | Host API (Serial API) | Partial | What zwave-js needs to start, add, use and remove nodes, their neighbours and return routes (`samples/zwave/serial_api`). No SUC/SIS, priority routes, SmartStart, NVM backup, RF region commands, Send Data abort or Tx Status Report. Tested in simulation only. |
+| 5023 | Host API (Serial API) | Partial | What zwave-js needs to start, add, use and remove nodes, their neighbours and return routes (`samples/zwave/serial_api`). No SUC/SIS, priority routes, SmartStart, NVM backup, RF region commands, Send Data abort or Tx Status Report. Tested on hardware with the door lock, routes in simulation only. |
 | 5032, 5037, 5042 | Registries | Yes | Lifeline commands, icon types and indicator IDs come from them. |
 
 ### Network layer (5006 chapter 4)
 
-The controller (`CONFIG_ZWAVE_NWK_CONTROLLER`) is tested in simulation only.
+The controller (`CONFIG_ZWAVE_NWK_CONTROLLER`) is tested in simulation, and on hardware for inclusion,
+exclusion and waking a sleeping node; routing is tested in simulation only.
 
 | Feature | End node | Controller |
 |---------|----------|------------|
@@ -295,9 +296,13 @@ simulated time too. The container has zwave-js for this.
 
 On the boards, the `zwave_radio` and `zwave_mac` shell samples drive the radio and the MAC.
 
-## Interop with a Silicon Labs controller
+## Interop with zwave-js on the boards
 
-Silicon Labs' prebuilt NCP Serial API Controller is used as a black-box peer. It is in
+The controller is either our own, `samples/zwave/serial_api`, or Silicon Labs' firmware. Ours needs no
+bootloader: `west build -b zgm230_rb4205b zwave/samples/zwave/serial_api` and `west flash`, then use
+`tools/zwave-js/zwjs.mjs` as below, except for `smartstart`.
+
+Silicon Labs' prebuilt NCP Serial API Controller is a black-box peer. It is in
 `demo-applications.zip` of the [simplicity_sdk](https://github.com/SiliconLabs/simplicity_sdk)
 release v2025.6.3:
 

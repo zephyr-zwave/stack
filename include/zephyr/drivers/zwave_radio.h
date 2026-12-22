@@ -222,7 +222,8 @@ static inline int zwave_radio_stop(const struct device *dev)
  * @param dev The radio.
  * @param channel Channel index, 0 for F1.
  * @param rate Data rate; the plan must have it on @p channel.
- * @param psdu The PSDU, without its FCS.
+ * @param psdu The PSDU, without its FCS. A radio may read the length to send from its Length
+ *             field, so that must be there and right.
  * @param len Length of @p psdu.
  * @param flags @ref ZWAVE_RADIO_TX_CCA or 0.
  * @retval 0 Sent.
