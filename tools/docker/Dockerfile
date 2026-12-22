@@ -1,12 +1,12 @@
 # x86-64 Linux environment for the simulated tests: twister, CMake and a host GCC, which builds the
-# 32-bit programs of BabbleSim. 26.04 is the first LTS whose Node.js is new enough for zwave-js.
-FROM --platform=linux/amd64 ubuntu:26.04
+# 32-bit programs of BabbleSim. Not 26.04: its tar does not work where x86-64 is emulated.
+FROM --platform=linux/amd64 ubuntu:24.04
 
 ARG DEBIAN_FRONTEND=noninteractive
 RUN apt-get update && apt-get install -y --no-install-recommends \
 	gcc g++ gcc-multilib g++-multilib make cmake ninja-build \
 	device-tree-compiler git file python3 python3-venv \
-	nodejs npm \
+	npm \
 	&& rm -rf /var/lib/apt/lists/*
 
 # Python modules the Zephyr build scripts and twister import (subset of
@@ -17,9 +17,12 @@ RUN python3 -m venv /opt/venv && /opt/venv/bin/pip install --no-cache-dir \
 ENV PATH=/opt/venv/bin:$PATH
 
 # zwave-js, the host of the Serial API test, and its simulated clock. The link in the root folder
-# is for Node.js, which looks for modules in every parent folder of a script.
+# is for Node.js, which looks for modules in every parent folder of a script. zwave-js needs a newer
+# Node.js than Ubuntu's.
 RUN npm install --prefix /opt/zwjs --no-audit --no-fund \
-	zwave-js@15.34.1 @sinonjs/fake-timers@15.5.0 && ln -s /opt/zwjs/node_modules /node_modules
+	node-linux-x64@22.22.1 zwave-js@15.34.1 @sinonjs/fake-timers@15.5.0 && \
+	ln -s /opt/zwjs/node_modules /node_modules && \
+	ln -s /opt/zwjs/node_modules/node-linux-x64/bin/node /usr/local/bin/node
 
 # The west workspace is mounted at /work.
 ENV ZEPHYR_BASE=/work/zephyr \

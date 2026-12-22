@@ -251,7 +251,7 @@ static void link_thread(void *p1, void *p2, void *p3)
 
 	while (true) {
 		k_timepoint_t next = sys_timepoint_calc(K_FOREVER);
-		uint8_t byte;
+		uint8_t byte = 0; /* GCC 13 cannot tell that ring_buf_get() sets it */
 
 		if (rx.state != RX_SOF) {
 			next = rx.end;

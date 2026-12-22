@@ -305,7 +305,7 @@ goes to a Docker volume. From the workspace root, build BabbleSim once, and
 again when one of its components changes; then run the tests:
 
 ```
-zwave/tools/docker/run.sh /work/tools/bsim/components/ext_SubG_phy_v1/test/build.sh /out/bsim
+zwave/tools/docker/run.sh zwave/tools/docker/build_bsim.sh
 zwave/tools/docker/run.sh west twister -p efr32zg23_bsim --fixture bsim_multi_test -T zwave/tests -T zwave/samples -O /out/twister
 ```
 
