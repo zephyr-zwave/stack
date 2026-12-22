@@ -34,6 +34,12 @@ config ZWAVE_RADIO_SILABS_EFR32_RX_QUEUE_SIZE
 	int "Received frames queued for the callback"
 	default 4
 
+config ZWAVE_RADIO_SILABS_EFR32_RX_STACK_SIZE
+	int "Stack size of the thread that hands over received frames"
+	default 1536
+	help
+	  The receive callback runs on it, with the MAC sending its ACK.
+
 config ZWAVE_RADIO_SILABS_EFR32_TX_POWER_DBM
 	int "Transmit power at start-up, in dBm"
 	default 0

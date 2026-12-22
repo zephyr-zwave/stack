@@ -167,6 +167,12 @@ static const sl_rail_zwave_baud_t rail_bauds[ZWAVE_RADIO_RATE_COUNT] = {
 	[ZWAVE_RADIO_RATE_R3] = SL_RAIL_ZWAVE_BAUD_100_K,
 };
 
+/** Stack of @ref rx_workq. */
+static K_KERNEL_STACK_DEFINE(rx_stack, CONFIG_ZWAVE_RADIO_SILABS_EFR32_RX_STACK_SIZE);
+/** Runs @ref efr32_data.rx_work. Not the system work queue: work that sends waits there for the
+ * ACK. */
+static struct k_work_q rx_workq;
+
 /** Copy a received frame out of RAIL and queue it; called from the RAIL event handler. */
 static void efr32_rx_event(struct efr32_data *data)
 {
@@ -190,7 +196,7 @@ static void efr32_rx_event(struct efr32_data *data)
 	if (k_msgq_put(&data->rxq, &f, K_NO_WAIT) != 0) {
 		return; /* Like a frame lost on air; the MAC retransmits. */
 	}
-	k_work_submit(&data->rx_work);
+	k_work_submit_to_queue(&rx_workq, &data->rx_work);
 }
 
 /** End a beam check on the first event that settles it; from the RAIL event handler. */
@@ -622,6 +628,7 @@ static int efr32_init(const struct device *dev)
 				.rx_to_tx = SL_RAIL_ZWAVE_TIME_RX_TO_TX_US,
 			},
 	};
+	const struct k_work_queue_config rx_workq_cfg = {.name = "zwave_rx"};
 	sl_rail_handle_t handle = SL_RAIL_EFR32_HANDLE;
 	sl_rail_status_t status;
 	int ret;
@@ -633,6 +640,9 @@ static int efr32_init(const struct device *dev)
 	k_msgq_init(&data->rxq, (char *)data->rxq_buf, sizeof(struct efr32_frame),
 		    ARRAY_SIZE(data->rxq_buf));
 	k_work_init(&data->rx_work, efr32_rx_work);
+	/* The ACK is due right after the frame: ahead of every other thread. */
+	k_work_queue_start(&rx_workq, rx_stack, K_KERNEL_STACK_SIZEOF(rx_stack),
+			   K_HIGHEST_THREAD_PRIO, &rx_workq_cfg);
 
 	if (sl_rail_init(&handle, &rail_config, NULL) != SL_RAIL_STATUS_NO_ERROR) {
 		LOG_ERR("sl_rail_init failed");
