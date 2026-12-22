@@ -1140,6 +1140,13 @@ void zwave_s2_flush(void)
 	}
 }
 
+void zwave_s2_resync(uint8_t peer)
+{
+	k_mutex_lock(&zwave_s2_lock, K_FOREVER);
+	span_forget(peer, NULL);
+	k_mutex_unlock(&zwave_s2_lock);
+}
+
 void zwave_s2_cancel(void)
 {
 	if (boot.state == BOOT_WAIT_KEX_GET) {

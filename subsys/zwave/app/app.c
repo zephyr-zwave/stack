@@ -46,6 +46,22 @@ static struct zwave_nwk_node_info nif;
 /** Command Classes in the Node Information Frame. */
 static uint8_t nif_ccs[ZWAVE_NWK_MAX_NIF_CCS];
 
+/** Longest held report: an Indicator Report of three properties. */
+#define HELD_REPORT_MAX 16
+
+/**
+ * Lifeline report of the last command that came by multicast. It may only go out once the
+ * singlecast follow-up came (5046 clause 7.2.6.3.2).
+ */
+static struct {
+	/** Node that sent the multicast. */
+	uint8_t src;
+	/** Length of @ref data, 0 if there is none. */
+	uint8_t len;
+	/** The report. */
+	uint8_t data[HELD_REPORT_MAX];
+} held;
+
 /** Last Supervision session per source: Session ID and SESSION_* flags. */
 static uint8_t last_session[ZWAVE_NODE_ID_MAX + 1];
 /** Status returned for @ref last_session. */
@@ -95,8 +111,20 @@ void zwave_cc_lifeline_report(const struct zwave_cc_ctx *ctx, const uint8_t *dat
 	size_t n;
 	const struct zwave_assoc_dest *d = zwave_assoc_lifeline(&n);
 
-	/* Nothing after multicast; nothing back to a sole Lifeline destination that sent it. */
-	if (ctx != NULL && (ctx->group || (n == 1 && d[0].node == ctx->src))) {
+	if (ctx != NULL && ctx->group) {
+		/* Nothing after multicast, until its follow-up. */
+		__ASSERT_NO_MSG(len <= sizeof(held.data));
+		held.src = ctx->src;
+		held.len = MIN(len, sizeof(held.data));
+		memcpy(held.data, data, held.len);
+		return;
+	}
+	if (held.data[0] == data[0]) {
+		/* The held report of this command class is outdated, or is this one. */
+		held.len = 0;
+	}
+	/* Nothing back to a sole Lifeline destination that sent the command. */
+	if (ctx != NULL && n == 1 && d[0].node == ctx->src) {
 		return;
 	}
 	for (size_t i = 0; i < n; i++) {
@@ -182,7 +210,13 @@ static enum zwave_cc_status supervision_handle(const struct zwave_cc_ctx *ctx, c
 			return ZWAVE_CC_SUCCESS;
 		}
 		status = last_status[ctx->src];
+		if (held.len != 0 && held.src == ctx->src) {
+			zwave_cc_lifeline_report(ctx, held.data, held.len);
+		}
 	} else {
+		if (ctx->group) {
+			held.len = 0;
+		}
 		status = zwave_cc_dispatch(ctx, &data[SUPERVISION_GET_HDR_LEN], inner_len);
 	}
 	last_session[ctx->src] = SESSION_SEEN | (ctx->group ? SESSION_GROUP : 0) | sid;
@@ -225,6 +259,7 @@ static void reset_ccs(void)
 		}
 	}
 	memset(last_session, 0, sizeof(last_session));
+	held.len = 0;
 }
 
 void zwave_app_security_changed(void)
@@ -376,10 +411,18 @@ static struct {
 static int reset_locally(void)
 {
 	static const uint8_t notification[] = {ZWAVE_CC_DEVICE_RESET_LOCALLY, DRL_NOTIFICATION};
+	const struct zwave_assoc_dest *d;
+	size_t n;
 	int ret;
 
-	if (zwave_nwk_node_id(&nwk) != 0) {
-		zwave_cc_lifeline_report(NULL, notification, sizeof(notification));
+	d = zwave_assoc_lifeline(&n);
+	for (size_t i = 0; i < n && zwave_nwk_node_id(&nwk) != 0; i++) {
+		/* The last message: nobody is left to repeat it if the peer lost our SPAN. */
+		zwave_s2_resync(d[i].node);
+		ret = zwave_assoc_send(&d[i], notification, sizeof(notification));
+		if (ret != 0) {
+			LOG_WRN("reset notification to %u failed: %d", d[i].node, ret);
+		}
 		zwave_s2_flush();
 		zwave_s0_flush();
 	}

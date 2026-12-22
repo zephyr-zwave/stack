@@ -33,8 +33,6 @@
 #define TEST_SUCCESS                0x01
 /** Test status: in progress. */
 #define TEST_IN_PROGRESS            0x02
-/** A test frame: the No Operation Command Class (5006 clause 4.3.1). */
-#define NOP_CC                      0x00
 
 /** Power level set by a controller. */
 static uint8_t level;
@@ -87,18 +85,14 @@ static void test_report(uint8_t report[6])
 /** Send the test frames, then report the result to the requester. */
 static void test_run(struct k_work *work)
 {
-	static const uint8_t nop[] = {NOP_CC};
 	const struct zwave_cc_ctx ctx = {.src = test.requester, .sec = test.sec};
 	uint8_t report[6];
 
 	ARG_UNUSED(work);
 
-	/*
-	 * shortcut: frames go at normal power, direct first then over return routes; reduce the
-	 * power and send direct only once the MAC has per-frame power steps.
-	 */
+	/* The power level is the reduction in dB. */
 	for (uint16_t i = 0; i < test.count; i++) {
-		test.acked += zwave_nwk_send(zwave_app_nwk(), test.node, nop, sizeof(nop)) == 0;
+		test.acked += zwave_nwk_send_test(zwave_app_nwk(), test.node, test.level) == 0;
 	}
 	test.status = test.acked > 0 ? TEST_SUCCESS : TEST_FAILED;
 	test_report(report);

@@ -8,7 +8,8 @@ Overview
 
 The node is a Z-Wave Plus v2 Binary Switch Device Type with a siren icon. ``led0`` is the siren,
 ``led1`` the Identify indicator. Button ``sw0`` or ``siren toggle`` switches it by hand, ``sw1`` or
-``zwave learn`` starts learn mode.
+``zwave learn`` starts learn mode. Holding ``sw1`` for 5 seconds, or ``zwave reset``, resets the node
+to its factory default.
 
 The node sleeps, and listens for a wake-up beam once a second. A controller sends one before a
 command, so the siren reacts within about two seconds. It stays awake for a moment after each

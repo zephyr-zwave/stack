@@ -177,6 +177,26 @@ ZTEST(zwave_app, test_lifeline_reports)
 	zassert_equal(switch_cb_state, 1);
 	EXPECT_NONE(&ctl, 0x25, 0x03);
 
+	/* A Supervision multicast: reported once its singlecast follow-up came, and only once. */
+	ctl.log_len = 0;
+	send_from(&other, ZWAVE_NODE_ID_BROADCAST,
+		  (const uint8_t[]){0x6C, 0x01, 0x05, 0x03, 0x25, 0x01, 0x00}, 7);
+	zassert_equal(switch_cb_state, 0);
+	EXPECT_NONE(&ctl, 0x25, 0x03);
+	send_from(&other, DUT, (const uint8_t[]){0x6C, 0x01, 0x05, 0x03, 0x25, 0x01, 0x00}, 7);
+	EXPECT(&other, 0x6C, 0x02, 0x05, 0xFF, 0x00);
+	EXPECT(&ctl, 0x25, 0x03, 0x00, 0x00, 0x00);
+	ctl.log_len = 0;
+	send_from(&other, DUT, (const uint8_t[]){0x6C, 0x01, 0x05, 0x03, 0x25, 0x01, 0x00}, 7);
+	EXPECT_NONE(&ctl, 0x25, 0x03);
+
+	/* Not when the sole Lifeline destination sent it. */
+	send_from(&ctl, ZWAVE_NODE_ID_BROADCAST,
+		  (const uint8_t[]){0x6C, 0x01, 0x06, 0x03, 0x25, 0x01, 0xFF}, 7);
+	CTL_SEND(0x6C, 0x01, 0x06, 0x03, 0x25, 0x01, 0xFF);
+	EXPECT(&ctl, 0x6C, 0x02, 0x06, 0xFF, 0x00);
+	EXPECT_NONE(&ctl, 0x25, 0x03);
+
 	/* A local change is always reported. */
 	ctl.log_len = 0;
 	zwave_app_switch_update(false);
@@ -380,7 +400,7 @@ ZTEST(zwave_app, test_powerlevel)
 	EXPECT(&ctl, 0x73, 0x03, 0x00, 0x00);
 
 	/* Three test frames to the controller, then the result unasked. */
-	CTL_SEND(0x73, 0x04, CTL, 0x00, 0x00, 0x03);
+	CTL_SEND(0x73, 0x04, CTL, 0x09, 0x00, 0x03);
 	k_sleep(SETTLE);
 	for (size_t i = 0; i < ctl.log_len; i++) {
 		nops += ctl.log[i].len == 1 && ctl.log[i].data[0] == 0x00;
@@ -800,6 +820,31 @@ ZTEST(zwave_app, test_s2_bootstrap)
 	zassert_equal(zwave_s2_highest(), ZWAVE_SEC_S2_UNAUTH);
 	zassert_ok(zwave_app_reset_locally());
 	zassert_equal(zwave_s2_highest(), ZWAVE_SEC_NONE);
+}
+
+/** Reset from another thread, as this one answers the node. */
+static void reset_work_fn(struct k_work *work)
+{
+	ARG_UNUSED(work);
+
+	(void)zwave_app_reset_locally();
+}
+
+/** The reset notification asks for a nonce first: the controller may have restarted. */
+ZTEST(zwave_app, test_s2_reset_locally)
+{
+	static K_WORK_DEFINE(reset_work, reset_work_fn);
+
+	s2_bootstrap();
+	CS_SEND(ZWAVE_SEC_S2_UNAUTH, 0x85, 0x01, 0x01, CTL);
+	ctl.log_len = 0;
+	k_work_submit(&reset_work);
+	k_sleep(SETTLE);
+	zassert_not_null(find(&ctl, (const uint8_t[]){0x9F, 0x01}, 2), "no Nonce Get");
+	cs_nonce_report();
+	k_sleep(SETTLE);
+	CS_EXPECT(ZWAVE_SEC_S2_UNAUTH, 0x5A, 0x01);
+	zassert_equal(zwave_nwk_node_id(zwave_app_nwk()), 0);
 }
 
 /** Bad KEX Sets are refused; an authenticated grant obfuscates the DSK (5046 4.2.6.6.5). */

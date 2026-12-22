@@ -8,7 +8,8 @@ Overview
 
 The node is a Z-Wave Plus v2 Door Lock Device Type. ``led0`` is the bolt, on while the door is
 locked, and ``led1`` the Identify indicator. Button ``sw0`` or ``lock turn`` locks and unlocks by
-hand and tells the Lifeline, ``sw1`` or ``zwave learn`` starts learn mode.
+hand and tells the Lifeline, ``sw1`` or ``zwave learn`` starts learn mode. Holding
+``sw1`` for 5 seconds, or ``zwave reset``, resets the node to its factory default.
 
 The lock is taken as locked at boot, since the board has no bolt sensor.
 

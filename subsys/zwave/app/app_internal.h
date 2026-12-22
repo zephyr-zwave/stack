@@ -285,6 +285,16 @@ int zwave_s2_send(uint8_t dst, uint8_t sec, const uint8_t *data, uint8_t len);
 /** Wait until a frame held back for a nonce was sent, or gave up. */
 void zwave_s2_flush(void);
 
+/**
+ * @brief Ask for a nonce before the next frame to a node.
+ *
+ * A peer that restarted has no SPAN: it answers a frame with a Nonce Report and S2 must not send
+ * the frame again (5046 clause 4.2.6.5).
+ *
+ * @param peer The node.
+ */
+void zwave_s2_resync(uint8_t peer);
+
 /** Network inclusion done: wait for S2 bootstrapping. */
 void zwave_s2_included(void);
 
@@ -312,6 +322,9 @@ static inline void zwave_s2_included(void)
 {
 }
 static inline void zwave_s2_flush(void)
+{
+}
+static inline void zwave_s2_resync(uint8_t peer)
 {
 }
 static inline int zwave_s2_start(void)

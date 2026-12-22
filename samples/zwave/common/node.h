@@ -5,7 +5,7 @@
 /**
  * @file
  * @brief What every Z-Wave node sample does: starting, inclusion, Identify on led1, learn mode
- *	  on sw1, the ``zwave`` shell command.
+ *	  on a press of sw1, factory reset on holding it for 5 s, the ``zwave`` shell command.
  */
 
 #ifndef ZWAVE_SAMPLES_COMMON_NODE_H_

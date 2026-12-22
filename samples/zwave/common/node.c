@@ -22,6 +22,9 @@
 static const struct gpio_dt_spec identify_led = GPIO_DT_SPEC_GET(DT_ALIAS(led1), gpios);
 static const struct device *const radio = DEVICE_DT_GET(DT_CHOSEN(zephyr_zwave_radio));
 
+/** How long to hold the button for a factory reset. */
+#define RESET_HOLD K_SECONDS(5)
+
 /** Names of @ref zwave_nwk_event values. */
 static const char *const event_names[] = {
 	[ZWAVE_NWK_EVT_INCLUDED] = "included",
@@ -67,9 +70,27 @@ static void learn_work_fn(struct k_work *work)
 
 static K_WORK_DEFINE(learn_work, learn_work_fn);
 
+/** The button was held: tell the Lifeline, forget everything and start over. */
+static void reset_work_fn(struct k_work *work)
+{
+	int ret = zwave_app_reset_locally();
+
+	printk("factory reset: %d\n", ret);
+	k_work_submit(&smart_start_work);
+}
+
+static K_WORK_DELAYABLE_DEFINE(reset_work, reset_work_fn);
+
+/** A short press starts learn mode, a long one resets the node. */
 static void on_input(struct input_event *evt, void *user_data)
 {
-	if (evt->type == INPUT_EV_KEY && evt->code == INPUT_KEY_1 && evt->value) {
+	if (evt->type != INPUT_EV_KEY || evt->code != INPUT_KEY_1) {
+		return;
+	}
+	if (evt->value) {
+		k_work_schedule(&reset_work, RESET_HOLD);
+	} else if (k_work_delayable_is_pending(&reset_work) &&
+		   k_work_cancel_delayable(&reset_work) == 0) {
 		k_work_submit(&learn_work);
 	}
 }
