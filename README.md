@@ -36,12 +36,12 @@ Labs' Serial API controller driven by zwave-js 15.34.1.
 | Specification | Area | Status | Notes |
 |---------------|------|--------|-------|
 | ITU-T G.9959 clause 7, 5005, 5013 | PHY and frequency plans | Partial | Radio driver API, simulated and EFR32 (RAIL) drivers; R1, R2 and R3; the frequency plans of all 10 regions are in the drivers, only EU is tested on hardware. The 5013 test cases were not run as such. |
-| ITU-T G.9959 clause 8, 5004, 5011 | MAC | Partial | Singlecast, multicast, broadcast, ACK, retransmission, LBT and random backoff, HomeID filtering, Explore MPDUs (sending), channel configurations 1 and 2. Missing: channel configuration 3 (JP, KR), wake-up beams (FLiRS), CCA finding the channel busy is untested. Sim tests follow 5011. |
+| ITU-T G.9959 clause 8, 5004, 5011 | MAC | Partial | Singlecast, multicast, broadcast, ACK, retransmission, LBT and random backoff, HomeID filtering, Explore MPDUs (sending), channel configurations 1 and 2. Beams: receiving (FLiRS nodes, 1000 ms and 250 ms), not sending. Missing: channel configuration 3 (JP, KR); CCA finding the channel busy is untested. Sim tests follow 5011. |
 | ITU-T G.9959 clause 10 | SAR (Transport Service) | Yes | As the Transport Service Command Class, below. |
 | 5006 chapter 4, 5012 | Classic network layer | Partial | End node only; see the network layer table. The 5012 test cases were not run as such. |
 | 5006 chapter 6, 5009, 5007, 5008, 5010 | Z-Wave Long Range | No | |
-| 5046 chapters 2 to 6 | Command classes | Partial | 18 of 137 in part or in full, the No Operation and Z-Wave Protocol classes included; see the command class table. |
-| 5046 chapter 7 | Z-Wave Plus v2 device types | Partial | Binary Switch (`samples/zwave/light`). Every command class Z-Wave Plus v2 requires is there, some in part. |
+| 5046 chapters 2 to 6 | Command classes | Partial | 20 of 137 in part or in full, the No Operation and Z-Wave Protocol classes included; see the command class table. |
+| 5046 chapter 7 | Z-Wave Plus v2 device types | Partial | Binary Switch, always listening (`samples/zwave/light`) or battery powered (`samples/zwave/siren`), and Door Lock (`samples/zwave/door_lock`), which lacks the Security 0 its device type mandates. Every command class Z-Wave Plus v2 requires is there, some in part. |
 | 5046 clauses 4.2.5 to 4.2.7 | Security | Partial | S2 version 2 for a joining node; see the security table. No S0. |
 | 5044, 5043 | SmartStart QR code, provisioning information | Partial | QR code version 1 with the ProductType and ProductID TLVs; none of the other 5043 types. |
 | 5023 | Host API (Serial API) | No | |
@@ -65,7 +65,8 @@ Labs' Serial API controller driven by zwave-js 15.34.1.
 | Network Layer Security (covered commands only S2 encrypted) | Yes | No |
 | Keeping HomeID, NodeID and return routes across reboots | Yes | No |
 | Controller role: add and remove nodes, routing table, SUC and SIS, controller replication, network updates | N/A | No |
-| Sleeping and FLiRS nodes (wake-up beams) | No: always listening only | No |
+| Frequently listening (FLiRS) nodes: sleep, wake-up beam detection | Yes, being woken; no beams to wake others | No |
+| Sleeping nodes that wake up by themselves (Wake Up) | No | No |
 
 ### Security (5046 clauses 4.2.5 to 4.2.7)
 
@@ -89,8 +90,10 @@ frame flows, the timers and the all-zero temporary key, and says commands are en
 "using AES-128", but not the AES mode, how the message authentication code is computed or
 which bytes it covers, nor how the encryption and authentication keys are derived from the
 network key. No other document in the package defines them either. Rather than take them from
-another source, S0 was left out. S2 replaces it, and Z-Wave Plus v2 does not require S0 for the
-light: the node never requests the S0 key, and refuses a KEX Set granting it (KEX Fail, key).
+another source, S0 was left out. S2 replaces it: the node never requests the S0 key, and refuses
+a KEX Set granting it (KEX Fail, key). Z-Wave Plus v2 does not require S0 for the light and the
+siren, but it does for the Door Lock Device Type (5046 clause 7.3.5.1): **the door lock works
+with S2 controllers and cannot be certified as it is.**
 
 ### Command classes (5046, versions from the `zwave_5030_1.xml` registry)
 
@@ -102,7 +105,7 @@ light: the node never requests the S0 key, and refuses a KEX Set granting it (KE
 | 0x01 | Z-Wave Protocol | v1 | v1 | Partial | End node network commands; see the network layer table |
 | 0x02 | Zensor Net | v1 | — | No |  |
 | 0x04 | Z-Wave Long Range | v1 | — | No |  |
-| 0x20 | Basic | v2 | v2 | Yes | Required for the Binary Switch device type. Mapped to Binary Switch; never in the NIF |
+| 0x20 | Basic | v2 | v2 | Yes | Required for both device types. Mapped to Binary Switch or Door Lock; never in the NIF |
 | 0x21 | Controller Replication | v1 | — | No |  |
 | 0x22 | Application Status | v1 | — | No |  |
 | 0x23 | Z/IP | v4 | — | No |  |
@@ -168,7 +171,7 @@ light: the node never requests the S0 key, and refuses a KEX Set granting it (KE
 | 0x5F | Z/IP Gateway | v1 | — | No |  |
 | 0x60 | Multi Channel | v4 | — | Partial | No End Points; only sends Multi Channel encapsulation to End Point Lifeline destinations |
 | 0x61 | Z/IP Portal | v1 | — | No |  |
-| 0x62 | Door Lock | v4 | — | No |  |
+| 0x62 | Door Lock | v4 | v4 | Yes | Required for the Door Lock device type. A bolt in constant operation: no timed operation, handles, door or latch sensor. Only with S2 Access Control |
 | 0x63 | User Code | v2 | — | No |  |
 | 0x64 | Humidity Control Setpoint | v2 | — | No |  |
 | 0x65 | DMX | v1 | — | No |  |
@@ -197,7 +200,7 @@ light: the node never requests the S0 key, and refuses a KEX Set granting it (KE
 | 0x7C | Remote Association Activate | v1 | — | No | Spec: obsoleted. |
 | 0x7D | Remote Association | v1 | — | No | Spec: obsoleted. |
 | 0x7E | Antitheft Unlock | v1 | — | No |  |
-| 0x80 | Battery | v3 | — | No |  |
+| 0x80 | Battery | v3 | v3 | Yes | Required for battery powered nodes. Primary battery; health unknown |
 | 0x81 | Clock | v1 | — | No | Spec: deprecated. |
 | 0x82 | Hail | v1 | — | No | Spec: obsoleted. |
 | 0x83 | User Credential | v2 | — | No |  |
@@ -266,18 +269,20 @@ cd tools/zwave-js && npm install zwave-js
 node zwjs.mjs /dev/cu.usbmodem<controller> include     # on the node: zwave_nwk start; zwave_nwk learn on
 ```
 
-With `samples/zwave/light` on the node (`light learn` in its shell), `include` also runs the
+With `samples/zwave/light` on the node (`zwave learn` in its shell), `include` also runs the
 interview, switches the light on and off and identifies it. `listen` only logs what the
 controller hears, e.g. a Lifeline report after `light toggle` or the node's removal after
-`light reset`.
+`zwave reset`.
 
 `include-s2 <seconds> <PIN>` includes the light with Security 2: zwave-js grants the S2
 Unauthenticated and Authenticated keys it requests, using the PIN the light prints at boot
-(`light dsk`, the first 5 digits of its DSK). Without the PIN only S2 Unauthenticated is
+(`zwave dsk`, the first 5 digits of its DSK). Without the PIN only S2 Unauthenticated is
 granted. zwave-js keeps its network keys in `cache/keys.json`.
 
 `smartstart <seconds> <QR>` provisions the light from the QR code string it prints at boot
-(`light qr`) and enables SmartStart; the light, out of a network, then joins by itself with
+(`zwave qr`) and enables SmartStart; the light, out of a network, then joins by itself with
 S2. `update <seconds> 11,<zephyr.signed.bin>` sends node 11 a new firmware image; allow 3000 s,
-the light's 192 KB took 42 minutes. `multicast <seconds> 10,9` switches a group of nodes, with S2 Multicast when they are
-secure.
+the light's 192 KB took 42 minutes. `multicast <seconds> 10,9` switches a group of nodes, with S2
+Multicast when they are secure. `sleepy <seconds> <node>` switches the siren, or locks and unlocks
+the door lock, with pauses in which it sleeps, so that each command needs a beam. The door lock is
+included with `include-s2` and its PIN, which its S2 Access Control key requires.

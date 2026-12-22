@@ -8,6 +8,8 @@
 //   smartstart  provisions the node from its QR code string and waits for it to join; the
 //               entry is removed again on exit
 //   multicast   switches a group of nodes, e.g. 10,9, on and off (S2 Multicast if secure)
+//   sleepy      switches a node, e.g. 12, on and off, or locks and unlocks it, idle before each so that a FLiRS node
+//               sleeps and needs a beam
 //   remove-failed  removes nodes that no longer answer, e.g. 3,4, from the controller
 //   update      interviews a node again and sends it a signed image, e.g. 11,zephyr.signed.bin
 //   exclude, listen
@@ -17,11 +19,11 @@
 import { randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { parseQRCodeString, SecurityClass } from "@zwave-js/core";
-import { Driver, InclusionStrategy, RFRegion } from "zwave-js";
+import { DoorLockMode, Driver, InclusionStrategy, RFRegion } from "zwave-js";
 
 const [port, mode, seconds = "120", pin] = process.argv.slice(2);
-const modes = ["include", "include-s2", "smartstart", "multicast", "remove-failed", "update",
-	       "exclude", "listen"];
+const modes = ["include", "include-s2", "smartstart", "multicast", "sleepy",
+	       "remove-failed", "update", "exclude", "listen"];
 if (!port || !modes.includes(mode)) {
 	console.error(`usage: node zwjs.mjs <port> ${modes.join("|")} [seconds] ` +
 		      "[PIN|QR|node,node|node,file]");
@@ -45,16 +47,18 @@ function networkKeys() {
 
 	return Object.fromEntries(Object.entries(k).map(([n, v]) => [n, Buffer.from(v, "hex")]));
 }
+/** Longer than a FLiRS node stays awake. */
+const SLEEPY_IDLE_MS = 6000;
 const t0 = Date.now();
 const log = (...a) => console.log(((Date.now() - t0) / 1000).toFixed(3), ...a);
 
-/** Switch the node on and off, read it back and identify it, logging what it reports. */
+/** Switch the node on and off if it is a switch, read it back and identify it, logging what it reports. */
 async function exercise(n) {
 	try {
 		const sw = n.commandClasses["Binary Switch"];
 
 		log("lifeline", JSON.stringify([...d.controller.getAssociations({ nodeId: n.id })]));
-		for (const on of [true, false]) {
+		for (const on of sw.isSupported() ? [true, false] : []) {
 			log("switch set", on, JSON.stringify(await sw.set(on)));
 			log("switch get", JSON.stringify(await sw.get()));
 		}
@@ -134,6 +138,27 @@ d.once("driver ready", async () => {
 				log("multicast set", on, "failed:", e.message);
 			}
 			await new Promise((r) => setTimeout(r, 2000));
+		}
+	} else if (mode === "sleepy") {
+		const n = c.nodes.getOrThrow(Number(pin));
+		const lock = n.commandClasses["Door Lock"];
+		let on = true;
+
+		log("frequently listening:", n.isFrequentListening);
+		for (;; on = !on) {
+			await new Promise((r) => setTimeout(r, SLEEPY_IDLE_MS));
+			const t = Date.now();
+
+			try {
+				const res = lock.isSupported()
+					? await lock.set(on ? DoorLockMode.Secured
+							    : DoorLockMode.Unsecured)
+					: await n.commandClasses["Binary Switch"].set(on);
+
+				log("set", on, JSON.stringify(res), Date.now() - t, "ms");
+			} catch (e) {
+				log("set", on, "failed:", e.message, Date.now() - t, "ms");
+			}
 		}
 	} else if (mode === "remove-failed") {
 		for (const id of pin.split(",").map(Number)) {
