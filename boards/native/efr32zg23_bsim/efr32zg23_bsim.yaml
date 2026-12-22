@@ -1,0 +1,14 @@
+identifier: efr32zg23_bsim
+name: Simulated EFR32ZG23 with BabbleSim
+type: native
+arch: posix
+simulation:
+  - name: native
+env:
+  - BSIM_OUT_PATH
+toolchain:
+  - host
+  - llvm
+supported:
+  - bsim
+  - flash

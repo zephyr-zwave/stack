@@ -13,6 +13,9 @@ manifest:
     - name: yagoor
       url-base: git@github.com:Yagoor
 
+  # The simulation (see Tests in README.md): west config manifest.group-filter -- +babblesim
+  group-filter: [-babblesim]
+
   projects:
     # Replaces the hal_silabs that Zephyr's manifest names: branch zgm230s adds the ZGM230S.
     - name: hal_silabs
@@ -31,3 +34,44 @@ manifest:
           - mbedtls        # With tf-psa-crypto: PSA Crypto, for Security 2
           - mcuboot        # Bootloader, for Firmware Update
           - tf-psa-crypto
+          - bsim           # BabbleSim: its Makefile and base components
+          - babblesim_base
+          - babblesim_ext_2G4_libPhyComv1  # Zephyr's FindBabbleSim.cmake requires the
+          - babblesim_ext_2G4_phy_v1       # 2.4 GHz phy, which this board does not use
+    # Sub-GHz BabbleSim: the phy, its library, channel, modem and test device, and the RAIL models.
+    - name: ext_SubG_channel_multiatt
+      remote: yagoor
+      revision: fdbc204d5265c7d281f4f63e674eb9a807bc71eb
+      path: tools/bsim/components/ext_SubG_channel_multiatt
+      groups:
+        - babblesim
+    - name: ext_SubG_device_script
+      remote: yagoor
+      revision: c795f070159f54d1088b58e4466e9c898e584227
+      path: tools/bsim/components/ext_SubG_device_script
+      groups:
+        - babblesim
+    - name: ext_SubG_libPhyComv1
+      remote: yagoor
+      revision: 8d823de4425257ec49f5daf6667bf0ceda02dc7c
+      path: tools/bsim/components/ext_SubG_libPhyComv1
+      groups:
+        - babblesim
+    - name: ext_SubG_modem_ZWave_simple
+      remote: yagoor
+      revision: 23d805b503204c18f8c444d0c5c8b59b13a3265e
+      path: tools/bsim/components/ext_SubG_modem_ZWave_simple
+      groups:
+        - babblesim
+    - name: ext_SubG_phy_v1
+      remote: yagoor
+      revision: c32eeb192bad60bddb14067d2e317732b84d8a04
+      path: tools/bsim/components/ext_SubG_phy_v1
+      groups:
+        - babblesim
+    - name: ext_rail_hw_models
+      remote: yagoor
+      revision: 9a75d9951dd0d0c4085c6aba9a15f7683a54cc0b
+      path: modules/bsim_hw_models/rail_hw_models
+      groups:
+        - babblesim

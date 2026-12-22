@@ -1,6 +1,6 @@
 #!/bin/sh
 # Run a command in the Linux test container, e.g.:
-#   zwave/tools/docker/run.sh west twister -p native_sim/native/64 -T zwave/tests
+#   zwave/tools/docker/run.sh west twister -p efr32zg23_bsim --fixture bsim_multi_test -T zwave/tests
 # The west workspace (parent of zwave/) is mounted at /work; build output goes to a volume.
 set -e
 here=$(cd "$(dirname "$0")" && pwd)

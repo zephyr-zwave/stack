@@ -1,0 +1,31 @@
+# SPDX-License-Identifier: Apache-2.0
+
+if BOARD_EFR32ZG23_BSIM
+
+config BUILD_OUTPUT_BIN
+	default n
+
+config BUILD_OUTPUT_EXE
+	default y
+
+config OUTPUT_PRINT_MEMORY_USAGE
+	default n
+
+config SYS_CLOCK_HW_CYCLES_PER_SEC
+	default 1000000
+
+# The physical layer to connect to: that of tools/bsim's bs_SubG_phy_v1
+config NATIVE_EXTRA_CMDLINE_ARGS
+	default "-p=SubG"
+
+if CONSOLE
+
+config POSIX_ARCH_CONSOLE
+	default y if !SERIAL
+
+config UART_CONSOLE
+	default y if SERIAL
+
+endif # CONSOLE
+
+endif # BOARD_EFR32ZG23_BSIM

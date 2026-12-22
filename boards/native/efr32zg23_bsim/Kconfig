@@ -1,0 +1,27 @@
+# SPDX-License-Identifier: Apache-2.0
+
+# shortcut: 64-bit only, like the BabbleSim libraries it links with in the test container; add a
+# 32-bit variant, as native_sim has, for a CI that runs 32-bit programs.
+config BOARD_EFR32ZG23_BSIM
+	select NATIVE_LIBRARY
+	select NATIVE_SIM_TIMER
+	select 64BIT
+	select ARCH_HAS_IRQ_PENDING_OPS
+	select ARCH_HAS_IRQ_GET_ACTIVE
+	select RAIL_HW_MODELS
+	help
+	  A simulated EFR32ZG23: the RAIL radio models of ext_rail_hw_models,
+	  on the BabbleSim sub-GHz physical layer.
+
+if BOARD_EFR32ZG23_BSIM
+
+# Zephyr offers this timer driver to native_sim only; the RAIL models have the same timer.
+config NATIVE_SIM_TIMER
+	bool
+	select TICKLESS_CAPABLE
+	select TIMER_HAS_64BIT_CYCLE_COUNTER
+	select SYSTEM_TIMER_HAS_DISABLE_SUPPORT
+
+source "boards/native/common/extra_args/Kconfig"
+
+endif # BOARD_EFR32ZG23_BSIM

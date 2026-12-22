@@ -1,0 +1,6 @@
+board:
+  name: efr32zg23_bsim
+  full_name: Simulated EFR32ZG23 with BabbleSim
+  vendor: silabs
+  socs:
+    - name: native
