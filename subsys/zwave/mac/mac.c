@@ -9,9 +9,11 @@
  */
 
 #include <errno.h>
+#include <string.h>
 #include <zephyr/kernel.h>
 #include <zephyr/logging/log.h>
 #include <zephyr/random/random.h>
+#include <zephyr/sys/byteorder.h>
 #include <zephyr/sys/util.h>
 #include <zephyr/zwave/mac.h>
 
@@ -40,6 +42,20 @@ LOG_MODULE_REGISTER(zwave_mac, CONFIG_ZWAVE_MAC_LOG_LEVEL);
 #define SEQ_MAX        0xF
 /** Sequence number a legacy node may put in any ACK (G.9959 clause 8.1.3.3.7). */
 #define SEQ_LEGACY_ACK 0x0
+
+/** How long an FL node stays awake after communicating, in ms (5046 clause 8.4.8). */
+#define FL_AWAKE_MS 2000
+
+/** Beaming information of a 250 ms FL node: short continuous beam (G.9959 Table 8-14a). */
+#define BEAM_INFO_SHORT 0x1
+/** Beaming information of a 1000 ms FL node: long continuous beam. */
+#define BEAM_INFO_LONG  0x2
+
+/** Values in place of the HomeID hash that mark a beam without one (G.9959 8.1.3.10). */
+static const uint8_t no_hash[] = {0x0A, 0x4A, 0x55};
+
+/** HomeID hash seed (G.9959 clause 8.1.3.10). */
+#define HASH_SEED 0xFF
 
 /** aMacTransferAckTimeTX for channel configurations 1 and 2, in bits (G.9959 Table 8-19). */
 static const uint16_t ack_bits[ZWAVE_RADIO_RATE_COUNT] = {
@@ -100,6 +116,29 @@ static int radio_tx(struct zwave_mac *mac, uint8_t channel, enum zwave_radio_rat
 	return zwave_radio_tx(mac->radio, channel, rate, psdu, len, flags);
 }
 
+/** Beaming information of this node (G.9959 Table 8-14a). */
+static uint8_t beam_info(const struct zwave_mac *mac)
+{
+	switch (mac->fl_interval_ms) {
+	case ZWAVE_MAC_FL_250MS:
+		return BEAM_INFO_SHORT;
+	case ZWAVE_MAC_FL_1000MS:
+		return BEAM_INFO_LONG;
+	default:
+		return 0;
+	}
+}
+
+/** Keep a started FL node awake for @ref FL_AWAKE_MS from now. */
+static void stay_awake(struct zwave_mac *mac)
+{
+	/* Stopped, nothing may be scheduled: the MAC may be initialized again. */
+	if (mac->started && mac->fl_interval_ms != 0) {
+		atomic_set(&mac->awake_until, (atomic_val_t)(k_uptime_get_32() + FL_AWAKE_MS));
+		k_work_reschedule(&mac->fl_work, K_MSEC(FL_AWAKE_MS));
+	}
+}
+
 /**
  * @brief Acknowledge a singlecast MPDU (G.9959 clause 8.1.5.1.4.2).
  *
@@ -116,6 +155,7 @@ static void send_ack(struct zwave_mac *mac, const struct zwave_mac_frame *rx)
 		.dst = rx->src,
 		.header_type = ZWAVE_MAC_HDR_ACK,
 		.low_power = rx->low_power,
+		.beam_info = beam_info(mac),
 		.seq = rx->seq,
 	};
 	uint8_t buf[ZWAVE_RADIO_MAX_FRAME_SIZE];
@@ -160,6 +200,7 @@ static void radio_rx(const struct device *dev, const struct zwave_radio_rx_frame
 
 	if (f.header_type == ZWAVE_MAC_HDR_ACK && ack_matches(mac, &f) &&
 	    atomic_cas(&mac->ack_wanted, true, false)) {
+		stay_awake(mac);
 		k_sem_give(&mac->ack_sem);
 	}
 
@@ -169,6 +210,10 @@ static void radio_rx(const struct device *dev, const struct zwave_radio_rx_frame
 		for_us = f.dst == mac->node_id || f.dst == ZWAVE_NODE_ID_BROADCAST;
 	}
 	for_us = for_us && f.home_id == mac->home_id && f.header_type != ZWAVE_MAC_HDR_ACK;
+
+	if (for_us) {
+		stay_awake(mac);
+	}
 
 	/*
 	 * Acknowledge what is addressed to this node, also in promiscuous mode and with NodeID 0:
@@ -190,6 +235,83 @@ static void radio_rx(const struct device *dev, const struct zwave_radio_rx_frame
 	}
 }
 
+/** Whether @p hash is one of @ref no_hash. */
+static bool is_no_hash(uint8_t hash)
+{
+	return memchr(no_hash, hash, sizeof(no_hash)) != NULL;
+}
+
+/** HomeID hash of a beam (G.9959 clause 8.1.3.10). */
+static uint8_t home_id_hash(uint32_t home_id)
+{
+	uint8_t b[sizeof(home_id)];
+	uint8_t hash = HASH_SEED;
+
+	sys_put_be32(home_id, b);
+	for (size_t i = 0; i < sizeof(b); i++) {
+		hash ^= b[i];
+	}
+
+	return is_no_hash(hash) ? hash + 1 : hash;
+}
+
+/** Turn a sleeping radio on; with @c tx_lock held. */
+static int wake(struct zwave_mac *mac)
+{
+	int ret = 0;
+
+	if (mac->asleep) {
+		ret = zwave_radio_start(mac->radio, radio_rx, mac);
+		mac->asleep = ret != 0;
+	}
+
+	return ret;
+}
+
+/**
+ * @brief Put an FL node to sleep, or have it check for a beam.
+ *
+ * Runs on the radio's receive thread, so it must not wait for a sender, whose ACK arrives there.
+ */
+static void fl_work_fn(struct k_work *work)
+{
+	struct zwave_mac *mac =
+		CONTAINER_OF(k_work_delayable_from_work(work), struct zwave_mac, fl_work);
+	struct zwave_radio_beam beam;
+	int32_t left = (int32_t)((uint32_t)atomic_get(&mac->awake_until) - k_uptime_get_32());
+
+	if (k_mutex_lock(&mac->tx_lock, K_NO_WAIT) != 0) {
+		return; /* A sender: it reschedules this work when done. */
+	}
+	if (!mac->started) {
+		goto out;
+	}
+	if (!mac->sleep_allowed) {
+		if (wake(mac) != 0) {
+			k_work_reschedule(&mac->fl_work, K_MSEC(mac->fl_interval_ms));
+		}
+		goto out;
+	}
+	if (!mac->asleep) {
+		if (left > 0) {
+			k_work_reschedule(&mac->fl_work, K_MSEC(left));
+			goto out;
+		}
+		(void)zwave_radio_stop(mac->radio);
+		mac->asleep = true;
+	}
+	/* Before the check, whose length would otherwise add to the interval. */
+	k_work_reschedule(&mac->fl_work, K_MSEC(mac->fl_interval_ms));
+	if (zwave_radio_receive_beam(mac->radio, mac->node_id, &beam) == 0 &&
+	    (is_no_hash(beam.home_id_hash) || beam.home_id_hash == home_id_hash(mac->home_id)) &&
+	    wake(mac) == 0) {
+		LOG_DBG("woken by a beam");
+		stay_awake(mac);
+	}
+out:
+	k_mutex_unlock(&mac->tx_lock);
+}
+
 int zwave_mac_init(struct zwave_mac *mac, const struct device *radio, zwave_mac_rx_cb_t cb,
 		   void *user_data)
 {
@@ -207,6 +329,7 @@ int zwave_mac_init(struct zwave_mac *mac, const struct device *radio, zwave_mac_
 	};
 	k_mutex_init(&mac->tx_lock);
 	k_sem_init(&mac->ack_sem, 0, 1);
+	k_work_init_delayable(&mac->fl_work, fl_work_fn);
 
 	return zwave_radio_set_region(radio, mac->region);
 }
@@ -247,6 +370,30 @@ void zwave_mac_set_promiscuous(struct zwave_mac *mac, bool on)
 	mac->promiscuous = on;
 }
 
+int zwave_mac_set_fl(struct zwave_mac *mac, uint16_t interval_ms)
+{
+	if (interval_ms != 0 && interval_ms != ZWAVE_MAC_FL_250MS &&
+	    interval_ms != ZWAVE_MAC_FL_1000MS) {
+		return -EINVAL;
+	}
+	if (mac->started) {
+		return -EBUSY;
+	}
+	mac->fl_interval_ms = interval_ms;
+
+	return 0;
+}
+
+void zwave_mac_allow_sleep(struct zwave_mac *mac, bool allow)
+{
+	mac->sleep_allowed = allow && mac->fl_interval_ms != 0;
+	if (allow) {
+		stay_awake(mac);
+	} else if (mac->started && mac->fl_interval_ms != 0) {
+		k_work_reschedule(&mac->fl_work, K_NO_WAIT);
+	}
+}
+
 int zwave_mac_start(struct zwave_mac *mac)
 {
 	int ret;
@@ -258,6 +405,7 @@ int zwave_mac_start(struct zwave_mac *mac)
 
 	if (ret == 0) {
 		mac->started = true;
+		stay_awake(mac);
 	}
 
 	return ret;
@@ -265,9 +413,16 @@ int zwave_mac_start(struct zwave_mac *mac)
 
 int zwave_mac_stop(struct zwave_mac *mac)
 {
-	mac->started = false;
+	int ret;
 
-	return zwave_radio_stop(mac->radio);
+	k_mutex_lock(&mac->tx_lock, K_FOREVER);
+	mac->started = false;
+	mac->asleep = false;
+	(void)k_work_cancel_delayable(&mac->fl_work);
+	ret = zwave_radio_stop(mac->radio);
+	k_mutex_unlock(&mac->tx_lock);
+
+	return ret;
 }
 
 /**
@@ -309,6 +464,8 @@ int zwave_mac_send(struct zwave_mac *mac, const struct zwave_mac_tx *tx)
 		.ack_req = tx->ack_req,
 		.low_power = tx->low_power,
 		.speed_modified = tx->speed_modified,
+		/* A repeated frame is another node's. */
+		.beam_info = tx->keep_src ? 0 : beam_info(mac),
 		.seq = tx->seq,
 		.mcast_mask = tx->mcast_mask,
 		.payload = tx->payload,
@@ -335,6 +492,10 @@ int zwave_mac_send(struct zwave_mac *mac, const struct zwave_mac_tx *tx)
 	}
 
 	k_mutex_lock(&mac->tx_lock, K_FOREVER);
+	ret = mac->started ? wake(mac) : -ENETDOWN;
+	if (ret != 0) {
+		goto out;
+	}
 	if (tx->ack_req) {
 		mac->ack_src = tx->dst;
 		mac->ack_seq = tx->seq;
@@ -359,6 +520,8 @@ int zwave_mac_send(struct zwave_mac *mac, const struct zwave_mac_tx *tx)
 		LOG_DBG("no ACK from %u, attempt %d", tx->dst, attempt);
 	}
 	atomic_set(&mac->ack_wanted, false);
+	stay_awake(mac);
+out:
 	k_mutex_unlock(&mac->tx_lock);
 
 	return ret;

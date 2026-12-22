@@ -11,6 +11,7 @@
  */
 
 #include <string.h>
+#include <zephyr/drivers/zwave_radio_sim.h>
 #include <zephyr/kernel.h>
 #include <zephyr/ztest.h>
 #include <zephyr/zwave/mac.h>
@@ -45,6 +46,16 @@
 #define SETTLE                  K_MSEC(50)
 /** Most frames recorded per test. */
 #define MAX_LOG                 16
+/** HomeID hash of @ref HOME_ID: 0xFF ^ 0xC0 ^ 0xFF ^ 0xEE ^ 0x01 (G.9959 8.1.3.10). */
+#define HOME_ID_HASH            0x2F
+/** A beam without a HomeID hash. */
+#define NO_HOME_ID_HASH         0x55
+/** Long continuous beam, in ms (G.9959 8.1.3.12). */
+#define BEAM_LONG_MS            1100
+/** Beaming information of a 1000 ms FL node (G.9959 Table 8-14a). */
+#define BEAM_INFO_LONG          2
+/** How long an FL node stays awake after communicating, in ms (5046 8.4.8). */
+#define FL_AWAKE_MS             2000
 /** aMacMaxMSDUSizeR1/R2 (G.9959 Table 8-18). */
 #define MAX_MSDU_R2             54
 
@@ -380,4 +391,82 @@ ZTEST(zwave_mac, test_routed_up)
 	zassert_equal(b_rx_len, 1, "B took a routed frame of another domain");
 }
 
-ZTEST_SUITE(zwave_mac, NULL, NULL, before, NULL, NULL);
+/** Make B an FL node and let it fall asleep. */
+static void b_sleeps(void)
+{
+	zassert_ok(zwave_mac_stop(&mac_b));
+	zassert_ok(zwave_mac_set_fl(&mac_b, ZWAVE_MAC_FL_1000MS));
+	zassert_ok(zwave_mac_start(&mac_b));
+	zwave_mac_allow_sleep(&mac_b, true);
+	k_msleep(FL_AWAKE_MS + SLACK_MS);
+}
+
+/** Send a frame to B; whether B acknowledged it. */
+static bool b_answers(void)
+{
+	return send_a((struct zwave_mac_tx){.dst = NODE_B, .ack_req = true}) == 0;
+}
+
+/** Send a long beam from C, then a frame from A; whether B acknowledged it. */
+static bool b_answers_beam(uint8_t node_id, uint8_t hash)
+{
+	zwave_radio_sim_beam(radio_c, node_id, hash, BEAM_LONG_MS);
+	k_msleep(BEAM_LONG_MS);
+
+	return b_answers();
+}
+
+/** G.9959 8.1.3.10 and 8.1.3.12: an FL node sleeps, and a beam for it wakes it. */
+ZTEST(zwave_mac, test_fl_beam)
+{
+	b_sleeps();
+	zassert_false(b_answers(), "B is awake");
+	zassert_false(b_answers_beam(NODE_NONE, HOME_ID_HASH), "woken by another node's beam");
+	zassert_false(b_answers_beam(NODE_B, HOME_ID_HASH ^ 1), "woken by another domain's beam");
+
+	c_log_len = 0;
+	zassert_true(b_answers_beam(NODE_B, HOME_ID_HASH));
+	zassert_equal(c_log[1].f.beam_info, BEAM_INFO_LONG);
+
+	/* The frame keeps it awake for 2 s more. */
+	k_msleep(FL_AWAKE_MS - MSEC_PER_SEC / 2);
+	zassert_true(b_answers());
+	k_msleep(FL_AWAKE_MS);
+	zassert_false(b_answers(), "B did not go back to sleep");
+
+	zassert_true(b_answers_beam(ZWAVE_NODE_ID_BROADCAST, NO_HOME_ID_HASH));
+}
+
+/** 5046 8.4.8: a sleeping FL node wakes to send, stays awake for 2 s, then sleeps again. */
+ZTEST(zwave_mac, test_fl_send)
+{
+	const struct zwave_mac_tx tx = {
+		.dst = NODE_A,
+		.seq = SEQ,
+		.ack_req = true,
+		.channel = EU_CH_R1_R2,
+		.rate = ZWAVE_RADIO_RATE_R2,
+	};
+
+	b_sleeps();
+	zassert_ok(zwave_mac_send(&mac_b, &tx));
+	k_msleep(FL_AWAKE_MS - MSEC_PER_SEC / 2);
+	zassert_true(b_answers());
+	k_msleep(FL_AWAKE_MS);
+	zassert_false(b_answers());
+
+	zwave_mac_allow_sleep(&mac_b, false);
+	k_msleep(FL_AWAKE_MS * 2);
+	zassert_true(b_answers(), "asleep though not allowed");
+}
+
+/** Stop the MACs, whose work must not outlive a test. */
+static void after(void *fixture)
+{
+	ARG_UNUSED(fixture);
+
+	(void)zwave_mac_stop(&mac_a);
+	(void)zwave_mac_stop(&mac_b);
+}
+
+ZTEST_SUITE(zwave_mac, NULL, NULL, before, after, NULL);

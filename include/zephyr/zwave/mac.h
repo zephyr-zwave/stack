@@ -130,6 +130,12 @@ struct zwave_mac_tx {
 	uint8_t payload_len;
 };
 
+/** Wake Up Interval of a 250 ms frequently listening (FL) node. */
+#define ZWAVE_MAC_FL_250MS 250
+
+/** Wake Up Interval of a 1000 ms FL node. */
+#define ZWAVE_MAC_FL_1000MS 1000
+
 struct zwave_mac;
 
 /**
@@ -159,6 +165,11 @@ struct zwave_mac {
 	atomic_t ack_wanted;
 	uint8_t ack_src;
 	uint8_t ack_seq;
+	uint16_t fl_interval_ms;
+	bool sleep_allowed;
+	bool asleep;
+	atomic_t awake_until;
+	struct k_work_delayable fl_work;
 	/** @endcond */
 };
 
@@ -206,6 +217,31 @@ int zwave_mac_set_address(struct zwave_mac *mac, uint32_t home_id, uint8_t node_
  * @param on Whether to accept every frame.
  */
 void zwave_mac_set_promiscuous(struct zwave_mac *mac, bool on);
+
+/**
+ * @brief Make this a frequently listening (FL) node; the MAC must be stopped.
+ *
+ * Sent frames then tell which beam wakes this node (G.9959 Table 8-14a).
+ *
+ * @param mac The MAC.
+ * @param interval_ms @ref ZWAVE_MAC_FL_250MS, @ref ZWAVE_MAC_FL_1000MS or 0 for an always
+ *		      listening node.
+ * @retval 0 Done.
+ * @retval -EINVAL Another interval.
+ * @retval -EBUSY Started.
+ */
+int zwave_mac_set_fl(struct zwave_mac *mac, uint16_t interval_ms);
+
+/**
+ * @brief Let an FL node turn its radio off between beam checks.
+ *
+ * It does so once nothing was sent or received for 2 s (5046 clause 8.4.8), and wakes up to
+ * send. Does nothing on an always listening node.
+ *
+ * @param mac The MAC.
+ * @param allow Whether to sleep; if false, a sleeping radio is turned on.
+ */
+void zwave_mac_allow_sleep(struct zwave_mac *mac, bool allow);
 
 /**
  * @brief Turn the receiver on (macRxOnWhenIdle TRUE).
