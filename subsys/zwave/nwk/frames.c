@@ -51,6 +51,10 @@
 #define NIF_PROTOCOL_VERSION  0x03
 /** NIF octet 2: Optional functionality. */
 #define NIF1_OPTIONAL         BIT(7)
+/** NIF octet 2: an FL node waking up every 1000 ms. */
+#define NIF1_SENSOR_1000MS    BIT(6)
+/** NIF octet 2: an FL node waking up every 250 ms. */
+#define NIF1_SENSOR_250MS     BIT(5)
 /** NIF octet 2: Routing End Node. */
 #define NIF1_ROUTING_END_NODE BIT(3)
 /** NIF octet 2: Specific Device. */
@@ -142,10 +146,16 @@ int zwave_nwk_nif_encode(const struct zwave_nwk_node_info *info, uint8_t *buf, s
 
 	buf[0] = ZWAVE_CC_PROTOCOL;
 	buf[1] = ZWAVE_CMD_NODE_INFO;
-	/* An AL routing end node supporting every classic data rate. */
-	buf[2] = NIF0_LISTENING | NIF0_ROUTING | NIF0_SPEED_9K6 | NIF0_SPEED_40K |
+	/* A routing end node supporting every classic data rate; only an AL one repeats. */
+	buf[2] = (info->fl_interval_ms == 0 ? NIF0_LISTENING | NIF0_ROUTING : 0) |
+		 NIF0_SPEED_9K6 | NIF0_SPEED_40K |
 		 FIELD_PREP(NIF0_PROTOCOL_VERSION, NIF_PROTOCOL_VERSION);
 	buf[3] = NIF1_OPTIONAL | NIF1_ROUTING_END_NODE | NIF1_SPECIFIC_DEVICE;
+	if (info->fl_interval_ms == ZWAVE_MAC_FL_1000MS) {
+		buf[3] |= NIF1_SENSOR_1000MS;
+	} else if (info->fl_interval_ms == ZWAVE_MAC_FL_250MS) {
+		buf[3] |= NIF1_SENSOR_250MS;
+	}
 	buf[4] = NIF2_SPEED_100K;
 	buf[5] = info->generic;
 	buf[6] = info->specific;

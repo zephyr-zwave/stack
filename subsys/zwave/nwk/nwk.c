@@ -4,7 +4,7 @@
 
 /**
  * @file
- * @brief Z-Wave network layer for an AL end node (5006 chapter 4).
+ * @brief Z-Wave network layer for an AL or FL end node (5006 chapter 4).
  *
  * Received frames are queued from the MAC's receive callback and handled in the network
  * layer's own thread, which may send and wait for MAC ACKs: those arrive through the radio's
@@ -335,6 +335,18 @@ static void smart_start_fn(struct k_work *work)
 	}
 }
 
+/**
+ * @brief Let an FL node sleep if nothing needs it awake; call after any of that changed.
+ *
+ * shortcut: a node in no network never sleeps, not even between SmartStart requests; do so if
+ * a node must wait for its inclusion on battery.
+ */
+static void update_sleep(struct zwave_nwk *nwk)
+{
+	zwave_mac_allow_sleep(&nwk->mac, nwk->node_id != ZWAVE_NODE_ID_UNINIT &&
+						 !nwk->learning && !nwk->keep_awake);
+}
+
 /** Leave learn mode and report @p event, if any. */
 static void learn_end(struct zwave_nwk *nwk, int event)
 {
@@ -344,6 +356,7 @@ static void learn_end(struct zwave_nwk *nwk, int event)
 	if (event >= 0 && nwk->cb->event != NULL) {
 		nwk->cb->event(nwk, event);
 	}
+	update_sleep(nwk);
 }
 
 /** Learn mode timer expired. */
@@ -365,6 +378,7 @@ static void set_address(struct zwave_nwk *nwk, uint32_t home_id, uint8_t node_id
 	nwk->node_id = node_id;
 	(void)zwave_mac_set_address(&nwk->mac, home_id, node_id);
 	k_mutex_unlock(&nwk->lock);
+	update_sleep(nwk);
 }
 
 /** Leave the network: NodeID 0, a random HomeID, no routes (5006 clause 4.5.5.1). */
@@ -657,14 +671,16 @@ static void handle_routed(struct zwave_nwk *nwk, const struct zwave_mac_frame *f
 
 	if (!h.reply) {
 		if (h.hops < h.repeaters) {
-			if (h.repeater[h.hops] == nwk->node_id) {
+			/* An FL node does not repeat (5006 clause 3.3.5.2). */
+			if (h.repeater[h.hops] == nwk->node_id && nwk->info->fl_interval_ms == 0) {
 				repeat(nwk, f, h.hops + 1);
 			}
 		} else if (h.hops == h.repeaters && f->dst == nwk->node_id) {
 			routed_ack(nwk, f, &h);
 			handle_dlpdu(nwk, f, &f->payload[hlen], f->payload_len - hlen);
 		}
-	} else if (h.hops < h.repeaters && h.repeater[h.hops] == nwk->node_id) {
+	} else if (h.hops < h.repeaters && h.repeater[h.hops] == nwk->node_id &&
+		   nwk->info->fl_interval_ms == 0) {
 		/* shortcut: repeater 0 does not ask the source for a MAC ACK. */
 		repeat(nwk, f, h.hops == 0 ? ZWAVE_NWK_HOPS_AT_SOURCE : h.hops - 1);
 	}
@@ -734,6 +750,8 @@ static void mac_rx(struct zwave_mac *mac, const struct zwave_mac_frame *f, void 
 int zwave_nwk_init(struct zwave_nwk *nwk, const struct device *radio,
 		   const struct zwave_nwk_node_info *info, const struct zwave_nwk_cb *cb)
 {
+	int ret;
+
 	if (atomic_cas(&workq_started, false, true)) {
 		const struct k_work_queue_config cfg = {.name = "zwave_nwk"};
 
@@ -752,7 +770,12 @@ int zwave_nwk_init(struct zwave_nwk *nwk, const struct device *radio,
 	k_work_init_delayable(&nwk->learn_timeout, learn_timeout_fn);
 	k_work_init_delayable(&nwk->smart_start_work, smart_start_fn);
 
-	return zwave_mac_init(&nwk->mac, radio, mac_rx, nwk);
+	ret = zwave_mac_init(&nwk->mac, radio, mac_rx, nwk);
+	if (ret != 0) {
+		return ret;
+	}
+
+	return zwave_mac_set_fl(&nwk->mac, info->fl_interval_ms);
 }
 
 int zwave_nwk_start(struct zwave_nwk *nwk, uint32_t home_id, uint8_t node_id)
@@ -782,6 +805,7 @@ int zwave_nwk_learn_mode(struct zwave_nwk *nwk, bool on)
 	nwk->learning = true;
 	nwk->learn_answered = false;
 	nwk->learn_included = false;
+	update_sleep(nwk);
 	zwave_mac_set_promiscuous(&nwk->mac, true);
 	k_work_schedule_for_queue(&nwk_workq, &nwk->learn_timeout,
 				  K_MSEC(CONFIG_ZWAVE_NWK_LEARN_TIMEOUT_MS));
@@ -957,6 +981,12 @@ void zwave_nwk_smart_start_stop(struct zwave_nwk *nwk)
 		nwk->learning = false;
 		leave_network(nwk);
 	}
+}
+
+void zwave_nwk_keep_awake(struct zwave_nwk *nwk, bool on)
+{
+	nwk->keep_awake = on;
+	update_sleep(nwk);
 }
 
 void zwave_nwk_set_nls(struct zwave_nwk *nwk, bool on)

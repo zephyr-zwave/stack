@@ -39,6 +39,12 @@
 #define SETTLE         K_MSEC(300)
 /** Most frames the controller records. */
 #define MAX_LOG        16
+/** HomeID hash of @ref HOME_ID: 0xFF ^ 0xC0 ^ 0xFF ^ 0xEE ^ 0x01 (G.9959 8.1.3.10). */
+#define HOME_ID_HASH   0x2F
+/** Long continuous beam, in ms (G.9959 8.1.3.12). */
+#define BEAM_LONG_MS   1100
+/** How long an FL node stays awake after communicating, with slack, in ms (5046 8.4.8). */
+#define FL_AWAKE_MS    2200
 /** Generic Device Class of the test nodes: Binary Switch. */
 #define GENERIC_SWITCH 0x10
 /** Specific Device Class: Power Switch. */
@@ -50,6 +56,15 @@ static const struct device *const radio_c = DEVICE_DT_GET(DT_NODELABEL(radio_c))
 
 /** Command Classes the end nodes advertise. */
 static const uint8_t ccs[] = {0x5e, 0x25, 0x86};
+
+/** An FL end node. */
+static const struct zwave_nwk_node_info fl_info = {
+	.generic = GENERIC_SWITCH,
+	.specific = SPECIFIC_POWER,
+	.cmd_classes = ccs,
+	.cmd_classes_len = sizeof(ccs),
+	.fl_interval_ms = ZWAVE_MAC_FL_1000MS,
+};
 
 /** What the end nodes advertise. */
 static const struct zwave_nwk_node_info info = {
@@ -494,4 +509,63 @@ ZTEST(zwave_nwk, test_return_route)
 	zassert_ok(send_result);
 }
 
-ZTEST_SUITE(zwave_nwk, NULL, NULL, before, NULL, NULL);
+/** Whether node B acknowledges a frame. */
+static bool b_answers(void)
+{
+	const uint8_t nop[] = {ZWAVE_CC_NO_OPERATION};
+
+	return ctl_send(NODE_B, nop, sizeof(nop), true) == 0;
+}
+
+/**
+ * 5006 3.3.5.2 and 5046 8.4.8: an FL node stays awake to be included and in learn mode,
+ * otherwise sleeps until a beam, and does not repeat.
+ */
+ZTEST(zwave_nwk, test_fl_node)
+{
+	const struct zwave_nwk_rhdr h = {.repeaters = 1, .repeater = {NODE_B}};
+	const uint8_t basic_set[] = {0x20, 0x01, 0x00};
+
+	zassert_ok(zwave_mac_stop(&nwk_b.mac));
+	zassert_ok(zwave_nwk_init(&nwk_b, radio_b, &fl_info, &cb));
+	zassert_ok(zwave_nwk_start(&nwk_b, 0, 0));
+	k_msleep(FL_AWAKE_MS);
+	include_b();
+	zassert_true(b_answers());
+
+	/* Awake, it still does not repeat. */
+	zwave_radio_sim_block(radio_a, radio_c, true);
+	ctl_send_routed(NODE_C, &h, basic_set, sizeof(basic_set));
+	k_sleep(SETTLE);
+	zassert_equal(app_c_count, 0, "an FL node repeated");
+	zwave_radio_sim_block(radio_a, radio_c, false);
+
+	k_msleep(FL_AWAKE_MS);
+	zassert_false(b_answers(), "awake");
+	zwave_radio_sim_beam(radio_c, NODE_B, HOME_ID_HASH, BEAM_LONG_MS);
+	k_msleep(BEAM_LONG_MS);
+	zassert_true(b_answers());
+
+	zwave_nwk_keep_awake(&nwk_b, true);
+	k_msleep(FL_AWAKE_MS);
+	zassert_true(b_answers(), "asleep though kept awake");
+	zwave_nwk_keep_awake(&nwk_b, false);
+	k_msleep(FL_AWAKE_MS);
+	zassert_false(b_answers());
+
+	zassert_ok(zwave_nwk_learn_mode(&nwk_b, true));
+	k_msleep(FL_AWAKE_MS);
+	zassert_true(b_answers(), "asleep in learn mode");
+	zassert_ok(zwave_nwk_learn_mode(&nwk_b, false));
+}
+
+/** Stop the end nodes, whose work must not outlive a test. */
+static void after(void *fixture)
+{
+	ARG_UNUSED(fixture);
+
+	(void)zwave_mac_stop(&nwk_b.mac);
+	(void)zwave_mac_stop(&nwk_c.mac);
+}
+
+ZTEST_SUITE(zwave_nwk, NULL, NULL, before, after, NULL);

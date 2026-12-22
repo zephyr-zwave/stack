@@ -100,11 +100,22 @@ ZTEST(zwave_nwk_frames, test_nif)
 		.cmd_classes = ccs,
 		.cmd_classes_len = sizeof(ccs),
 	};
-	static const uint8_t expected[] = {0x01, 0x01, 0xdb, 0x8c, 0x01,
-					   0x10, 0x01, 0x5e, 0x25, 0x86};
+	uint8_t expected[] = {0x01, 0x01, 0xdb, 0x8c, 0x01, 0x10, 0x01, 0x5e, 0x25, 0x86};
+	struct zwave_nwk_node_info fl = info;
 	uint8_t buf[64];
 
 	zassert_equal(zwave_nwk_nif_encode(&info, buf, sizeof(buf)), sizeof(expected));
+	zassert_mem_equal(buf, expected, sizeof(expected));
+
+	/* An FL node neither listens nor repeats, and says how often it wakes up. */
+	fl.fl_interval_ms = ZWAVE_MAC_FL_1000MS;
+	expected[2] = 0x1b;
+	expected[3] = 0xcc;
+	zassert_equal(zwave_nwk_nif_encode(&fl, buf, sizeof(buf)), sizeof(expected));
+	zassert_mem_equal(buf, expected, sizeof(expected));
+	fl.fl_interval_ms = ZWAVE_MAC_FL_250MS;
+	expected[3] = 0xac;
+	zassert_equal(zwave_nwk_nif_encode(&fl, buf, sizeof(buf)), sizeof(expected));
 	zassert_mem_equal(buf, expected, sizeof(expected));
 }
 

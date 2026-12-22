@@ -5,10 +5,11 @@ config ZWAVE_NWK
 	default y
 	depends on ZWAVE_MAC
 	help
-	  The classic Z-Wave network layer for an always listening end node:
-	  learn mode with classic inclusion and exclusion, neighbour
-	  discovery, return routes, repeating routed frames, and sending
-	  application frames directly or over return routes.
+	  The classic Z-Wave network layer for an always or frequently
+	  listening end node: learn mode with classic inclusion and
+	  exclusion, neighbour discovery, return routes, repeating routed
+	  frames, and sending application frames directly or over return
+	  routes.
 
 if ZWAVE_NWK
 

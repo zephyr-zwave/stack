@@ -7,9 +7,10 @@
  * @brief Z-Wave network layer, end node role.
  *
  * The classic Z-Wave network layer of the Z-Wave and Z-Wave Long Range Network Layer
- * Specification (5006), chapter 4, for an always listening (AL) end node: classic inclusion
- * and exclusion in learn mode, neighbour discovery, Node Information, return routes, repeating
- * Routed NPDUs and sending application frames directly or over return routes.
+ * Specification (5006), chapter 4, for an always listening (AL) or frequently listening (FL)
+ * end node: classic inclusion and exclusion in learn mode, neighbour discovery, Node
+ * Information, return routes, repeating Routed NPDUs (AL only) and sending application frames
+ * directly or over return routes.
  */
 
 #ifndef ZEPHYR_INCLUDE_ZWAVE_NWK_H_
@@ -50,6 +51,11 @@ struct zwave_nwk_node_info {
 	const uint8_t *cmd_classes;
 	/** Length of @ref cmd_classes, at most @ref ZWAVE_NWK_MAX_NIF_CCS. */
 	uint8_t cmd_classes_len;
+	/**
+	 * Wake Up Interval of an FL node, @ref ZWAVE_MAC_FL_250MS or @ref ZWAVE_MAC_FL_1000MS;
+	 * 0 for an AL node.
+	 */
+	uint16_t fl_interval_ms;
 };
 
 /** Network events. */
@@ -126,6 +132,7 @@ struct zwave_nwk {
 	const struct zwave_nwk_cb *cb;
 	uint32_t home_id;
 	uint8_t node_id;
+	bool keep_awake;
 	bool learning;
 	bool learn_answered;
 	bool learn_included;
@@ -273,6 +280,15 @@ void zwave_nwk_get_routes(struct zwave_nwk *nwk, struct zwave_nwk_routes *routes
  * @param routes The routes.
  */
 void zwave_nwk_set_routes(struct zwave_nwk *nwk, const struct zwave_nwk_routes *routes);
+
+/**
+ * @brief Keep an FL node awake, e.g. while it waits for a slow peer. It sleeps by itself
+ *	  otherwise, except in learn mode and in no network. Does nothing on an AL node.
+ *
+ * @param nwk The network layer.
+ * @param on Whether to keep it awake.
+ */
+void zwave_nwk_keep_awake(struct zwave_nwk *nwk, bool on);
 
 /**
  * @brief Enable or disable Network Layer Security (5046 clause 4.2.7): when enabled, the network
