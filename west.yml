@@ -10,13 +10,24 @@ manifest:
   remotes:
     - name: zephyrproject-rtos
       url-base: https://github.com/zephyrproject-rtos
+    - name: yagoor
+      url-base: git@github.com:Yagoor
 
   projects:
+    # Replaces the hal_silabs that Zephyr's manifest names: branch zgm230s adds the ZGM230S.
+    - name: hal_silabs
+      remote: yagoor
+      revision: a5f95b4fefd20ec4e8e3fda4c5982bfde008209b
+      path: modules/hal/silabs
+      groups:
+        - hal
     - name: zephyr
       remote: zephyrproject-rtos
       # Pinned, so that an upstream change shows up in its own PR.
       revision: 6543a95724734992ab2337b0827d181f6b800035
       import:
         name-allowlist:
-          - cmsis_6     # Cortex-M
-          - hal_silabs  # EFR32ZG23 HAL and the RAIL radio library
+          - cmsis_6        # Cortex-M
+          - mbedtls        # With tf-psa-crypto: PSA Crypto, for Security 2
+          - mcuboot        # Bootloader, for Firmware Update
+          - tf-psa-crypto
