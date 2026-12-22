@@ -84,6 +84,11 @@
 /** @ref ARR_DST_WAKE_UP of a 1000 ms FL node. */
 #define ARR_WAKE_UP_1000MS 2
 
+/** Length of an Assign Return Route Priority Command (5006 clause 4.3.2.31.1). */
+#define ARP_LEN   4
+/** Offset of Route Number in Assign Return Route Priority. */
+#define ARP_ROUTE 3
+
 /** Length of a Set NWI Mode Command (5006 Table 4.66). */
 #define NWI_LEN                 4
 /** Offset of Mode in Set NWI Mode. */
@@ -120,6 +125,8 @@ enum zwave_protocol_cmd {
 	ZWAVE_CMD_TRANSFER_PRESENTATION = 0x08,
 	/** Assign Return Route. */
 	ZWAVE_CMD_ASSIGN_RETURN_ROUTE = 0x0C,
+	/** Assign SUC Return Route. */
+	ZWAVE_CMD_ASSIGN_SUC_RETURN_ROUTE = 0x14,
 	/** Lost. */
 	ZWAVE_CMD_LOST = 0x16,
 	/** Accept Lost. */
@@ -130,6 +137,10 @@ enum zwave_protocol_cmd {
 	ZWAVE_CMD_SET_NWI_MODE = 0x22,
 	/** Exclude Request. */
 	ZWAVE_CMD_EXCLUDE_REQUEST = 0x23,
+	/** Assign Return Route Priority. */
+	ZWAVE_CMD_ASSIGN_RETURN_ROUTE_PRIORITY = 0x24,
+	/** Assign SUC Return Route Priority. */
+	ZWAVE_CMD_ASSIGN_SUC_RETURN_ROUTE_PRIORITY = 0x25,
 	/** SmartStart Included Node Information (5006 clause 4.3.2.33). */
 	ZWAVE_CMD_INCLUDED_NODE_INFO = 0x26,
 	/** SmartStart Prime (5006 clause 4.3.2.34). */

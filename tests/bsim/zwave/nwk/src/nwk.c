@@ -629,6 +629,108 @@ ZTEST(zwave_nwk, test_return_route)
 	zassert_ok(send_result);
 }
 
+/** The first frame at the controller from node C since @ref ctl_log_len was reset, or NULL. */
+static const struct logged *first_from_c(void)
+{
+	for (size_t i = 0; i < ctl_log_len; i++) {
+		if (ctl_log[i].f.src == NODE_C && ctl_log[i].f.payload_len != 0) {
+			return &ctl_log[i];
+		}
+	}
+
+	return NULL;
+}
+
+/**
+ * 5006 4.3.2.31, 4.3.2.32 and 4.5.1.2: an end node tries its priority route first, though the
+ * controller is in direct range; a Route Number not assigned changes nothing.
+ */
+ZTEST(zwave_nwk, test_priority_route)
+{
+	/* Routes 0, direct range, and 1, over node B. */
+	const uint8_t direct[] = {
+		ZWAVE_CC_PROTOCOL, ZWAVE_CMD_ASSIGN_SUC_RETURN_ROUTE, CTL, 0x00, 0, 0, 0, 0, 0x10};
+	const uint8_t over_b[] = {ZWAVE_CC_PROTOCOL,
+				  ZWAVE_CMD_ASSIGN_SUC_RETURN_ROUTE,
+				  CTL,
+				  0x11,
+				  NODE_B,
+				  0,
+				  0,
+				  0,
+				  0x10};
+	uint8_t priority[] = {ZWAVE_CC_PROTOCOL, ZWAVE_CMD_ASSIGN_SUC_RETURN_ROUTE_PRIORITY, CTL,
+			      2};
+	const struct zwave_nwk_rhdr ack = {
+		.r_ack = true, .reply = true, .repeaters = 1, .hops = 0, .repeater = {NODE_B}};
+	const struct logged *l;
+
+	include_b();
+	zassert_ok(ctl_send(NODE_C, direct, sizeof(direct), true));
+	zassert_ok(ctl_send(NODE_C, over_b, sizeof(over_b), true));
+	zassert_ok(ctl_send(NODE_C, priority, sizeof(priority), true));
+	k_sleep(SETTLE);
+
+	/* Route 2 was never assigned. */
+	send_start();
+	zassert_ok(k_thread_join(&send_thread, K_SECONDS(2)));
+	zassert_ok(send_result);
+	l = first_from_c();
+	zassert_not_null(l);
+	zassert_false(l->f.routed, "an undefined route became the priority route");
+
+	priority[3] = 1;
+	zassert_ok(ctl_send(NODE_C, priority, sizeof(priority), true));
+	k_sleep(SETTLE);
+	send_start();
+	l = NULL;
+	for (int i = 0; i < 20 && l == NULL; i++) {
+		k_sleep(K_MSEC(10));
+		l = first_from_c();
+	}
+	zassert_not_null(l);
+	zassert_true(l->f.routed, "the priority route was not tried first");
+	k_sleep(K_MSEC(50));
+	ctl_send_routed(NODE_C, &ack, NULL, 0);
+	zassert_ok(k_thread_join(&send_thread, K_SECONDS(2)));
+	zassert_ok(send_result);
+
+	/* The priority moves to route 0. */
+	priority[3] = 0;
+	zassert_ok(ctl_send(NODE_C, priority, sizeof(priority), true));
+	k_sleep(SETTLE);
+	send_start();
+	zassert_ok(k_thread_join(&send_thread, K_SECONDS(2)));
+	l = first_from_c();
+	zassert_not_null(l);
+	zassert_false(l->f.routed, "the old priority route is still first");
+}
+
+/** 5006 4.3.2.22.3: a Lost Command goes on to the SUC once that is known, else nowhere. */
+ZTEST(zwave_nwk, test_lost)
+{
+	const uint8_t arr[] = {
+		ZWAVE_CC_PROTOCOL, ZWAVE_CMD_ASSIGN_SUC_RETURN_ROUTE, CTL, 0x00, 0, 0, 0, 0, 0x10};
+	const uint8_t lost[] = {ZWAVE_CC_PROTOCOL, ZWAVE_CMD_LOST, NODE_B};
+	const struct logged *l;
+
+	include_b();
+	ctl_log_len = 0;
+	zassert_ok(zwave_nwk_send(&nwk_b, NODE_C, lost, sizeof(lost)));
+	k_sleep(SETTLE);
+	zassert_is_null(first_from_c(), "forwarded without a SUC");
+
+	zassert_ok(ctl_send(NODE_C, arr, sizeof(arr), true));
+	k_sleep(SETTLE);
+	ctl_log_len = 0;
+	zassert_ok(zwave_nwk_send(&nwk_b, NODE_C, lost, sizeof(lost)));
+	k_sleep(SETTLE);
+	l = first_from_c();
+	zassert_not_null(l, "not forwarded to the SUC");
+	zassert_equal(l->f.dst, CTL);
+	zassert_mem_equal(l->f.payload, lost, sizeof(lost));
+}
+
 /** A new Normal Explore Frame's header. */
 static const struct zwave_nwk_ehdr normal = {
 	.cmd = ZWAVE_NWK_EXPLORE_NORMAL,

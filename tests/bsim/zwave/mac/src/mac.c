@@ -94,6 +94,8 @@ struct logged {
 	int64_t time_ms;
 	/** Its decoded MHR; payload pointers are not kept. */
 	struct zwave_mac_frame f;
+	/** Received signal strength. */
+	int8_t rssi_dbm;
 };
 
 /** Frames seen by radio C, in order. */
@@ -142,7 +144,8 @@ static void c_rx(const struct device *dev, const struct zwave_radio_rx_frame *rx
 
 	zassert_ok(zwave_mac_decode(rx->psdu, rx->len, rx->rate, &f));
 	if (c_log_len < MAX_LOG) {
-		c_log[c_log_len++] = (struct logged){.time_ms = k_uptime_get(), .f = f};
+		c_log[c_log_len++] = (struct logged){
+			.time_ms = k_uptime_get(), .f = f, .rssi_dbm = rx->rssi_dbm};
 	}
 	if (f.src != NODE_A || !f.ack_req || f.dst != NODE_NONE || c_mode == C_SILENT) {
 		return;
@@ -236,6 +239,38 @@ ZTEST(zwave_mac, test_ack)
 	zassert_equal(c_log[1].f.dst, NODE_A);
 	zassert_equal(c_log[1].f.seq, SEQ);
 	zassert_false(c_log[1].f.ack_req);
+}
+
+/** Result of @ref send_work_fn. */
+static int send_work_ret;
+
+/** Send from B, the radio of this device. */
+static void send_work_fn(struct k_work *work)
+{
+	const struct zwave_mac_tx tx = {
+		.dst = NODE_A,
+		.ack_req = true,
+		.channel = EU_CH_R1_R2,
+		.rate = ZWAVE_RADIO_RATE_R2,
+		.seq = SEQ,
+	};
+
+	ARG_UNUSED(work);
+
+	send_work_ret = zwave_mac_send(&mac_b, &tx);
+}
+
+/** An application may send from the system work queue: the ACK does not need it. */
+ZTEST(zwave_mac, test_ack_in_work)
+{
+	static K_WORK_DEFINE(send_work, send_work_fn);
+	struct k_work_sync sync;
+
+	k_work_submit(&send_work);
+	k_work_flush(&send_work, &sync);
+	k_sleep(SETTLE);
+	zassert_ok(send_work_ret);
+	zassert_equal(c_log_len, 2, "data and ACK, got %zu frames", c_log_len);
 }
 
 /** 5011 3.14: without ACK Req no ACK follows, and the send succeeds at once. */
@@ -356,6 +391,44 @@ ZTEST(zwave_mac, test_low_power)
 	zassert_equal(c_log_len, 2);
 	zassert_true(c_log[0].f.low_power);
 	zassert_true(c_log[1].f.low_power);
+}
+
+/** 5012 3.38: NOP Power sets how far the power of its ACK is reduced. */
+ZTEST(zwave_mac, test_nop_power)
+{
+	static const struct {
+		uint8_t payload[4];
+		uint8_t len;
+		uint8_t damping_db;
+	} cases[] = {
+		{{0x01, 0x18, 0x00, 0x00}, 4, 0},  {{0x01, 0x18, 0x00, 0x06}, 4, 6},
+		{{0x01, 0x18, 0x00, 0x0E}, 4, 14}, {{0x01, 0x18, 0x00, 0x0F}, 4, 0},
+		{{0x01, 0x18, 0x60}, 3, 6},        {{0x01, 0x18, 0x20}, 3, 14},
+		{{0x01, 0x18, 0x55}, 3, 0},        {{0x01, 0x02, 0x00, 0x06}, 4, 0},
+	};
+
+	ARRAY_FOR_EACH(cases, i) {
+		c_log_len = 0;
+		zassert_ok(send_a((struct zwave_mac_tx){.dst = NODE_B,
+							.ack_req = true,
+							.payload = cases[i].payload,
+							.payload_len = cases[i].len}));
+		zassert_equal(c_log_len, 2);
+		/* C hears both nodes over the same attenuation. */
+		zassert_equal(c_log[0].rssi_dbm - c_log[1].rssi_dbm, cases[i].damping_db,
+			      "case %zu: data %d dBm, ACK %d dBm", i, c_log[0].rssi_dbm,
+			      c_log[1].rssi_dbm);
+	}
+}
+
+/** The sender's own reduction applies to that frame only. */
+ZTEST(zwave_mac, test_damping)
+{
+	zassert_ok(send_a((struct zwave_mac_tx){.dst = NODE_B, .ack_req = true, .damping_db = 9}));
+	zassert_ok(send_a((struct zwave_mac_tx){.dst = NODE_B, .ack_req = true}));
+	zassert_equal(c_log_len, 4);
+	zassert_equal(c_log[1].rssi_dbm - c_log[0].rssi_dbm, 9);
+	zassert_equal(c_log[1].rssi_dbm, c_log[2].rssi_dbm);
 }
 
 /** MD-DATA.confirm statuses of G.9959 8.1.2.1.1 for bad requests. */

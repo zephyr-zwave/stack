@@ -111,6 +111,8 @@ struct zwave_mac_tx {
 	bool ack_req;
 	/** Transmit at low power and mark the frame so (TxOptions 0x04). */
 	bool low_power;
+	/** Transmit this many dB below the usual power. */
+	uint8_t damping_db;
 	/** Set the Routed subfield; the routing header is part of @ref payload. */
 	bool routed;
 	/** Set the Speed modified subfield. */

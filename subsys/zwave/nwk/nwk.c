@@ -25,6 +25,9 @@
 
 LOG_MODULE_REGISTER(zwave_nwk, CONFIG_ZWAVE_NWK_LOG_LEVEL);
 
+/** The No Operation Command Class, the whole frame (5006 clause 4.3.1). */
+#define NOP_CC 0x00
+
 /** Extended Header Type of the Destination Wake Up extension (5006 clause 4.2.2.2.1). */
 #define EXT_DST_WAKE_UP    0
 /** Destination Wake Up: a 1000 ms FL node. */
@@ -145,6 +148,28 @@ static enum zwave_radio_rate rate_to(struct zwave_nwk *nwk, uint8_t node)
 	}
 
 	return DEFAULT_RATE;
+}
+
+int zwave_nwk_send_test(struct zwave_nwk *nwk, uint8_t dst, uint8_t damping_db)
+{
+	static const uint8_t nop[] = {NOP_CC};
+	const enum zwave_radio_rate rate = rate_to(nwk, dst);
+	const struct zwave_mac_tx tx = {
+		.dst = dst,
+		.seq = next_seq(nwk),
+		.ack_req = true,
+		.damping_db = damping_db,
+		.channel = channel_for(nwk, rate),
+		.rate = rate,
+		.payload = nop,
+		.payload_len = sizeof(nop),
+	};
+
+	if (dst == ZWAVE_NODE_ID_UNINIT || dst > ZWAVE_NODE_ID_MAX) {
+		return -EINVAL;
+	}
+
+	return zwave_mac_send(&nwk->mac, &tx);
 }
 
 /** Answer a network command: S2 encrypted if it came so (5046 clause 4.2.7), else in the clear. */
@@ -512,7 +537,7 @@ static void get_nodes_in_range(struct zwave_nwk *nwk, uint8_t src, const uint8_t
 	}
 }
 
-/** Store an Assign Return Route (5006 clause 4.3.2.12.3). */
+/** Store an Assign (SUC) Return Route (5006 clauses 4.3.2.12.3 and 4.3.2.20.3). */
 static void assign_return_route(struct zwave_nwk *nwk, const uint8_t *p, uint8_t len)
 {
 	uint8_t dst;
@@ -552,6 +577,10 @@ static void assign_return_route(struct zwave_nwk *nwk, const uint8_t *p, uint8_t
 	}
 	nwk->route_dst[slot] = dst;
 	nwk->routes[slot][number].hops = hops;
+	nwk->routes[slot][number].flags |= ZWAVE_NWK_ROUTE_DEFINED;
+	if (p[DL_CMD] == ZWAVE_CMD_ASSIGN_SUC_RETURN_ROUTE) {
+		nwk->routes[slot][number].flags |= ZWAVE_NWK_ROUTE_SUC;
+	}
 	switch (FIELD_GET(ARR_DST_WAKE_UP, p[ARR_DST_INFO])) {
 	case ARR_WAKE_UP_250MS:
 		nwk->routes[slot][number].wake_up_ms = ZWAVE_MAC_FL_250MS;
@@ -568,6 +597,67 @@ static void assign_return_route(struct zwave_nwk *nwk, const uint8_t *p, uint8_t
 
 	if (nwk->cb->event != NULL) {
 		nwk->cb->event(nwk, ZWAVE_NWK_EVT_ROUTES_CHANGED);
+	}
+}
+
+/** Handle an Assign (SUC) Return Route Priority (5006 clauses 4.3.2.31.3 and 4.3.2.32.3). */
+static void assign_priority_route(struct zwave_nwk *nwk, const uint8_t *p, uint8_t len)
+{
+	bool changed = false;
+
+	if (len < ARP_LEN || p[ARR_DST] == ZWAVE_NODE_ID_UNINIT ||
+	    p[ARP_ROUTE] >= CONFIG_ZWAVE_NWK_RETURN_ROUTES) {
+		return;
+	}
+	k_mutex_lock(&nwk->lock, K_FOREVER);
+	for (int i = 0; i < CONFIG_ZWAVE_NWK_RETURN_ROUTE_DESTS; i++) {
+		struct zwave_nwk_route *routes = nwk->routes[i];
+
+		if (nwk->route_dst[i] != p[ARR_DST] ||
+		    (routes[p[ARP_ROUTE]].flags & ZWAVE_NWK_ROUTE_DEFINED) == 0) {
+			continue;
+		}
+		for (int r = 0; r < CONFIG_ZWAVE_NWK_RETURN_ROUTES; r++) {
+			WRITE_BIT(routes[r].flags, LOG2(ZWAVE_NWK_ROUTE_PRIORITY),
+				  r == p[ARP_ROUTE]);
+		}
+		if (p[DL_CMD] == ZWAVE_CMD_ASSIGN_SUC_RETURN_ROUTE_PRIORITY) {
+			routes[p[ARP_ROUTE]].flags |= ZWAVE_NWK_ROUTE_SUC;
+		}
+		changed = true;
+	}
+	k_mutex_unlock(&nwk->lock);
+
+	if (changed && nwk->cb->event != NULL) {
+		nwk->cb->event(nwk, ZWAVE_NWK_EVT_ROUTES_CHANGED);
+	}
+}
+
+/** The SUC, as learned from its return routes (5006 clause 4.5.9.5), or 0. */
+static uint8_t suc_node_id(struct zwave_nwk *nwk)
+{
+	uint8_t suc = ZWAVE_NODE_ID_UNINIT;
+
+	k_mutex_lock(&nwk->lock, K_FOREVER);
+	for (int i = 0; i < CONFIG_ZWAVE_NWK_RETURN_ROUTE_DESTS; i++) {
+		for (int r = 0; r < CONFIG_ZWAVE_NWK_RETURN_ROUTES; r++) {
+			if ((nwk->routes[i][r].flags & ZWAVE_NWK_ROUTE_SUC) != 0) {
+				suc = nwk->route_dst[i];
+			}
+		}
+	}
+	k_mutex_unlock(&nwk->lock);
+
+	return suc;
+}
+
+/** Pass a lost node's call for help on to the SUC (5006 clause 4.3.2.22.3). */
+static void forward_lost(struct zwave_nwk *nwk, uint8_t src, const uint8_t *p, uint8_t len)
+{
+	uint8_t suc = suc_node_id(nwk);
+
+	if (suc != ZWAVE_NODE_ID_UNINIT && suc != src) {
+		(void)zwave_nwk_send(nwk, suc, p, len);
 	}
 }
 
@@ -668,8 +758,20 @@ static void handle_dlpdu(struct zwave_nwk *nwk, const struct zwave_mac_frame *f,
 		}
 		break;
 	case ZWAVE_CMD_ASSIGN_RETURN_ROUTE:
+	case ZWAVE_CMD_ASSIGN_SUC_RETURN_ROUTE:
 		if (!group) {
 			assign_return_route(nwk, p, len);
+		}
+		break;
+	case ZWAVE_CMD_ASSIGN_RETURN_ROUTE_PRIORITY:
+	case ZWAVE_CMD_ASSIGN_SUC_RETURN_ROUTE_PRIORITY:
+		if (!group && nwk->ctl == NULL) {
+			assign_priority_route(nwk, p, len);
+		}
+		break;
+	case ZWAVE_CMD_LOST:
+		if (!group && nwk->ctl == NULL && f->home_id == nwk->home_id && len > DL_PARAM) {
+			forward_lost(nwk, f->src, p, len);
 		}
 		break;
 	case ZWAVE_CMD_SET_NWI_MODE:
@@ -687,7 +789,6 @@ static void handle_dlpdu(struct zwave_nwk *nwk, const struct zwave_mac_frame *f,
 		break;
 	default:
 		/* NOP Power and the rest need nothing beyond the MAC ACK. */
-		/* shortcut: NOP Power's Tx Power Dampening is not applied to the MAC ACK. */
 		break;
 	}
 }
@@ -1428,8 +1529,9 @@ static uint8_t add_route(struct zwave_nwk_route *list, uint8_t count,
 }
 
 /**
- * @brief The routes to try towards @p dst, in order (5006 clause 4.5.1.3): the last one that
- *	  worked, direct range, then the calculated ones on a controller or the return routes.
+ * @brief The routes to try towards @p dst, in order (5006 clause 4.5.1.3): the priority route
+ *	  of an end node, the last one that worked, direct range, then the calculated ones on a
+ *	  controller or the return routes.
  *
  * @param nwk The network layer.
  * @param dst Destination NodeID.
@@ -1446,20 +1548,23 @@ static uint8_t candidates(struct zwave_nwk *nwk, uint8_t dst,
 
 	*wake_up_ms = 0;
 	k_mutex_lock(&nwk->lock, K_FOREVER);
+	for (int i = 0; i < CONFIG_ZWAVE_NWK_RETURN_ROUTE_DESTS && nwk->ctl == NULL; i++) {
+		for (int r = 0; r < CONFIG_ZWAVE_NWK_RETURN_ROUTES; r++) {
+			if (nwk->route_dst[i] == dst) {
+				found[n_found++] = nwk->routes[i][r];
+				*wake_up_ms = MAX(*wake_up_ms, nwk->routes[i][r].wake_up_ms);
+				if ((nwk->routes[i][r].flags & ZWAVE_NWK_ROUTE_PRIORITY) != 0) {
+					n = add_route(list, n, &nwk->routes[i][r]);
+				}
+			}
+		}
+	}
 	for (int i = 0; i < ARRAY_SIZE(nwk->last_route); i++) {
 		if (nwk->last_route_dst[i] == dst) {
 			n = add_route(list, n, &nwk->last_route[i]);
 		}
 	}
 	n = add_route(list, n, &(const struct zwave_nwk_route){0});
-	for (int i = 0; i < CONFIG_ZWAVE_NWK_RETURN_ROUTE_DESTS && nwk->ctl == NULL; i++) {
-		for (int r = 0; r < CONFIG_ZWAVE_NWK_RETURN_ROUTES; r++) {
-			if (nwk->route_dst[i] == dst) {
-				found[n_found++] = nwk->routes[i][r];
-				*wake_up_ms = MAX(*wake_up_ms, nwk->routes[i][r].wake_up_ms);
-			}
-		}
-	}
 	k_mutex_unlock(&nwk->lock);
 
 	if (IS_ENABLED(CONFIG_ZWAVE_NWK_CONTROLLER) && nwk->ctl != NULL) {

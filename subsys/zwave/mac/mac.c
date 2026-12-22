@@ -43,6 +43,15 @@ LOG_MODULE_REGISTER(zwave_mac, CONFIG_ZWAVE_MAC_LOG_LEVEL);
 /** Sequence number a legacy node may put in any ACK (G.9959 clause 8.1.3.3.7). */
 #define SEQ_LEGACY_ACK 0x0
 
+/** NOP Power, which the MAC looks for to choose the power of the ACK: command class... */
+#define PROTOCOL_CC       0x01
+/** ...and command. */
+#define NOP_POWER         0x18
+/** Offset of its Tx Power Register octet. */
+#define NOP_POWER_REG     2
+/** Offset of its Tx Power Dampening octet, which older nodes leave out. */
+#define NOP_POWER_DAMPING 3
+
 /** How long an FL node stays awake after communicating, in ms (5046 clause 8.4.8). */
 #define FL_AWAKE_MS 2000
 
@@ -112,11 +121,12 @@ static k_timeout_t backoff(void)
 		      sys_rand32_get() % (MAX_RETRANSMIT_DELAY_MS - MIN_RETRANSMIT_DELAY_MS - 1));
 }
 
-/** Set the transmit power, if it is another one. */
-static void set_power(struct zwave_mac *mac, bool low_power)
+/** Set the transmit power to @p damping_db below the normal or low one, if it is another. */
+static void set_power(struct zwave_mac *mac, bool low_power, uint8_t damping_db)
 {
-	int8_t dbm = low_power ? CONFIG_ZWAVE_MAC_TX_POWER_LOW_DBM
-			       : CONFIG_ZWAVE_MAC_TX_POWER_NORMAL_DBM;
+	int8_t dbm = (low_power ? CONFIG_ZWAVE_MAC_TX_POWER_LOW_DBM
+				: CONFIG_ZWAVE_MAC_TX_POWER_NORMAL_DBM) -
+		     damping_db;
 
 	if (dbm != mac->tx_power_dbm && zwave_radio_set_tx_power(mac->radio, dbm) == 0) {
 		mac->tx_power_dbm = dbm;
@@ -132,13 +142,15 @@ static void set_power(struct zwave_mac *mac, bool low_power)
  * @param psdu The PSDU without FCS.
  * @param len Its length.
  * @param low_power Whether to use aMacTxPhyPowerLevelLow.
+ * @param damping_db How far below that power to stay.
  * @param flags Radio transmit flags.
  * @return The result of @ref zwave_radio_tx.
  */
 static int radio_tx(struct zwave_mac *mac, uint8_t channel, enum zwave_radio_rate rate,
-		    const uint8_t *psdu, uint8_t len, bool low_power, uint32_t flags)
+		    const uint8_t *psdu, uint8_t len, bool low_power, uint8_t damping_db,
+		    uint32_t flags)
 {
-	set_power(mac, low_power);
+	set_power(mac, low_power, damping_db);
 
 	return zwave_radio_tx(mac->radio, channel, rate, psdu, len, flags);
 }
@@ -167,6 +179,38 @@ static void stay_awake(struct zwave_mac *mac)
 }
 
 /**
+ * @brief How far to reduce the power of the ACK to a frame.
+ *
+ * NOP Power asks for it (5006 clause 4.3.2.24): in its Tx Power Dampening, or when that is
+ * missing in its older Tx Power Register octet.
+ *
+ * @param rx The received MPDU.
+ * @return Reduction in dB, 0 for every other frame and for reserved values.
+ */
+static uint8_t ack_damping(const struct zwave_mac_frame *rx)
+{
+	/** Tx Power Register values for 0, 1, 2... dB (5006 Table 4.60). */
+	static const uint8_t reg[] = {0xF0, 0xC8, 0xA7, 0x91, 0x77, 0x67, 0x60, 0x46,
+				      0x38, 0x35, 0x32, 0x30, 0x24, 0x22, 0x20};
+	const uint8_t *p = rx->payload;
+
+	if (rx->routed || rx->payload_len < NOP_POWER_REG + 1 || p[0] != PROTOCOL_CC ||
+	    p[1] != NOP_POWER) {
+		return 0;
+	}
+	if (rx->payload_len > NOP_POWER_DAMPING) {
+		return p[NOP_POWER_DAMPING] < ARRAY_SIZE(reg) ? p[NOP_POWER_DAMPING] : 0;
+	}
+	for (uint8_t db = 0; db < ARRAY_SIZE(reg); db++) {
+		if (reg[db] == p[NOP_POWER_REG]) {
+			return db;
+		}
+	}
+
+	return 0;
+}
+
+/**
  * @brief Acknowledge a singlecast MPDU (G.9959 clause 8.1.5.1.4.2).
  *
  * The radio leaves at least aPhyTurnaroundTimeRXTX between receiving and transmitting.
@@ -189,7 +233,7 @@ static void send_ack(struct zwave_mac *mac, const struct zwave_mac_frame *rx)
 	int len = zwave_mac_encode(&ack, rx->rate, buf, sizeof(buf));
 	int ret;
 
-	ret = radio_tx(mac, rx->channel, rx->rate, buf, len, rx->low_power, 0);
+	ret = radio_tx(mac, rx->channel, rx->rate, buf, len, rx->low_power, ack_damping(rx), 0);
 	if (ret != 0) {
 		LOG_WRN("ACK to %u failed: %d", rx->src, ret);
 	}
@@ -491,9 +535,9 @@ static int tx_with_cca(struct zwave_mac *mac, const struct zwave_mac_tx *tx, con
 	while (true) {
 		if (psdu != NULL) {
 			ret = radio_tx(mac, tx->channel, tx->rate, psdu, len, tx->low_power,
-				       ZWAVE_RADIO_TX_CCA);
+				       tx->damping_db, ZWAVE_RADIO_TX_CCA);
 		} else {
-			set_power(mac, tx->low_power);
+			set_power(mac, tx->low_power, tx->damping_db);
 			ret = zwave_radio_tx_beam(mac->radio, beam,
 						  tx->wake_up_ms == ZWAVE_MAC_FL_250MS
 							  ? BEAM_SHORT_MS

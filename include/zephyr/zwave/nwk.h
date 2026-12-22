@@ -145,12 +145,21 @@ struct zwave_nwk_cb {
 	int (*secure_send)(struct zwave_nwk *nwk, uint8_t dst, const uint8_t *data, uint8_t len);
 };
 
+/** A controller assigned this return route; it may be direct range. */
+#define ZWAVE_NWK_ROUTE_DEFINED  BIT(0)
+/** The priority route: always tried first (5006 clause 4.5.1.2). */
+#define ZWAVE_NWK_ROUTE_PRIORITY BIT(1)
+/** The destination is the SUC (5006 clause 4.5.9.5). */
+#define ZWAVE_NWK_ROUTE_SUC      BIT(2)
+
 /** A return route (5006 clause 4.3.2.12). */
 struct zwave_nwk_route {
 	/** Number of repeaters; 0 means direct range. */
 	uint8_t hops;
 	/** Repeater NodeIDs. */
 	uint8_t repeaters[ZWAVE_NWK_MAX_REPEATERS];
+	/** Of a return route: ZWAVE_NWK_ROUTE_* flags; otherwise not used. */
+	uint8_t flags;
 	/**
 	 * Wake Up Interval of an FL destination, @ref ZWAVE_MAC_FL_250MS or
 	 * @ref ZWAVE_MAC_FL_1000MS, or 0. Of the destination, so the same in all its routes.
@@ -318,6 +327,18 @@ void zwave_nwk_smart_start_stop(struct zwave_nwk *nwk);
  * @retval -EINVAL Bad destination or length.
  */
 int zwave_nwk_send(struct zwave_nwk *nwk, uint8_t dst, const uint8_t *data, uint8_t len);
+
+/**
+ * @brief Send a No Operation frame to a node in direct range at reduced power.
+ *
+ * @param nwk The network layer; started and included.
+ * @param dst Destination NodeID.
+ * @param damping_db How many dB below the usual power to send.
+ * @retval 0 Acknowledged.
+ * @retval -EINVAL Not the NodeID of a single node.
+ * @retval other The result of @ref zwave_mac_send.
+ */
+int zwave_nwk_send_test(struct zwave_nwk *nwk, uint8_t dst, uint8_t damping_db);
 
 /**
  * @brief HomeID of the node.
