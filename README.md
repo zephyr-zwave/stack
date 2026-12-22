@@ -47,7 +47,7 @@ Labs' Serial API controller driven by zwave-js 15.34.1.
 | Specification | Area | Status | Notes |
 |---------------|------|--------|-------|
 | ITU-T G.9959 clause 7, 5005, 5013 | PHY and frequency plans | Partial | Radio driver API and EFR32 (RAIL) driver, which also runs in simulation, on models of RAIL; R1, R2 and R3; the frequency plans of all 10 regions are in the drivers, only EU is tested on hardware. The 5013 test cases were not run as such. |
-| ITU-T G.9959 clause 8, 5004, 5011 | MAC | Partial | Singlecast, multicast, broadcast, ACK, retransmission, LBT and random backoff, HomeID filtering, Explore MPDUs (sending), channel configurations 1 and 2. Beams, 1000 ms and 250 ms: receiving (FLiRS nodes), and sending (1000 ms on hardware, 250 ms in simulation only). Missing: channel configuration 3 (JP, KR); CCA finding the channel busy is untested. Sim tests follow 5011. |
+| ITU-T G.9959 clause 8, 5004, 5011 | MAC | Partial | Singlecast, multicast, broadcast, ACK, retransmission, LBT and random backoff, HomeID filtering, Explore MPDUs, channel configurations 1 and 2. Beams, 1000 ms and 250 ms: receiving (FLiRS nodes), and sending (1000 ms on hardware, 250 ms in simulation only). Missing: channel configuration 3 (JP, KR); CCA finding the channel busy is untested. Sim tests follow 5011. |
 | ITU-T G.9959 clause 10 | SAR (Transport Service) | Yes | As the Transport Service Command Class, below. |
 | 5006 chapter 4, 5012 | Classic network layer | Partial | End nodes, and a controller that adds nodes and routes to them; see the network layer table. The 5012 test cases were not run as such. |
 | 5006 chapter 6, 5009, 5007, 5008, 5010 | Z-Wave Long Range | No | |
@@ -67,14 +67,14 @@ exclusion and waking a sleeping node; routing is tested in simulation only.
 |---------|----------|------------|
 | Classic inclusion and exclusion | Yes (learn mode) | Yes, in direct range, also excluding nodes of other networks; no learn mode |
 | SmartStart inclusion, Included Node Information | Yes | No |
-| Network Wide Inclusion and Exclusion, Set NWI Mode, Exclude Request | No | No |
+| Network Wide Inclusion and Exclusion, Set NWI Mode, Exclude Request | Yes: joins and leaves over repeaters, and repeats for others; simulation only | No |
 | Node Information, Request Node Information | Yes | Yes |
 | Neighbour discovery: Find and Get Nodes in Range, NOP Power, Range Info, Command Complete | Yes, without NOP Power dampening | Yes, at inclusion and on request, for always listening and FLiRS nodes; bad links are not measured |
 | Return routes: Assign Return Route | Yes | Yes; deleting them assigns empty ones, as 5006 describes no other way |
 | Priority and SUC return routes | No | No |
 | Routed frames: sending, repeating, Routed ACK | Yes | Yes: the last working route, direct range, then the shortest ones over the known neighbours |
 | Routed Error, silent ACK | Yes | Yes |
-| Explore frames | Inclusion Request sending only; no Normal or Search Result frames, no repeating, no route discovery | No |
+| Explore frames | Yes: Normal, Inclusion Request and Search Result, repeating, and finding a route when all others fail; simulation only. FLiRS nodes do not repeat | Repeats and answers them; takes no Inclusion Request |
 | Lost, Accept Lost | No | No |
 | Network Layer Security (covered commands only S2 encrypted) | Yes | No |
 | Keeping HomeID, NodeID and return routes across reboots | Yes | HomeID, node list and neighbours |

@@ -8,9 +8,9 @@
  *
  * The classic Z-Wave network layer of the Z-Wave and Z-Wave Long Range Network Layer
  * Specification (5006), chapter 4, for an always listening (AL) or frequently listening (FL)
- * end node: classic inclusion and exclusion in learn mode, neighbour discovery, Node
- * Information, return routes, repeating Routed NPDUs (AL only) and sending application frames
- * directly or over return routes.
+ * end node: classic and network wide inclusion and exclusion in learn mode, neighbour discovery,
+ * Node Information, return routes, repeating Routed and Explore NPDUs (AL only) and sending
+ * application frames directly, over return routes or in an Explore Frame that finds a new route.
  */
 
 #ifndef ZEPHYR_INCLUDE_ZWAVE_NWK_H_
@@ -112,6 +112,26 @@ struct zwave_nwk_rx_item {
 struct zwave_nwk;
 struct zwave_ctl;
 
+/** @cond INTERNAL_HIDDEN */
+/** Explore Frames remembered to tell a copy from a new one. */
+#define ZWAVE_NWK_EXPLORE_SEEN 4
+
+/** An Explore Frame seen before. */
+struct zwave_nwk_explore_id {
+	uint32_t home_id;
+	uint8_t src;
+	uint8_t seq;
+	int64_t time;
+};
+
+/** An Explore Frame that waits to be repeated. */
+struct zwave_nwk_explore_repeat {
+	struct zwave_nwk *nwk;
+	struct k_work_delayable work;
+	struct zwave_nwk_rx_item item;
+};
+/** @endcond */
+
 /** Callbacks into the application, called in the network layer's thread. */
 struct zwave_nwk_cb {
 	/** An application frame (Command Class 0x20 and up) arrived. */
@@ -168,6 +188,15 @@ struct zwave_nwk {
 	bool nls;
 	bool rx_secure;
 	struct k_work_delayable learn_timeout;
+	struct k_work_delayable learn_wide_work;
+	bool nwi;
+	struct k_work_delayable nwi_timeout;
+	struct zwave_nwk_explore_id explore_seen[ZWAVE_NWK_EXPLORE_SEEN];
+	uint8_t explore_seen_next;
+	struct zwave_nwk_explore_repeat explore_repeat[CONFIG_ZWAVE_NWK_EXPLORE_REPEATS];
+	atomic_t explore_wanted;
+	uint8_t explore_seq;
+	struct zwave_nwk_route explore_route;
 	uint8_t mac_seq;
 	uint8_t complete_seq;
 	uint8_t range_mask[ZWAVE_NWK_NODE_MASK_SIZE];
@@ -189,6 +218,7 @@ struct zwave_nwk {
 	struct k_mutex routed_lock;
 	struct k_mutex hop_lock;
 	struct {
+		uint32_t home_id;
 		uint8_t src;
 		uint8_t dst;
 		uint8_t seq;
@@ -232,11 +262,12 @@ int zwave_nwk_init(struct zwave_nwk *nwk, const struct device *radio,
 int zwave_nwk_start(struct zwave_nwk *nwk, uint32_t home_id, uint8_t node_id);
 
 /**
- * @brief Enter or leave classic learn mode (5006 clauses 4.5.4.1 and 4.5.5.1).
+ * @brief Enter or leave learn mode (5006 clauses 4.5.4.1, 4.5.4.2, 4.5.5.1 and 4.5.5.3).
  *
  * A node in no network asks to be included, a node in a network to be excluded. The node
  * broadcasts its Node Information Frame and answers Transfer Presentation Commands with the
- * matching intent. Learn mode ends on inclusion or exclusion, or after
+ * matching intent. When direct range gets it nowhere it also asks through the repeaters: network
+ * wide, in Explore Frames. Learn mode ends on inclusion or exclusion, or after
  * CONFIG_ZWAVE_NWK_LEARN_TIMEOUT_MS.
  *
  * @param nwk The network layer; started.
@@ -272,7 +303,8 @@ void zwave_nwk_smart_start_stop(struct zwave_nwk *nwk);
  * @brief Send an application frame to a node and wait for its acknowledgement.
  *
  * Tries the route that last worked, direct range, then the return routes assigned for @p dst,
- * or on a controller the routes it calculates (5006 clause 4.5.1.3). An FL destination is woken
+ * or on a controller the routes it calculates, and at last an Explore Frame, which finds a new
+ * route if there is one (5006 clause 4.5.1.3). An FL destination is woken
  * with a beam when it does not answer: one that this node knows as such, as a controller or from
  * an Assign Return Route Command. That takes up to seconds.
  *

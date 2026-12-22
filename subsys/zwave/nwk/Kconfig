@@ -6,10 +6,11 @@ config ZWAVE_NWK
 	depends on ZWAVE_MAC
 	help
 	  The classic Z-Wave network layer for an always or frequently
-	  listening end node: learn mode with classic inclusion and
-	  exclusion, neighbour discovery, return routes, repeating routed
-	  frames, waking frequently listening nodes, and sending application
-	  frames directly or over return routes.
+	  listening end node: learn mode with classic and network wide
+	  inclusion and exclusion, neighbour discovery, return routes,
+	  repeating routed and explore frames, waking frequently listening
+	  nodes, and sending application frames directly, over return routes
+	  or, when those fail, in an explore frame.
 
 if ZWAVE_NWK
 
@@ -30,7 +31,8 @@ config ZWAVE_NWK_LEARN_TIMEOUT_MS
 	int "Learn mode duration, in ms"
 	default 20000
 	help
-	  At least nwkLearnModeMinDuration (2 s, 5006 Table 4.73).
+	  At least nwkLearnModeNetworkWideMinDuration (5006 Table 4.73) after
+	  the 2 s that direct range is given.
 
 config ZWAVE_NWK_ROUTED_ACK_TIMEOUT_MS
 	int "aNwkRoutedAckTimeout, in ms"
@@ -38,6 +40,22 @@ config ZWAVE_NWK_ROUTED_ACK_TIMEOUT_MS
 	range 18 1000
 	help
 	  How long to wait for a Routed Acknowledgement (5006 Table 4.74).
+
+config ZWAVE_NWK_EXPLORE_TIMEOUT_MS
+	int "Wait for a Search Result after an Explore Frame, in ms"
+	default 3000
+	help
+	  An Explore Frame looks for a new route when all known ones fail. Its
+	  four repeaters back off for 2500 ms together at most (5006 clause
+	  4.2.3.1.6).
+
+config ZWAVE_NWK_EXPLORE_REPEATS
+	int "Explore Frames that wait to be repeated"
+	default 2
+	range 1 8
+	help
+	  Each one backs off for up to a second. Another that arrives
+	  meanwhile is not repeated.
 
 config ZWAVE_NWK_RETURN_ROUTE_DESTS
 	int "Destinations with return routes"

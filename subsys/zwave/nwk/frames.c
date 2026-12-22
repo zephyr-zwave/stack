@@ -4,8 +4,9 @@
 
 /**
  * @file
- * @brief Z-Wave network layer frame formats: routing header (5006 clause 4.2.2.1) and Node
- *	  Information Frame Command (5006 clause 4.3.2.1).
+ * @brief Z-Wave network layer frame formats: routing header (5006 clause 4.2.2.1), Explore
+ *	  Frame header (5006 clause 4.2.3.1) and Node Information Frame Command (5006 clause
+ *	  4.3.2.1).
  */
 
 #include <errno.h>
@@ -36,6 +37,25 @@
 #define EXT_TYPE           GENMASK(3, 0)
 /** Octets before the repeater list. */
 #define RH_FIXED_LEN       2
+
+/** Explore header octet 1: Version (5006 Table 4.14). */
+#define EH0_VERSION   GENMASK(7, 5)
+/** Explore header octet 1: Command. */
+#define EH0_CMD       GENMASK(4, 0)
+/** Explore header octet 2: Stop, Direction and Source Routed. */
+#define EH1_FLAGS     GENMASK(2, 0)
+/** Offset of Session Tx Random Interval. */
+#define EH_INTERVAL   2
+/** Offset of TTL and Repeater Count. */
+#define EH_TTL        3
+/** Explore header octet 4: TTL. */
+#define EH3_TTL       GENMASK(7, 4)
+/** Explore header octet 4: Repeater Count. */
+#define EH3_REPEATERS GENMASK(3, 0)
+/** Offset of Repeater 0. */
+#define EH_REPEATER   4
+/** The only Version (5006 clause 4.2.3.1.1). */
+#define EH_VERSION    1
 
 /** NIF octet 1: Listening (5006 Table 4.25). */
 #define NIF0_LISTENING        BIT(7)
@@ -228,4 +248,47 @@ bool zwave_ctl_node_repeats(const struct zwave_ctl_node *node)
 {
 	return (node->capability[0] & NIF0_LISTENING) != 0 &&
 	       (node->capability[0] & NIF0_ROUTING) != 0;
+}
+
+int zwave_nwk_ehdr_decode(const uint8_t *p, uint8_t len, struct zwave_nwk_ehdr *h)
+{
+	uint8_t flags;
+
+	if (len < ZWAVE_NWK_EHDR_LEN || FIELD_GET(EH0_VERSION, p[0]) != EH_VERSION) {
+		return -EBADMSG;
+	}
+	flags = FIELD_GET(EH1_FLAGS, p[1]);
+	h->cmd = FIELD_GET(EH0_CMD, p[0]);
+	h->result = h->cmd == ZWAVE_NWK_EXPLORE_RESULT;
+	h->interval_ms = p[EH_INTERVAL];
+	h->ttl = FIELD_GET(EH3_TTL, p[EH_TTL]);
+	h->repeaters = FIELD_GET(EH3_REPEATERS, p[EH_TTL]);
+	memcpy(h->repeater, &p[EH_REPEATER], sizeof(h->repeater));
+	if (h->repeaters > ZWAVE_NWK_MAX_REPEATERS || flags != (h->result ? EH1_FLAGS : 0)) {
+		return -EBADMSG;
+	}
+
+	switch (h->cmd) {
+	case ZWAVE_NWK_EXPLORE_NORMAL:
+		return 0;
+	case ZWAVE_NWK_EXPLORE_INCLUSION:
+		return len >= ZWAVE_NWK_EHDR_LEN + ZWAVE_NWK_EHDR_HOME_LEN ? 0 : -EBADMSG;
+	case ZWAVE_NWK_EXPLORE_RESULT:
+		return len >= ZWAVE_NWK_EHDR_LEN + ZWAVE_NWK_RESULT_LEN &&
+				       (p[ZWAVE_NWK_EHDR_LEN + ZWAVE_NWK_RESULT_COUNT] &
+					EH3_REPEATERS) <= ZWAVE_NWK_MAX_REPEATERS
+			       ? 0
+			       : -EBADMSG;
+	default:
+		return -EBADMSG;
+	}
+}
+
+void zwave_nwk_ehdr_encode(const struct zwave_nwk_ehdr *h, uint8_t buf[ZWAVE_NWK_EHDR_LEN])
+{
+	buf[0] = FIELD_PREP(EH0_VERSION, EH_VERSION) | FIELD_PREP(EH0_CMD, h->cmd);
+	buf[1] = h->result ? EH1_FLAGS : 0;
+	buf[EH_INTERVAL] = h->interval_ms;
+	buf[EH_TTL] = FIELD_PREP(EH3_TTL, h->ttl) | FIELD_PREP(EH3_REPEATERS, h->repeaters);
+	memcpy(&buf[EH_REPEATER], h->repeater, sizeof(h->repeater));
 }

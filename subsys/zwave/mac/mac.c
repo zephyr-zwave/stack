@@ -264,9 +264,10 @@ static void radio_rx(const struct device *dev, const struct zwave_radio_rx_frame
 		send_ack(mac, &f);
 	}
 
-	/* Routed MPDUs go up for the network layer to repeat (G.9959 clause 8.1.3.3.5). */
+	/* Routed and Explore MPDUs go up to be repeated (G.9959 clause 8.1.3.3.5). */
 	if (!mac->promiscuous && !for_us &&
-	    !(f.routed && f.home_id == mac->home_id && f.header_type != ZWAVE_MAC_HDR_ACK)) {
+	    !((f.routed || f.header_type == ZWAVE_MAC_HDR_EXPLORE) && f.home_id == mac->home_id &&
+	      f.header_type != ZWAVE_MAC_HDR_ACK)) {
 		return;
 	}
 
@@ -529,7 +530,7 @@ int zwave_mac_send(struct zwave_mac *mac, const struct zwave_mac_tx *tx)
 		.node_id = tx->dst,
 		.home_id_hash = home_id_hash(f.home_id),
 	};
-	const bool wait_ack = tx->ack_req || tx->next_hop != ZWAVE_NODE_ID_UNINIT;
+	const bool wait_ack = !tx->explore && (tx->ack_req || tx->next_hop != ZWAVE_NODE_ID_UNINIT);
 	uint8_t psdu[ZWAVE_RADIO_MAX_FRAME_SIZE];
 	k_timeout_t wait;
 	/* NodeID 0 or 0xEF is a joining node, addressed during inclusion (5006 4.5.4.1). */
@@ -542,7 +543,6 @@ int zwave_mac_send(struct zwave_mac *mac, const struct zwave_mac_tx *tx)
 		return -ENETDOWN;
 	}
 	if (tx->seq < SEQ_MIN || tx->seq > SEQ_MAX || tx->rate >= ZWAVE_RADIO_RATE_COUNT ||
-	    (tx->explore && (tx->ack_req || tx->dst != ZWAVE_NODE_ID_BROADCAST)) ||
 	    (wait_ack && !to_node) ||
 	    (tx->mcast_mask == NULL && !to_node && tx->dst != ZWAVE_NODE_ID_BROADCAST)) {
 		return -EINVAL;

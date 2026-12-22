@@ -130,7 +130,7 @@ struct zwave_mac_tx {
 	 * or @ref ZWAVE_MAC_FL_1000MS, or 0.
 	 */
 	uint16_t wake_up_ms;
-	/** Send as an Explore MPDU; broadcast, unacknowledged. */
+	/** Send as an Explore MPDU: once, without waiting even if @c ack_req is set. */
 	bool explore;
 	/** HomeID to send on, or 0 for the MAC's own (SmartStart, 5006 clause 4.3.2.34). */
 	uint32_t home_id;

@@ -84,6 +84,19 @@
 /** @ref ARR_DST_WAKE_UP of a 1000 ms FL node. */
 #define ARR_WAKE_UP_1000MS 2
 
+/** Length of a Set NWI Mode Command (5006 Table 4.66). */
+#define NWI_LEN                 4
+/** Offset of Mode in Set NWI Mode. */
+#define NWI_MODE                2
+/** Offset of Timeout in Set NWI Mode, in minutes. */
+#define NWI_TIMEOUT             3
+/** Set NWI Mode: disable. */
+#define NWI_MODE_OFF            0x00
+/** Set NWI Mode: enable. */
+#define NWI_MODE_ON             0x01
+/** nwkNWIModeDefaultTimeout, in minutes; Timeout 0 asks for it. */
+#define NWI_DEFAULT_TIMEOUT_MIN 5
+
 /** Data rate used before a node's own rate is known: R2 is in every classic plan. */
 #define DEFAULT_RATE ZWAVE_RADIO_RATE_R2
 
@@ -173,6 +186,74 @@ int zwave_nwk_rhdr_decode(const uint8_t *p, uint8_t len, struct zwave_nwk_rhdr *
  * @return Its length, or -EINVAL for a bad repeater count, -ENOMEM if @p size is too small.
  */
 int zwave_nwk_rhdr_encode(const struct zwave_nwk_rhdr *h, uint8_t *buf, size_t size);
+
+/** General Explore Frame header length (5006 Table 4.14). */
+#define ZWAVE_NWK_EHDR_LEN      8
+/** Inclusion Request Explore Frame: the Network HomeID after the header (5006 Table 4.19). */
+#define ZWAVE_NWK_EHDR_HOME_LEN 4
+/** Search Result Explore Frame: what follows the header (5006 Table 4.21). */
+#define ZWAVE_NWK_RESULT_LEN    7
+
+/** Offsets in what follows the header of a Search Result. */
+enum zwave_nwk_result_offset {
+	/** NodeID that sent the Normal Explore Frame. */
+	ZWAVE_NWK_RESULT_NODE,
+	/** Frame Handle: the MAC sequence number of that frame. */
+	ZWAVE_NWK_RESULT_HANDLE,
+	/** TTL Result and Repeater Count Result. */
+	ZWAVE_NWK_RESULT_COUNT,
+	/** Repeater 0 Result. */
+	ZWAVE_NWK_RESULT_REPEATERS,
+};
+
+/** Explore Frame commands (5006 Table 4.15). */
+enum zwave_nwk_explore_cmd {
+	/** Normal Explore Frame. */
+	ZWAVE_NWK_EXPLORE_NORMAL = 0x00,
+	/** Inclusion Request Explore Frame. */
+	ZWAVE_NWK_EXPLORE_INCLUSION = 0x01,
+	/** Search Result Explore Frame. */
+	ZWAVE_NWK_EXPLORE_RESULT = 0x02,
+};
+
+/** TTL of a new Explore Frame (5006 clause 4.2.3.1.7). */
+#define ZWAVE_NWK_EXPLORE_TTL 4
+
+/** General Explore Frame header (5006 Table 4.14). */
+struct zwave_nwk_ehdr {
+	/** Command. */
+	enum zwave_nwk_explore_cmd cmd;
+	/** Direction, Source Routed and Stop, which only a Search Result sets, and it sets all. */
+	bool result;
+	/** Session Tx Random Interval, in ms. */
+	uint8_t interval_ms;
+	/** TTL. */
+	uint8_t ttl;
+	/** Repeater Count: the repeaters passed, or in a Search Result those still to pass. */
+	uint8_t repeaters;
+	/** Repeater NodeIDs. */
+	uint8_t repeater[ZWAVE_NWK_MAX_REPEATERS];
+};
+
+/**
+ * @brief Decode the header at the start of an Explore MPDU's payload.
+ *
+ * @param p The payload.
+ * @param len Its length.
+ * @param h Filled in.
+ * @retval 0 Done; what must follow the header of its Command is there as well.
+ * @retval -EBADMSG Too short, an unknown Version or Command, flags that do not fit the Command, or
+ *		    too many repeaters.
+ */
+int zwave_nwk_ehdr_decode(const uint8_t *p, uint8_t len, struct zwave_nwk_ehdr *h);
+
+/**
+ * @brief Encode an Explore Frame header.
+ *
+ * @param h The header.
+ * @param buf Output.
+ */
+void zwave_nwk_ehdr_encode(const struct zwave_nwk_ehdr *h, uint8_t buf[ZWAVE_NWK_EHDR_LEN]);
 
 /**
  * @brief Encode a Node Information Frame Command (5006 clause 4.3.2.1).

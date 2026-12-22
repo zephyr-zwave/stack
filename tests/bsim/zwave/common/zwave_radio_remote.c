@@ -260,6 +260,7 @@ void zwave_radio_remote_block(const struct device *a, const struct device *b, bo
 	struct remote_data *da = a->data;
 	struct remote_data *db = b->data;
 
+	__ASSERT_NO_MSG(da->dev == a && db->dev == b);
 	da->cut = blocked ? db : NULL;
 	db->cut = blocked ? da : NULL;
 }

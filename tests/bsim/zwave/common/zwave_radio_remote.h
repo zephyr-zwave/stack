@@ -20,7 +20,7 @@
  * shortcut: a frame is dropped when it equals the last one the other radio sent, so a third
  * radio must not send that same frame; move this to the channel model if a test needs it.
  *
- * @param a A remote radio.
+ * @param a A remote radio; not the local one, which has no such link.
  * @param b Another one.
  * @param blocked Whether frames between them are lost.
  */

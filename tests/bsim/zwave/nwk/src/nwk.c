@@ -20,37 +20,43 @@
 #include "zwave_radio_remote.h"
 
 /** HomeID of the controller's network. */
-#define HOME_ID         0xC0FFEE01
+#define HOME_ID          0xC0FFEE01
 /** HomeID of another network. */
-#define FOREIGN_HOME_ID 0xC0FFEE02
+#define FOREIGN_HOME_ID  0xC0FFEE02
 /** NodeID of the controller. */
-#define CTL             1
+#define CTL              1
 /** NodeID given to end node B. */
-#define NODE_B          2
+#define NODE_B           2
 /** NodeID given to end node C. */
-#define NODE_C          3
+#define NODE_C           3
 /** A NodeID no node has. */
-#define NODE_NONE       9
+#define NODE_NONE        9
 /** Transfer Presentation Option: NWI and include (5006 Table 4.39). */
-#define TP_INCLUDE      0x05
+#define TP_INCLUDE       0x05
 /** Transfer Presentation Option: NWI and exclude. */
-#define TP_EXCLUDE      0x03
+#define TP_EXCLUDE       0x03
 /** EU channel F2, the R1/R2 channel (5005 Table 3.1). */
-#define EU_CH_R1_R2     1
+#define EU_CH_R1_R2      1
 /** How long the network may take to settle after a step. */
-#define SETTLE          K_MSEC(300)
+#define SETTLE           K_MSEC(300)
 /** Most frames the controller records. */
-#define MAX_LOG         16
+#define MAX_LOG          16
 /** HomeID hash of @ref HOME_ID: 0xFF ^ 0xC0 ^ 0xFF ^ 0xEE ^ 0x01 (G.9959 8.1.3.10). */
-#define HOME_ID_HASH    0x2F
+#define HOME_ID_HASH     0x2F
 /** Long continuous beam, in ms (G.9959 8.1.3.12). */
-#define BEAM_LONG_MS    1100
+#define BEAM_LONG_MS     1100
 /** How long an FL node stays awake after communicating, with slack, in ms (5046 8.4.8). */
-#define FL_AWAKE_MS     2200
+#define FL_AWAKE_MS      2200
+/** Session Tx Random Interval of a new Explore Frame, in ms (5006 Table 4.20). */
+#define EXPLORE_INTERVAL 250
+/** The longest four repeaters back off for together, with slack (5006 clause 4.2.3.1.6). */
+#define EXPLORE_SETTLE   K_MSEC(2700)
+/** What learn mode gives direct range before it asks network wide. */
+#define LEARN_CLASSIC    K_MSEC(2000)
 /** Generic Device Class of the test nodes: Binary Switch. */
-#define GENERIC_SWITCH  0x10
+#define GENERIC_SWITCH   0x10
 /** Specific Device Class: Power Switch. */
-#define SPECIFIC_POWER  0x01
+#define SPECIFIC_POWER   0x01
 
 static const struct device *const radio_a = DEVICE_DT_GET(DT_NODELABEL(radio_a));
 static const struct device *const radio_b = DEVICE_DT_GET(DT_NODELABEL(radio_b));
@@ -222,6 +228,82 @@ static int ctl_count(uint8_t cmd)
 	}
 
 	return n;
+}
+
+/**
+ * @brief Send an Explore Frame from the controller.
+ *
+ * @param dst Destination NodeID.
+ * @param seq MAC sequence number.
+ * @param h Explore header.
+ * @param body What follows it.
+ * @param len Its length.
+ */
+static void ctl_send_explore(uint8_t dst, uint8_t seq, const struct zwave_nwk_ehdr *h,
+			     const uint8_t *body, uint8_t len)
+{
+	uint8_t buf[ZWAVE_RADIO_MAX_FRAME_SIZE];
+	const struct zwave_mac_tx tx = {
+		.dst = dst,
+		.seq = seq,
+		.explore = true,
+		.channel = EU_CH_R1_R2,
+		.rate = ZWAVE_RADIO_RATE_R2,
+		.payload = buf,
+		.payload_len = ZWAVE_NWK_EHDR_LEN + len,
+	};
+
+	zwave_nwk_ehdr_encode(h, buf);
+	memcpy(&buf[ZWAVE_NWK_EHDR_LEN], body, len);
+	zassert_ok(zwave_mac_send(&ctl, &tx));
+}
+
+/**
+ * @brief Find an Explore Frame the controller got.
+ *
+ * @param cmd Its Command.
+ * @param[out] h Its header.
+ * @param[out] count How many the controller got; may be NULL.
+ * @return The first, or NULL.
+ */
+static const struct logged *ctl_find_explore(enum zwave_nwk_explore_cmd cmd,
+					     struct zwave_nwk_ehdr *h, int *count)
+{
+	const struct logged *l = NULL;
+	struct zwave_nwk_ehdr e;
+	int n = 0;
+
+	for (size_t i = 0; i < ctl_log_len; i++) {
+		const struct zwave_mac_frame *f = &ctl_log[i].f;
+
+		if (f->header_type != ZWAVE_MAC_HDR_EXPLORE) {
+			continue;
+		}
+		zassert_ok(zwave_nwk_ehdr_decode(f->payload, f->payload_len, &e));
+		if (e.cmd == cmd && n++ == 0) {
+			l = &ctl_log[i];
+			*h = e;
+		}
+	}
+	if (count != NULL) {
+		*count = n;
+	}
+
+	return l;
+}
+
+/** Find the last routed frame from @p src the controller got, or NULL. */
+static const struct logged *ctl_find_routed(uint8_t src)
+{
+	const struct logged *l = NULL;
+
+	for (size_t i = 0; i < ctl_log_len; i++) {
+		if (ctl_log[i].f.routed && ctl_log[i].f.src == src) {
+			l = &ctl_log[i];
+		}
+	}
+
+	return l;
 }
 
 /** Fresh controller and end nodes: B new to any network, C included as NodeID 3. */
@@ -491,6 +573,15 @@ static K_THREAD_STACK_DEFINE(send_stack, 2048);
 /** Thread that sends while the test plays the controller. */
 static struct k_thread send_thread;
 
+/** Start @ref send_thread. */
+static void send_start(void)
+{
+	ctl_log_len = 0;
+	send_result = 1;
+	k_thread_create(&send_thread, send_stack, K_THREAD_STACK_SIZEOF(send_stack), send_thread_fn,
+			NULL, NULL, NULL, K_PRIO_PREEMPT(1), 0, K_NO_WAIT);
+}
+
 /**
  * 5006 4.3.2.12 and 4.5.1.1: an end node out of the controller's range reaches it over its
  * assigned return route once direct transmission fails.
@@ -516,10 +607,7 @@ ZTEST(zwave_nwk, test_return_route)
 	zassert_equal(route->repeaters[0], NODE_B);
 
 	zwave_radio_remote_block(radio_a, radio_c, true);
-	ctl_log_len = 0;
-	send_result = 1;
-	k_thread_create(&send_thread, send_stack, K_THREAD_STACK_SIZEOF(send_stack), send_thread_fn,
-			NULL, NULL, NULL, K_PRIO_PREEMPT(1), 0, K_NO_WAIT);
+	send_start();
 
 	/* Direct attempts fail; wait for the routed frame repeated by B. */
 	for (int i = 0; i < 20 && l == NULL; i++) {
@@ -541,6 +629,331 @@ ZTEST(zwave_nwk, test_return_route)
 	zassert_ok(send_result);
 }
 
+/** A new Normal Explore Frame's header. */
+static const struct zwave_nwk_ehdr normal = {
+	.cmd = ZWAVE_NWK_EXPLORE_NORMAL,
+	.interval_ms = EXPLORE_INTERVAL,
+	.ttl = ZWAVE_NWK_EXPLORE_TTL,
+};
+
+/** 5006 Tables 4.14 to 4.21: Explore Frame headers, and those that make no sense. */
+ZTEST(zwave_nwk, test_explore_header)
+{
+	const struct zwave_nwk_ehdr h = {.cmd = ZWAVE_NWK_EXPLORE_NORMAL,
+					 .interval_ms = EXPLORE_INTERVAL,
+					 .ttl = 3,
+					 .repeaters = 1,
+					 .repeater = {NODE_C}};
+	const uint8_t raw[] = {0x20, 0x00, 0xfa, 0x31, NODE_C, 0, 0, 0};
+	const uint8_t result[] = {0x22, 0x07, 0x00, 0x31,   NODE_C, 0, 0, 0,
+				  CTL,  0x05, 0x31, NODE_C, 0,      0, 0, 0};
+	uint8_t buf[sizeof(raw)];
+	struct zwave_nwk_ehdr d;
+
+	zwave_nwk_ehdr_encode(&h, buf);
+	zassert_mem_equal(buf, raw, sizeof(raw));
+	zassert_ok(zwave_nwk_ehdr_decode(raw, sizeof(raw), &d));
+	zassert_equal(d.ttl, 3);
+	zassert_equal(d.repeaters, 1);
+	zassert_equal(d.repeater[0], NODE_C);
+	zassert_equal(zwave_nwk_ehdr_decode(raw, sizeof(raw) - 1, &d), -EBADMSG, "short");
+
+	zassert_ok(zwave_nwk_ehdr_decode(result, sizeof(result), &d));
+	zassert_true(d.result);
+	zassert_equal(zwave_nwk_ehdr_decode(result, ZWAVE_NWK_EHDR_LEN + 6, &d), -EBADMSG,
+		      "short Search Result");
+
+	buf[0] = 0x40;
+	zassert_equal(zwave_nwk_ehdr_decode(buf, sizeof(buf), &d), -EBADMSG, "Version 2");
+	buf[0] = 0x23;
+	zassert_equal(zwave_nwk_ehdr_decode(buf, sizeof(buf), &d), -EBADMSG, "Command 3");
+	buf[0] = 0x21;
+	zassert_equal(zwave_nwk_ehdr_decode(buf, sizeof(buf), &d), -EBADMSG, "no Network HomeID");
+	buf[0] = 0x20;
+	buf[1] = 0x04;
+	zassert_equal(zwave_nwk_ehdr_decode(buf, sizeof(buf), &d), -EBADMSG, "Normal with Stop");
+	buf[1] = 0x00;
+	buf[3] = 0x35;
+	zassert_equal(zwave_nwk_ehdr_decode(buf, sizeof(buf), &d), -EBADMSG, "5 repeaters");
+}
+
+/** 5006 4.5.1.8: the destination takes an Explore Frame once and returns the route it took. */
+ZTEST(zwave_nwk, test_explore_destination)
+{
+	const uint8_t basic_set[] = {0x20, 0x01, 0xff};
+	const uint8_t want[] = {CTL, 5, 0x31, NODE_NONE, 0, 0, 0};
+	struct zwave_nwk_ehdr sent = normal;
+	const struct logged *l;
+	struct zwave_nwk_ehdr h;
+	int count;
+
+	sent.ttl = 3;
+	sent.repeaters = 1;
+	sent.repeater[0] = NODE_NONE;
+	ctl_send_explore(NODE_C, 5, &sent, basic_set, sizeof(basic_set));
+	ctl_send_explore(NODE_C, 5, &sent, basic_set, sizeof(basic_set));
+	k_sleep(EXPLORE_SETTLE);
+
+	zassert_equal(app_c_count, 1);
+	zassert_mem_equal(app_c.data, basic_set, sizeof(basic_set));
+	l = ctl_find_explore(ZWAVE_NWK_EXPLORE_RESULT, &h, &count);
+	zassert_not_null(l, "no Search Result");
+	zassert_equal(count, 1);
+	zassert_equal(l->f.src, NODE_C);
+	zassert_equal(l->f.dst, CTL);
+	zassert_false(l->f.ack_req);
+	zassert_equal(h.ttl, 3);
+	zassert_equal(h.repeaters, 1);
+	zassert_equal(h.repeater[0], NODE_NONE);
+	zassert_equal(h.interval_ms, 0);
+	zassert_mem_equal(&l->f.payload[ZWAVE_NWK_EHDR_LEN], want, sizeof(want));
+	zassert_is_null(ctl_find_explore(ZWAVE_NWK_EXPLORE_NORMAL, &h, NULL), "repeated");
+}
+
+/** 5006 4.2.3.1.4 to 4.2.3.1.7: repeating Normal Explore Frames, and what stops it. */
+ZTEST(zwave_nwk, test_explore_repeat)
+{
+	const uint8_t basic_set[] = {0x20, 0x01, 0xff};
+	const uint8_t result[ZWAVE_NWK_RESULT_LEN] = {CTL, 3, 0x31, NODE_C};
+	const struct zwave_nwk_ehdr stop = {
+		.cmd = ZWAVE_NWK_EXPLORE_RESULT, .result = true, .ttl = ZWAVE_NWK_EXPLORE_TTL};
+	struct zwave_nwk_ehdr sent = normal;
+	const struct logged *l;
+	struct zwave_nwk_ehdr h;
+	int count;
+
+	/* For another node: repeated once, not delivered. */
+	ctl_send_explore(NODE_NONE, 1, &normal, basic_set, sizeof(basic_set));
+	ctl_send_explore(NODE_NONE, 1, &normal, basic_set, sizeof(basic_set));
+	k_sleep(EXPLORE_SETTLE);
+	zassert_equal(app_c_count, 0);
+	l = ctl_find_explore(ZWAVE_NWK_EXPLORE_NORMAL, &h, &count);
+	zassert_not_null(l, "not repeated");
+	zassert_equal(count, 1);
+	zassert_equal(l->f.src, CTL);
+	zassert_equal(l->f.dst, NODE_NONE);
+	zassert_equal(l->f.seq, 1);
+	zassert_equal(h.ttl, 3);
+	zassert_equal(h.repeaters, 1);
+	zassert_equal(h.repeater[0], NODE_C);
+	zassert_mem_equal(&l->f.payload[ZWAVE_NWK_EHDR_LEN], basic_set, sizeof(basic_set));
+
+	/* Broadcast: repeated and delivered, without a Search Result. */
+	ctl_log_len = 0;
+	ctl_send_explore(ZWAVE_NODE_ID_BROADCAST, 2, &normal, basic_set, sizeof(basic_set));
+	k_sleep(EXPLORE_SETTLE);
+	zassert_equal(app_c_count, 1);
+	zassert_not_null(ctl_find_explore(ZWAVE_NWK_EXPLORE_NORMAL, &h, NULL));
+	zassert_is_null(ctl_find_explore(ZWAVE_NWK_EXPLORE_RESULT, &h, NULL));
+
+	/* TTL 0: not repeated. */
+	ctl_log_len = 0;
+	sent.ttl = 0;
+	ctl_send_explore(NODE_NONE, 3, &sent, basic_set, sizeof(basic_set));
+	k_sleep(EXPLORE_SETTLE);
+	zassert_is_null(ctl_find_explore(ZWAVE_NWK_EXPLORE_NORMAL, &h, NULL), "repeated at TTL 0");
+
+	/* Stop: not repeated either; the second repeater waits 50 ms at least. */
+	sent.ttl = 3;
+	sent.repeaters = 1;
+	sent.repeater[0] = NODE_NONE;
+	ctl_send_explore(NODE_NONE, 4, &sent, basic_set, sizeof(basic_set));
+	ctl_send_explore(NODE_NONE, 5, &stop, result, sizeof(result));
+	k_sleep(EXPLORE_SETTLE);
+	zassert_is_null(ctl_find_explore(ZWAVE_NWK_EXPLORE_NORMAL, &h, NULL), "not stopped");
+	zassert_is_null(ctl_find_explore(ZWAVE_NWK_EXPLORE_RESULT, &h, NULL), "no route left");
+
+	/* A Search Result this node is the last repeater of: on at once. */
+	sent = stop;
+	sent.ttl = 3;
+	sent.repeaters = 1;
+	sent.repeater[0] = NODE_C;
+	ctl_send_explore(NODE_NONE, 6, &sent, result, sizeof(result));
+	k_sleep(K_MSEC(50));
+	l = ctl_find_explore(ZWAVE_NWK_EXPLORE_RESULT, &h, NULL);
+	zassert_not_null(l, "Search Result not repeated");
+	zassert_equal(h.ttl, ZWAVE_NWK_EXPLORE_TTL);
+	zassert_equal(h.repeaters, 0);
+	zassert_equal(h.repeater[0], NODE_C);
+	zassert_mem_equal(&l->f.payload[ZWAVE_NWK_EHDR_LEN], result, sizeof(result));
+}
+
+/** 5006 4.5.1.3: with direct range lost and no return route, C explores and keeps the route. */
+ZTEST(zwave_nwk, test_explore_route)
+{
+	const struct zwave_nwk_rhdr ack = {
+		.r_ack = true, .reply = true, .repeaters = 1, .hops = 0, .repeater = {NODE_B}};
+	const struct zwave_nwk_ehdr result = {.cmd = ZWAVE_NWK_EXPLORE_RESULT,
+					      .result = true,
+					      .ttl = 3,
+					      .repeaters = 1,
+					      .repeater = {NODE_B}};
+	uint8_t body[ZWAVE_NWK_RESULT_LEN] = {NODE_C, 0, 0x31, NODE_B};
+	const struct logged *l = NULL;
+	struct zwave_nwk_ehdr h;
+
+	include_b();
+	zwave_radio_remote_block(radio_a, radio_c, true);
+	send_start();
+	for (int i = 0; i < 40 && l == NULL; i++) {
+		k_sleep(K_MSEC(50));
+		l = ctl_find_explore(ZWAVE_NWK_EXPLORE_NORMAL, &h, NULL);
+	}
+	zassert_not_null(l, "no Explore Frame over B");
+	zassert_equal(l->f.src, NODE_C);
+	zassert_equal(l->f.dst, CTL);
+	zassert_equal(h.repeater[0], NODE_B);
+	zassert_mem_equal(&l->f.payload[ZWAVE_NWK_EHDR_LEN], route_report, sizeof(route_report));
+
+	body[ZWAVE_NWK_RESULT_HANDLE] = l->f.seq;
+	ctl_send_explore(NODE_C, 9, &result, body, sizeof(body));
+	zassert_ok(k_thread_join(&send_thread, K_SECONDS(4)));
+	zassert_ok(send_result);
+
+	/* The next frame takes that route at once. */
+	send_start();
+	k_sleep(K_MSEC(100));
+	zassert_not_null(ctl_find_routed(NODE_C), "route not used");
+	ctl_send_routed(NODE_C, &ack, NULL, 0);
+	zassert_ok(k_thread_join(&send_thread, K_SECONDS(4)));
+	zassert_ok(send_result);
+}
+
+/** Set NWI mode in the whole network (5006 clause 4.3.2.29). */
+static void set_nwi(uint8_t seq, uint8_t mode, uint8_t minutes)
+{
+	const uint8_t cmd[] = {ZWAVE_CC_PROTOCOL, ZWAVE_CMD_SET_NWI_MODE, mode, minutes};
+
+	ctl_send_explore(ZWAVE_NODE_ID_BROADCAST, seq, &normal, cmd, sizeof(cmd));
+	k_sleep(EXPLORE_SETTLE);
+}
+
+/** 5006 4.3.2.29: NWI mode ends on command, after its Timeout, or after 5 min. */
+ZTEST(zwave_nwk, test_nwi_mode)
+{
+	uint8_t body[ZWAVE_NWK_EHDR_HOME_LEN + 1] = {0};
+	struct zwave_nwk_ehdr sent = normal, h;
+	uint8_t seq = 1;
+
+	sent.cmd = ZWAVE_NWK_EXPLORE_INCLUSION;
+	zwave_mac_set_promiscuous(&ctl, true);
+	ctl_send_explore(ZWAVE_NODE_ID_BROADCAST, seq++, &sent, body, sizeof(body));
+	k_sleep(EXPLORE_SETTLE);
+	zassert_is_null(ctl_find_explore(ZWAVE_NWK_EXPLORE_INCLUSION, &h, NULL), "NWI mode off");
+
+	set_nwi(seq++, NWI_MODE_ON, 1);
+	k_sleep(K_SECONDS(50));
+	ctl_log_len = 0;
+	ctl_send_explore(ZWAVE_NODE_ID_BROADCAST, seq++, &sent, body, sizeof(body));
+	k_sleep(EXPLORE_SETTLE);
+	zassert_not_null(ctl_find_explore(ZWAVE_NWK_EXPLORE_INCLUSION, &h, NULL),
+			 "NWI mode ended early");
+	k_sleep(K_SECONDS(12));
+	ctl_log_len = 0;
+	ctl_send_explore(ZWAVE_NODE_ID_BROADCAST, seq++, &sent, body, sizeof(body));
+	k_sleep(EXPLORE_SETTLE);
+	zassert_is_null(ctl_find_explore(ZWAVE_NWK_EXPLORE_INCLUSION, &h, NULL),
+			"NWI mode goes on");
+
+	/* Timeout 0 is the default of 5 minutes: read it, as waiting takes long to simulate. */
+	set_nwi(seq++, NWI_MODE_ON, 0);
+	zassert_within(k_ticks_to_ms_near64(k_work_delayable_remaining_get(&nwk_c.nwi_timeout)),
+		       5 * 60 * MSEC_PER_SEC, 4 * MSEC_PER_SEC);
+	set_nwi(seq++, NWI_MODE_OFF, 0);
+	ctl_log_len = 0;
+	ctl_send_explore(ZWAVE_NODE_ID_BROADCAST, seq++, &sent, body, sizeof(body));
+	k_sleep(EXPLORE_SETTLE);
+	zassert_is_null(ctl_find_explore(ZWAVE_NWK_EXPLORE_INCLUSION, &h, NULL), "not disabled");
+}
+
+/**
+ * 5006 4.5.4.2 and 4.5.5.3: node C, out of the controller's range, joins over node B and leaves
+ * the same way.
+ */
+ZTEST(zwave_nwk, test_network_wide)
+{
+	const struct zwave_nwk_rhdr via_b = {.repeaters = 1, .repeater = {NODE_B}};
+	const uint8_t nop[] = {ZWAVE_CC_NO_OPERATION};
+	uint8_t assign[ASSIGN_ID_LEN] = {ZWAVE_CC_PROTOCOL, ZWAVE_CMD_ASSIGN_ID, NODE_C};
+	uint32_t random_home;
+	const uint8_t *dl;
+	const struct logged *l;
+	struct zwave_nwk_rhdr ack;
+	struct zwave_nwk_ehdr h;
+
+	/* The other way round than elsewhere: only A and C can be parted. */
+	zassert_ok(zwave_mac_stop(&nwk_b.mac));
+	zassert_ok(zwave_mac_stop(&nwk_c.mac));
+	zassert_ok(zwave_nwk_init(&nwk_b, radio_b, &info, &cb));
+	zassert_ok(zwave_nwk_start(&nwk_b, HOME_ID, NODE_B));
+	zassert_ok(zwave_nwk_init(&nwk_c, radio_c, &info, &cb));
+	zassert_ok(zwave_nwk_start(&nwk_c, 0, 0));
+	random_home = zwave_nwk_home_id(&nwk_c);
+
+	zwave_radio_remote_block(radio_a, radio_c, true);
+	set_nwi(1, NWI_MODE_ON, 0);
+	zwave_mac_set_promiscuous(&ctl, true);
+	ctl_log_len = 0;
+	zassert_ok(zwave_nwk_learn_mode(&nwk_c, true));
+	k_sleep(LEARN_CLASSIC);
+	k_sleep(SETTLE);
+
+	l = ctl_find_explore(ZWAVE_NWK_EXPLORE_INCLUSION, &h, NULL);
+	zassert_not_null(l, "no Inclusion Request over B");
+	zassert_equal(l->f.home_id, random_home);
+	zassert_equal(l->f.src, 0);
+	zassert_equal(l->f.dst, ZWAVE_NODE_ID_BROADCAST);
+	zassert_true(l->f.ack_req);
+	zassert_equal(h.repeaters, 1);
+	zassert_equal(h.repeater[0], NODE_B);
+	zassert_equal(sys_get_be32(&l->f.payload[ZWAVE_NWK_EHDR_LEN]), HOME_ID, "network not told");
+	dl = &l->f.payload[ZWAVE_NWK_EHDR_LEN + ZWAVE_NWK_EHDR_HOME_LEN];
+	zassert_equal(dl[DL_CMD], ZWAVE_CMD_NODE_INFO);
+
+	/* Assign IDs over B on the random HomeID, acknowledged on the new one. */
+	ctl_log_len = 0;
+	sys_put_be32(HOME_ID, &assign[ASSIGN_ID_HOME]);
+	zassert_ok(zwave_mac_set_address(&ctl, random_home, CTL));
+	ctl_send_routed(ZWAVE_NODE_ID_UNINIT, &via_b, assign, sizeof(assign));
+	zassert_ok(zwave_mac_set_address(&ctl, HOME_ID, CTL));
+	k_sleep(SETTLE);
+	zassert_equal(zwave_nwk_node_id(&nwk_c), NODE_C);
+	zassert_equal(zwave_nwk_home_id(&nwk_c), HOME_ID);
+	l = ctl_find_routed(ZWAVE_NODE_ID_UNINIT);
+	zassert_not_null(l, "Assign IDs not acknowledged");
+	zassert_equal(l->f.home_id, HOME_ID);
+	zassert_equal(l->f.dst, CTL);
+	zassert_true(zwave_nwk_rhdr_decode(l->f.payload, l->f.payload_len, &ack) > 0);
+	zassert_true(ack.r_ack && ack.reply);
+	ctl_log_len = 0;
+	ctl_send_routed(NODE_C, &via_b, nop, sizeof(nop));
+	k_sleep(SETTLE);
+	zassert_not_null(ctl_find_routed(NODE_C), "not reached as a member");
+
+	/* Out again: an Exclude Request instead of the NIF, answered with Assign IDs of 0. */
+	(void)zwave_nwk_learn_mode(&nwk_c, false);
+	ctl_log_len = 0;
+	last_event_c = -1;
+	zassert_ok(zwave_nwk_learn_mode(&nwk_c, true));
+	k_sleep(LEARN_CLASSIC);
+	k_sleep(SETTLE);
+	l = ctl_find_explore(ZWAVE_NWK_EXPLORE_NORMAL, &h, NULL);
+	zassert_not_null(l, "no Exclude Request over B");
+	zassert_equal(l->f.src, NODE_C);
+	zassert_equal(l->f.dst, ZWAVE_NODE_ID_BROADCAST);
+	zassert_equal(l->f.payload[ZWAVE_NWK_EHDR_LEN + DL_CMD], ZWAVE_CMD_EXCLUDE_REQUEST);
+
+	ctl_log_len = 0;
+	memset(&assign[ASSIGN_ID_NODE], 0, sizeof(assign) - ASSIGN_ID_NODE);
+	ctl_send_routed(NODE_C, &via_b, assign, sizeof(assign));
+	k_sleep(SETTLE);
+	zassert_equal(last_event_c, ZWAVE_NWK_EVT_EXCLUDED);
+	zassert_equal(zwave_nwk_node_id(&nwk_c), 0);
+	l = ctl_find_routed(NODE_C);
+	zassert_not_null(l, "exclusion not acknowledged");
+	zassert_equal(l->f.home_id, HOME_ID);
+}
+
 /** Whether node B acknowledges a frame. */
 static bool b_answers(void)
 {
@@ -557,6 +970,7 @@ ZTEST(zwave_nwk, test_fl_node)
 {
 	const struct zwave_nwk_rhdr h = {.repeaters = 1, .repeater = {NODE_B}};
 	const uint8_t basic_set[] = {0x20, 0x01, 0x00};
+	struct zwave_nwk_ehdr eh;
 
 	zassert_ok(zwave_mac_stop(&nwk_b.mac));
 	zassert_ok(zwave_nwk_init(&nwk_b, radio_b, &fl_info, &cb));
@@ -570,6 +984,10 @@ ZTEST(zwave_nwk, test_fl_node)
 	ctl_send_routed(NODE_C, &h, basic_set, sizeof(basic_set));
 	k_sleep(SETTLE);
 	zassert_equal(app_c_count, 0, "an FL node repeated");
+	ctl_send_explore(NODE_NONE, 1, &normal, basic_set, sizeof(basic_set));
+	k_sleep(EXPLORE_SETTLE);
+	zassert_is_null(ctl_find_explore(ZWAVE_NWK_EXPLORE_NORMAL, &eh, NULL),
+			"an FL node repeated an Explore Frame");
 	zwave_radio_remote_block(radio_a, radio_c, false);
 
 	k_msleep(FL_AWAKE_MS);
@@ -597,6 +1015,10 @@ ZTEST(zwave_nwk, test_fl_node)
 static void after(void *fixture)
 {
 	ARG_UNUSED(fixture);
+
+	/* before() clears the nodes, which must not be in the kernel's timeout list then. */
+	k_work_cancel_delayable(&nwk_b.nwi_timeout);
+	k_work_cancel_delayable(&nwk_c.nwi_timeout);
 
 	(void)zwave_mac_stop(&nwk_b.mac);
 	(void)zwave_mac_stop(&nwk_c.mac);

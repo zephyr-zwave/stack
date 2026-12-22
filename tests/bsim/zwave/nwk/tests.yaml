@@ -8,7 +8,7 @@ common:
     - bsim
     - zwave
   harness: bsim
-  timeout: 180
+  timeout: 330
 tests:
   bsim.zwave.nwk:
     harness_config:
