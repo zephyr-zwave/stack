@@ -7,8 +7,18 @@ ITU-T G.9959. It is a Zephyr module laid out like the Zephyr tree (`include/zeph
 ## Workspace
 
 This repository is a west manifest, laid out like
-[example-application](https://github.com/zephyrproject-rtos/example-application). In an existing
-Zephyr workspace, apps load it as an extra module:
+[example-application](https://github.com/zephyrproject-rtos/example-application). For a new
+workspace, with SSH access to the private repositories:
+
+```
+west init -m git@github.com:Yagoor/zephyr-zwave.git --mr main <workspace>
+cd <workspace>
+west update
+west blobs fetch hal_silabs
+west build -b zgm230_rb4205b zwave/samples/zwave/light --sysbuild
+```
+
+In an existing Zephyr workspace, apps load it as an extra module:
 
 ```
 west build -b zgm230_rb4205b <app> -- -DZEPHYR_EXTRA_MODULES=<path>/zwave
