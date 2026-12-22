@@ -119,6 +119,17 @@ struct zwave_mac_tx {
 	bool keep_src;
 	/** Source NodeID used when @ref keep_src is set. */
 	uint8_t src;
+	/**
+	 * NodeID of the repeater, or the destination, that is to take a routed frame, or 0. Instead
+	 * of asking for an ACK, wait for @ref zwave_mac_silent_ack or an ACK of that node, and
+	 * retransmit as without one (5006 clause 4.5.1.3).
+	 */
+	uint8_t next_hop;
+	/**
+	 * Wake Up Interval of an FL destination to wake with a beam first, @ref ZWAVE_MAC_FL_250MS
+	 * or @ref ZWAVE_MAC_FL_1000MS, or 0.
+	 */
+	uint16_t wake_up_ms;
 	/** Send as an Explore MPDU; broadcast, unacknowledged. */
 	bool explore;
 	/** HomeID to send on, or 0 for the MAC's own (SmartStart, 5006 clause 4.3.2.34). */
@@ -173,6 +184,7 @@ struct zwave_mac {
 	struct k_sem ack_sem;
 	atomic_t ack_wanted;
 	uint8_t ack_src;
+	uint8_t ack_dst;
 	uint8_t ack_seq;
 	uint32_t ack_home_id[2];
 	uint16_t fl_interval_ms;
@@ -285,15 +297,33 @@ int zwave_mac_stop(struct zwave_mac *mac);
  *
  * @param mac The MAC; started.
  * @param tx The request.
- * @retval 0 SUCCESS: sent, and acknowledged if asked.
+ * @retval 0 SUCCESS: sent, and acknowledged if asked or if @c next_hop is set.
  * @retval -ETIMEDOUT NO_ACK: no ACK after aMacMaxFrameRetries retransmissions.
  * @retval -EBUSY NO_CCA: the channel stayed busy for macCCARetryDuration.
  * @retval -EMSGSIZE FRAME_TOO_LONG: longer than aMacMaxMSDUSizeX.
  * @retval -EINVAL INVALID_PARAMETER.
  * @retval -ENETDOWN The MAC is stopped.
  * @retval -EIO The radio failed.
+ * @retval -ENOTSUP The frequency plan has no beams.
  */
 int zwave_mac_send(struct zwave_mac *mac, const struct zwave_mac_tx *tx);
+
+/**
+ * @brief Tell that the frame being sent to a @c next_hop was heard on its way: the silent
+ *	  acknowledgement (5006 clause 4.5.1.3). Call it in the receive callback.
+ *
+ * @param mac The MAC.
+ */
+void zwave_mac_silent_ack(struct zwave_mac *mac);
+
+/**
+ * @brief Acknowledge a routed frame that is for another node and asks for no ACK: the last
+ *	  repeater before an FL node does (5006 clause 4.5.1.3).
+ *
+ * @param mac The MAC; started.
+ * @param frame The received frame.
+ */
+void zwave_mac_ack(struct zwave_mac *mac, const struct zwave_mac_frame *frame);
 
 /**
  * @brief Encode an MPDU, without FCS, for channel configurations 1 and 2.

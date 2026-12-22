@@ -36,8 +36,12 @@ LOG_MODULE_DECLARE(zwave_nwk, CONFIG_ZWAVE_NWK_LOG_LEVEL);
 #define DISCOVERY_MS      10000
 /** ...and one for each node to probe, which may be gone: all the MAC's retransmissions. */
 #define DISCOVERY_NODE_MS 200
-/** Find Nodes in Range: Data rate code of an enum zwave_radio_rate (5006 Table 4.34). */
-#define FIND_RATE(rate)   ((rate) + 1)
+/** The same for an FL node: the long beam too. */
+#define DISCOVERY_FL_NODE_MS 1400
+/** Data rate code of an enum zwave_radio_rate (5006 Table 4.34). */
+#define RATE_CODE(rate)   ((rate) + 1)
+/** Return routes given to a node (nwkRecommendedNumberOfReturnRoutes, 5006 Table 4.73). */
+#define RETURN_ROUTES     4
 
 /** Settings subtree. */
 #define STORE      "zwave_ctl"
@@ -51,6 +55,8 @@ enum ctl_mode {
 	MODE_IDLE,
 	MODE_ADD,
 	MODE_REMOVE,
+	/** Neighbour discovery of a node in the network. */
+	MODE_UPDATE,
 };
 
 /** How far it is with it. */
@@ -59,6 +65,8 @@ enum ctl_step {
 	STEP_WAIT,
 	/** Giving the node its IDs. */
 	STEP_ASSIGN,
+	/** About to send Find Nodes in Range. */
+	STEP_START,
 	/** Waiting for the Command Complete to Find Nodes in Range. */
 	STEP_FIND,
 	/** Waiting for Range Info. */
@@ -143,17 +151,33 @@ static int new_network(struct zwave_ctl *ctl)
 	return save_home(ctl);
 }
 
+/** Whether node @p a said that it reaches node @p b. */
+static bool is_neighbour(struct zwave_ctl *ctl, uint8_t a, uint8_t b)
+{
+	return (entry(ctl, a)->neighbours[(b - 1) / BITS_PER_BYTE] &
+		BIT((b - 1) % BITS_PER_BYTE)) != 0;
+}
+
+/** Set whether node @p a reaches node @p b. */
+static void set_neighbour(struct zwave_ctl *ctl, uint8_t a, uint8_t b, bool on)
+{
+	WRITE_BIT(entry(ctl, a)->neighbours[(b - 1) / BITS_PER_BYTE], (b - 1) % BITS_PER_BYTE, on);
+}
+
+/** Whether two nodes reach each other, as one of them said: the older one was not asked again. */
+static bool linked(struct zwave_ctl *ctl, uint8_t a, uint8_t b)
+{
+	return is_neighbour(ctl, a, b) || is_neighbour(ctl, b, a);
+}
+
 /** Drop a node from the node list, and from every node's neighbours. */
 static void drop_node(struct zwave_ctl *ctl, uint8_t id)
 {
-	const int byte = (id - 1) / BITS_PER_BYTE;
-	const uint8_t bit = BIT((id - 1) % BITS_PER_BYTE);
-
 	memset(entry(ctl, id), 0, sizeof(struct zwave_ctl_node));
 	save_node(ctl, id);
 	for (int i = ZWAVE_CTL_NODE_ID + 1; i <= ZWAVE_NODE_ID_MAX; i++) {
-		if (entry(ctl, i)->neighbours[byte] & bit) {
-			entry(ctl, i)->neighbours[byte] &= ~bit;
+		if (is_neighbour(ctl, i, id)) {
+			set_neighbour(ctl, i, id, false);
 			save_node(ctl, i);
 		}
 	}
@@ -178,7 +202,7 @@ static void enter_step(struct zwave_ctl *ctl, enum ctl_step step, k_timeout_t ti
 {
 	k_mutex_lock(&ctl->lock, K_FOREVER);
 	ctl->step = step;
-	k_work_reschedule_for_queue(&zwave_nwk_workq, &ctl->work, timeout);
+	k_work_reschedule_for_queue(&ctl->nwk->workq, &ctl->work, timeout);
 	k_mutex_unlock(&ctl->lock);
 }
 
@@ -229,7 +253,129 @@ static void finish(struct zwave_ctl *ctl, enum zwave_ctl_event event, uint8_t no
 	ctl->cb->event(ctl, event, node_id);
 }
 
-/** The timer: repeat the Transfer Presentation, or give up a neighbour discovery. */
+/** Send Assign IDs to a node, on its HomeID or, with @p home_id 0, on this network's. */
+static int assign_ids(struct zwave_ctl *ctl, uint32_t home_id, uint32_t ack_home_id, uint8_t dst,
+		      uint8_t new_id)
+{
+	uint8_t cmd[ASSIGN_ID_LEN] = {ZWAVE_CC_PROTOCOL, ZWAVE_CMD_ASSIGN_ID, new_id};
+
+	if (new_id != ZWAVE_NODE_ID_UNINIT) {
+		sys_put_be32(ctl->home.home_id, &cmd[ASSIGN_ID_HOME]);
+	}
+
+	return zwave_nwk_send_direct(ctl->nwk, home_id, ack_home_id, dst, cmd, sizeof(cmd), true,
+				     ctl->rate, 0);
+}
+
+/** Send a NOP to a node; 0 if it answers. */
+static int nop(struct zwave_ctl *ctl, uint8_t dst)
+{
+	static const uint8_t cmd[] = {ZWAVE_CC_NO_OPERATION};
+
+	return zwave_nwk_send_direct(ctl->nwk, 0, 0, dst, cmd, sizeof(cmd), true, ctl->rate, 0);
+}
+
+/**
+ * @brief Whether a round of the neighbour discovery of @c ctl->node_id asks for node @p id: the
+ *	  AL nodes first, then the FL nodes, which take a beam each.
+ */
+static bool probes(struct zwave_ctl *ctl, uint8_t id, bool fl)
+{
+	if (id == ctl->node_id || !in_list(ctl, id)) {
+		return false;
+	}
+
+	return fl ? zwave_ctl_node_fl_interval_ms(entry(ctl, id)) != 0
+		  : zwave_ctl_node_listening(entry(ctl, id));
+}
+
+/**
+ * @brief Ask a node which nodes it reaches (5006 clause 4.3.2.4).
+ *
+ * @param ctl The controller.
+ * @param fl Whether to ask for the FL nodes instead of the AL ones.
+ * @return 0, -ENOENT if there is none to ask for, or the error of @ref zwave_nwk_send.
+ */
+static int find_neighbours(struct zwave_ctl *ctl, bool fl)
+{
+	uint8_t cmd[DL_PARAM + 1 + ZWAVE_NWK_NODE_MASK_SIZE + 2] = {
+		ZWAVE_CC_PROTOCOL,
+		ZWAVE_CMD_FIND_NODES_IN_RANGE,
+	};
+	uint8_t *mask = &cmd[DL_PARAM + 1];
+	uint8_t mask_len = 0;
+	int count = 0;
+	int ret;
+
+	for (int id = 1; id <= ZWAVE_NODE_ID_MAX; id++) {
+		if (probes(ctl, id, fl)) {
+			mask[(id - 1) / BITS_PER_BYTE] |= BIT((id - 1) % BITS_PER_BYTE);
+			mask_len = (id - 1) / BITS_PER_BYTE + 1;
+			count++;
+		}
+	}
+	if (count == 0) {
+		return -ENOENT;
+	}
+	cmd[DL_PARAM] = FIND_SPEED_PRESENT | FIELD_PREP(FIND_MASK_LEN, mask_len);
+	/* 250 ms nodes may be asked for with the longer beam (5006 clause 4.3.2.4). */
+	mask[mask_len] = fl ? WAKE_UP_1000MS : WAKE_UP_NONE;
+	mask[mask_len + 1] = FIELD_PREP(FIND_DATA_RATE, RATE_CODE(DEFAULT_RATE));
+
+	ctl->fl_round = fl;
+	enter_step(ctl, STEP_FIND,
+		   K_MSEC(DISCOVERY_MS + count * (fl ? DISCOVERY_FL_NODE_MS : DISCOVERY_NODE_MS)));
+	ret = zwave_nwk_send(ctl->nwk, ctl->node_id, cmd, DL_PARAM + 1 + mask_len + 2);
+	if (ret != 0) {
+		LOG_WRN("Find Nodes in Range to %u failed: %d", ctl->node_id, ret);
+	}
+
+	return ret;
+}
+
+/** Take the answer to @ref find_neighbours; it also settles what the others said before. */
+static void take_neighbours(struct zwave_ctl *ctl, const uint8_t *mask, uint8_t mask_len)
+{
+	struct zwave_ctl_node *node = entry(ctl, ctl->node_id);
+
+	k_mutex_lock(&ctl->lock, K_FOREVER);
+	for (int id = 1; id <= ZWAVE_NODE_ID_MAX; id++) {
+		const int byte = (id - 1) / BITS_PER_BYTE;
+		const uint8_t bit = BIT((id - 1) % BITS_PER_BYTE);
+
+		if (!probes(ctl, id, ctl->fl_round)) {
+			continue;
+		}
+		if (byte < mask_len && (mask[byte] & bit) != 0) {
+			node->neighbours[byte] |= bit;
+			continue;
+		}
+		node->neighbours[byte] &= ~bit;
+		if (is_neighbour(ctl, id, ctl->node_id)) {
+			set_neighbour(ctl, id, ctl->node_id, false);
+			save_node(ctl, id);
+		}
+	}
+	k_mutex_unlock(&ctl->lock);
+	save_node(ctl, ctl->node_id);
+}
+
+/** End the neighbour discovery. A node being added is in the network either way. */
+static void discovery_end(struct zwave_ctl *ctl, bool ok)
+{
+	if (!ok) {
+		LOG_WRN("node %u did not complete neighbour discovery", ctl->node_id);
+	}
+	if (ctl->mode == MODE_ADD) {
+		finish(ctl, ZWAVE_CTL_EVT_NODE_ADDED, ctl->node_id);
+	} else {
+		finish(ctl,
+		       ok ? ZWAVE_CTL_EVT_NEIGHBOURS_UPDATED : ZWAVE_CTL_EVT_NEIGHBOURS_FAILED,
+		       ctl->node_id);
+	}
+}
+
+/** The timer: repeat the Transfer Presentation, or start or give up a neighbour discovery. */
 static void work_fn(struct k_work *work)
 {
 	struct k_work_delayable *dwork = k_work_delayable_from_work(work);
@@ -243,9 +389,12 @@ static void work_fn(struct k_work *work)
 		return;
 	}
 	if (ctl->step != STEP_WAIT) {
+		const bool start = ctl->step == STEP_START;
+
 		k_mutex_unlock(&ctl->lock);
-		LOG_WRN("node %u did not complete neighbour discovery", ctl->node_id);
-		finish(ctl, ZWAVE_CTL_EVT_NODE_ADDED, ctl->node_id);
+		if (!start || find_neighbours(ctl, false) != 0) {
+			discovery_end(ctl, false);
+		}
 		return;
 	}
 	tp[DL_PARAM] |= ctl->mode == MODE_ADD ? TP_OPT_INCLUDE : TP_OPT_EXCLUDE;
@@ -253,65 +402,9 @@ static void work_fn(struct k_work *work)
 	k_mutex_unlock(&ctl->lock);
 
 	ret = zwave_nwk_send_direct(ctl->nwk, 0, 0, ZWAVE_NODE_ID_BROADCAST, tp, sizeof(tp), false,
-				    DEFAULT_RATE);
+				    DEFAULT_RATE, 0);
 	if (ret != 0) {
 		LOG_WRN("Transfer Presentation failed: %d", ret);
-	}
-}
-
-/** Send Assign IDs to a node, on its HomeID or, with @p home_id 0, on this network's. */
-static int assign_ids(struct zwave_ctl *ctl, uint32_t home_id, uint32_t ack_home_id, uint8_t dst,
-		      uint8_t new_id)
-{
-	uint8_t cmd[ASSIGN_ID_LEN] = {ZWAVE_CC_PROTOCOL, ZWAVE_CMD_ASSIGN_ID, new_id};
-
-	if (new_id != ZWAVE_NODE_ID_UNINIT) {
-		sys_put_be32(ctl->home.home_id, &cmd[ASSIGN_ID_HOME]);
-	}
-
-	return zwave_nwk_send_direct(ctl->nwk, home_id, ack_home_id, dst, cmd, sizeof(cmd), true,
-				     ctl->rate);
-}
-
-/** Send a NOP to a node; 0 if it answers. */
-static int nop(struct zwave_ctl *ctl, uint8_t dst)
-{
-	static const uint8_t cmd[] = {ZWAVE_CC_NO_OPERATION};
-
-	return zwave_nwk_send_direct(ctl->nwk, 0, 0, dst, cmd, sizeof(cmd), true, ctl->rate);
-}
-
-/** Ask the new node which AL nodes it reaches (5006 clause 4.3.2.4). */
-static void find_neighbours(struct zwave_ctl *ctl)
-{
-	uint8_t cmd[DL_PARAM + 1 + ZWAVE_NWK_NODE_MASK_SIZE + 2] = {
-		ZWAVE_CC_PROTOCOL,
-		ZWAVE_CMD_FIND_NODES_IN_RANGE,
-	};
-	uint8_t *mask = &cmd[DL_PARAM + 1];
-	uint8_t mask_len = 0;
-	int count = 0;
-	int ret;
-
-	/* shortcut: no FL neighbours, which take a beam each; needed for routes to FL nodes. */
-	for (int id = 1; id <= ZWAVE_NODE_ID_MAX; id++) {
-		if (id == ctl->node_id || !in_list(ctl, id) ||
-		    !zwave_ctl_node_listening(entry(ctl, id))) {
-			continue;
-		}
-		mask[(id - 1) / BITS_PER_BYTE] |= BIT((id - 1) % BITS_PER_BYTE);
-		mask_len = (id - 1) / BITS_PER_BYTE + 1;
-		count++;
-	}
-	cmd[DL_PARAM] = FIND_SPEED_PRESENT | FIELD_PREP(FIND_MASK_LEN, mask_len);
-	mask[mask_len] = WAKE_UP_NONE;
-	mask[mask_len + 1] = FIELD_PREP(FIND_DATA_RATE, FIND_RATE(DEFAULT_RATE));
-
-	enter_step(ctl, STEP_FIND, K_MSEC(DISCOVERY_MS + count * DISCOVERY_NODE_MS));
-	ret = zwave_nwk_send_direct(ctl->nwk, 0, 0, ctl->node_id, cmd,
-				    DL_PARAM + 1 + mask_len + 2, true, ctl->rate);
-	if (ret != 0) {
-		LOG_WRN("Find Nodes in Range to %u failed: %d", ctl->node_id, ret);
 	}
 }
 
@@ -349,7 +442,9 @@ static void include(struct zwave_ctl *ctl, const struct zwave_mac_frame *f,
 	if (ctl->cb->node_info != NULL) {
 		ctl->cb->node_info(ctl, id, nif);
 	}
-	find_neighbours(ctl);
+	if (find_neighbours(ctl, false) != 0) {
+		discovery_end(ctl, false);
+	}
 }
 
 /** Remove the node that sent a Node Information Frame (5006 Figures 4.29 and 4.30). */
@@ -417,7 +512,8 @@ static void node_info(struct zwave_ctl *ctl, const struct zwave_mac_frame *f, co
 
 bool zwave_ctl_wants(struct zwave_ctl *ctl, const struct zwave_mac_frame *f)
 {
-	return ctl->mode != MODE_IDLE && f->header_type == ZWAVE_MAC_HDR_SINGLECAST &&
+	return (ctl->mode == MODE_ADD || ctl->mode == MODE_REMOVE) &&
+	       f->header_type == ZWAVE_MAC_HDR_SINGLECAST &&
 	       (f->dst == ZWAVE_NODE_ID_BROADCAST || f->dst == ctl->nwk->node_id) &&
 	       f->payload_len > DL_CMD && f->payload[DL_CC] == ZWAVE_CC_PROTOCOL &&
 	       f->payload[DL_CMD] == ZWAVE_CMD_NODE_INFO;
@@ -426,9 +522,9 @@ bool zwave_ctl_wants(struct zwave_ctl *ctl, const struct zwave_mac_frame *f)
 void zwave_ctl_rx(struct zwave_ctl *ctl, const struct zwave_mac_frame *f, const uint8_t *p,
 		  uint8_t len)
 {
-	static const uint8_t get[] = {ZWAVE_CC_PROTOCOL, ZWAVE_CMD_GET_NODES_IN_RANGE,
-				      WAKE_UP_NONE};
-	bool from_new = ctl->mode == MODE_ADD && f->src == ctl->node_id;
+	const uint8_t get[] = {ZWAVE_CC_PROTOCOL, ZWAVE_CMD_GET_NODES_IN_RANGE,
+			       ctl->fl_round ? WAKE_UP_1000MS : WAKE_UP_NONE};
+	bool asked = (ctl->mode == MODE_ADD || ctl->mode == MODE_UPDATE) && f->src == ctl->node_id;
 	uint8_t mask_len;
 	int ret;
 
@@ -437,28 +533,33 @@ void zwave_ctl_rx(struct zwave_ctl *ctl, const struct zwave_mac_frame *f, const 
 		node_info(ctl, f, p, len);
 		break;
 	case ZWAVE_CMD_COMMAND_COMPLETE:
-		if (from_new && ctl->step == STEP_FIND) {
+		if (asked && ctl->step == STEP_FIND) {
 			enter_step(ctl, STEP_GET, K_MSEC(DISCOVERY_MS));
-			ret = zwave_nwk_send_direct(ctl->nwk, 0, 0, f->src, get, sizeof(get), true,
-						    ctl->rate);
+			ret = zwave_nwk_send(ctl->nwk, f->src, get, sizeof(get));
 			if (ret != 0) {
 				LOG_WRN("Get Nodes in Range to %u failed: %d", f->src, ret);
 			}
 		}
 		break;
 	case ZWAVE_CMD_NODE_RANGE_INFO:
-		if (!from_new || ctl->step != STEP_GET || len <= DL_PARAM) {
+		if (!asked || ctl->step != STEP_GET || len <= DL_PARAM) {
 			break;
 		}
 		mask_len = FIELD_GET(FIND_MASK_LEN, p[DL_PARAM]);
 		if (len < DL_PARAM + 1 + mask_len || mask_len > ZWAVE_NWK_NODE_MASK_SIZE) {
 			break;
 		}
-		k_mutex_lock(&ctl->lock, K_FOREVER);
-		memcpy(entry(ctl, f->src)->neighbours, &p[DL_PARAM + 1], mask_len);
-		k_mutex_unlock(&ctl->lock);
-		save_node(ctl, f->src);
-		finish(ctl, ZWAVE_CTL_EVT_NODE_ADDED, f->src);
+		take_neighbours(ctl, &p[DL_PARAM + 1], mask_len);
+		/* FL nodes need not find each other (5006 clause 4.3.2.4). */
+		if (!ctl->fl_round && zwave_ctl_node_listening(entry(ctl, f->src))) {
+			ret = find_neighbours(ctl, true);
+			if (ret == 0) {
+				break;
+			}
+		} else {
+			ret = 0;
+		}
+		discovery_end(ctl, ret == 0 || ret == -ENOENT);
 		break;
 	default:
 		break;
@@ -474,11 +575,7 @@ int zwave_ctl_remove_failed(struct zwave_ctl *ctl, uint8_t node_id)
 	if (ret != 0 || node_id == ZWAVE_CTL_NODE_ID) {
 		return -ENOENT;
 	}
-	if (zwave_ctl_node_fl_interval_ms(&node) != 0) {
-		/* shortcut: reaching it takes a beam; lift this when the driver sends them. */
-		return -ENOTSUP;
-	}
-	if (zwave_ctl_node_listening(&node)) {
+	if (zwave_ctl_node_listening(&node) || zwave_ctl_node_fl_interval_ms(&node) != 0) {
 		ret = zwave_nwk_send(ctl->nwk, node_id, cmd, sizeof(cmd));
 		if (ret != -ETIMEDOUT) {
 			return ret == 0 ? -EBUSY : ret;
@@ -495,6 +592,169 @@ int zwave_ctl_remove_failed(struct zwave_ctl *ctl, uint8_t node_id)
 	k_mutex_unlock(&ctl->lock);
 
 	return ret;
+}
+
+int zwave_ctl_update_neighbours(struct zwave_ctl *ctl, uint8_t node_id)
+{
+	int ret = 0;
+
+	k_mutex_lock(&ctl->lock, K_FOREVER);
+	if (!in_list(ctl, node_id) || node_id == ZWAVE_CTL_NODE_ID) {
+		ret = -ENOENT;
+	} else if (ctl->mode != MODE_IDLE) {
+		ret = -EBUSY;
+	} else {
+		ctl->mode = MODE_UPDATE;
+		ctl->node_id = node_id;
+		enter_step(ctl, STEP_START, K_NO_WAIT);
+	}
+	k_mutex_unlock(&ctl->lock);
+
+	return ret;
+}
+
+void zwave_ctl_neighbours(struct zwave_ctl *ctl, uint8_t node_id, bool repeaters_only,
+			  uint8_t mask[ZWAVE_NWK_NODE_MASK_SIZE])
+{
+	memset(mask, 0, ZWAVE_NWK_NODE_MASK_SIZE);
+	k_mutex_lock(&ctl->lock, K_FOREVER);
+	for (int id = 1; id <= ZWAVE_NODE_ID_MAX && in_list(ctl, node_id); id++) {
+		if (id != node_id && linked(ctl, node_id, id) &&
+		    (!repeaters_only || zwave_ctl_node_repeats(entry(ctl, id)))) {
+			mask[(id - 1) / BITS_PER_BYTE] |= BIT((id - 1) % BITS_PER_BYTE);
+		}
+	}
+	k_mutex_unlock(&ctl->lock);
+}
+
+/**
+ * @brief Find a shortest route: breadth first over the links between repeaters.
+ *
+ * @param ctl The controller; locked.
+ * @param from NodeID of the source.
+ * @param to NodeID of the destination.
+ * @param used Per NodeID, not 0 for the repeaters not to use; those of the route are added.
+ * @param route Filled in.
+ * @return Whether there is one.
+ */
+static bool find_route(struct zwave_ctl *ctl, uint8_t from, uint8_t to,
+		       uint8_t used[ZWAVE_NODE_ID_MAX + 1], struct zwave_nwk_route *route)
+{
+	/* The node each one was reached from; and how many repeaters lead to it. */
+	uint8_t parent[ZWAVE_NODE_ID_MAX + 1] = {0};
+	uint8_t repeaters[ZWAVE_NODE_ID_MAX + 1] = {0};
+	uint8_t queue[ZWAVE_NODE_ID_MAX];
+	int head = 0;
+	int tail = 0;
+
+	parent[from] = from;
+	queue[tail++] = from;
+	while (head < tail && parent[to] == 0) {
+		const uint8_t at = queue[head++];
+
+		for (int id = 1; id <= ZWAVE_NODE_ID_MAX; id++) {
+			if (parent[id] != 0 || !in_list(ctl, id) || !linked(ctl, at, id) ||
+			    (id == to ? at == from
+				      : used[id] != 0 ||
+						repeaters[at] == ZWAVE_NWK_MAX_REPEATERS ||
+						!zwave_ctl_node_repeats(entry(ctl, id)))) {
+				continue;
+			}
+			parent[id] = at;
+			repeaters[id] = repeaters[at] + 1;
+			queue[tail++] = id;
+		}
+	}
+	if (parent[to] == 0) {
+		return false;
+	}
+
+	memset(route, 0, sizeof(*route));
+	route->hops = repeaters[parent[to]];
+	for (uint8_t id = parent[to], i = route->hops; i > 0; id = parent[id]) {
+		route->repeaters[--i] = id;
+		used[id] = 1;
+	}
+
+	return true;
+}
+
+uint8_t zwave_ctl_routes(struct zwave_ctl *ctl, uint8_t from, uint8_t to,
+			 struct zwave_nwk_route *routes, uint8_t max)
+{
+	uint8_t used[ZWAVE_NODE_ID_MAX + 1] = {0};
+	uint8_t count = 0;
+
+	k_mutex_lock(&ctl->lock, K_FOREVER);
+	while (from != to && in_list(ctl, from) && in_list(ctl, to) && count < max &&
+	       find_route(ctl, from, to, used, &routes[count])) {
+		count++;
+	}
+	k_mutex_unlock(&ctl->lock);
+
+	return count;
+}
+
+/** Send one Assign Return Route Command (5006 clause 4.3.2.12). */
+static int assign_route(struct zwave_ctl *ctl, uint8_t node_id, uint8_t dst, uint8_t number,
+			const struct zwave_nwk_route *route)
+{
+	uint8_t cmd[ARR_LEN] = {ZWAVE_CC_PROTOCOL, ZWAVE_CMD_ASSIGN_RETURN_ROUTE, dst};
+	uint8_t wake_up = 0;
+
+	switch (zwave_ctl_node_fl_interval_ms(entry(ctl, dst))) {
+	case ZWAVE_MAC_FL_250MS:
+		wake_up = ARR_WAKE_UP_250MS;
+		break;
+	case ZWAVE_MAC_FL_1000MS:
+		wake_up = ARR_WAKE_UP_1000MS;
+		break;
+	default:
+		break;
+	}
+	cmd[ARR_ROUTE] = FIELD_PREP(ARR_ROUTE_NUMBER, number) | FIELD_PREP(ARR_HOPS, route->hops);
+	memcpy(&cmd[ARR_REPEATERS], route->repeaters, route->hops);
+	cmd[ARR_DST_INFO] = FIELD_PREP(ARR_DST_SPEED, RATE_CODE(DEFAULT_RATE)) |
+			    FIELD_PREP(ARR_DST_WAKE_UP, wake_up);
+
+	return zwave_nwk_send(ctl->nwk, node_id, cmd, sizeof(cmd));
+}
+
+int zwave_ctl_assign_return_routes(struct zwave_ctl *ctl, uint8_t node_id, uint8_t dst)
+{
+	/* The first one stays direct range. */
+	struct zwave_nwk_route routes[RETURN_ROUTES] = {0};
+	uint8_t count;
+	uint8_t first;
+	int ret = 0;
+
+	if (node_id == ZWAVE_CTL_NODE_ID || node_id == dst || !in_list(ctl, node_id) ||
+	    !in_list(ctl, dst)) {
+		return -ENOENT;
+	}
+	count = 1 + zwave_ctl_routes(ctl, node_id, dst, &routes[1], RETURN_ROUTES - 1);
+	/* Without direct range, only if nothing is known, so that the node drops its old routes. */
+	first = count > 1 && !linked(ctl, node_id, dst) ? 1 : 0;
+	for (uint8_t i = first; i < count && ret == 0; i++) {
+		ret = assign_route(ctl, node_id, dst, i - first, &routes[i]);
+	}
+
+	return ret;
+}
+
+int zwave_ctl_delete_return_routes(struct zwave_ctl *ctl, uint8_t node_id)
+{
+	if (node_id == ZWAVE_CTL_NODE_ID || !in_list(ctl, node_id)) {
+		return -ENOENT;
+	}
+
+	/*
+	 * No clause describes a deletion: a new set of routes to the controller that is direct
+	 * range alone. shortcut: other destinations keep theirs, needed if nodes associated with
+	 * each other are to forget them.
+	 */
+	return assign_route(ctl, node_id, ZWAVE_CTL_NODE_ID, 0,
+			    &(const struct zwave_nwk_route){0});
 }
 
 int zwave_ctl_node(struct zwave_ctl *ctl, uint8_t node_id, struct zwave_ctl_node *node)

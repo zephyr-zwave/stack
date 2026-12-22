@@ -44,6 +44,9 @@ enum sapi_cmd {
 	CMD_GET_NETWORK_IDS = 0x20,
 	CMD_GET_NODE_PROTOCOL_INFO = 0x41,
 	CMD_SET_DEFAULT = 0x42,
+	CMD_ASSIGN_RETURN_ROUTE = 0x46,
+	CMD_DELETE_RETURN_ROUTE = 0x47,
+	CMD_REQUEST_NEIGHBOR_UPDATE = 0x48,
 	CMD_APPLICATION_UPDATE = 0x49,
 	CMD_ADD_NODE = 0x4A,
 	CMD_REMOVE_NODE = 0x4B,
@@ -51,6 +54,7 @@ enum sapi_cmd {
 	CMD_REQUEST_NODE_INFO = 0x60,
 	CMD_REMOVE_FAILED_NODE = 0x61,
 	CMD_IS_FAILED_NODE = 0x62,
+	CMD_GET_NEIGHBORS = 0x80,
 };
 
 /** Bytes of the bitmask of supported commands. */
@@ -95,6 +99,13 @@ enum sapi_cmd {
 #define TX_NO_ACK 0x01
 /** Tx Status: not sent. */
 #define TX_FAIL   0x02
+
+/** Request Node Neighbor Discovery: under way. */
+#define DISCOVERY_STARTED 0x21
+/** Request Node Neighbor Discovery: the node told its neighbours. */
+#define DISCOVERY_DONE    0x22
+/** Request Node Neighbor Discovery: it did not. */
+#define DISCOVERY_FAILED  0x23
 
 /** Rx Status: received as broadcast. */
 #define RX_BROADCAST BIT(2)
@@ -220,6 +231,9 @@ static void call_back(uint8_t cmd, uint8_t session, uint8_t status)
 	}
 }
 
+/** Session of the last Request Node Neighbor Discovery command. */
+static uint8_t discovery_session;
+
 /** Set or clear a node's bit in a bitmask. */
 static void mask_write(uint8_t *mask, uint8_t node_id, bool value)
 {
@@ -272,11 +286,17 @@ static void notify_mode(enum mode_status status, uint8_t node_id, const struct z
 	}
 }
 
-/** Controller callback: adding or removing a node made progress. */
+/** Controller callback: adding, removing or asking a node made progress. */
 static void on_ctl_event(struct zwave_ctl *c, enum zwave_ctl_event event, uint8_t node_id)
 {
 	ARG_UNUSED(c);
 
+	if (event == ZWAVE_CTL_EVT_NEIGHBOURS_UPDATED || event == ZWAVE_CTL_EVT_NEIGHBOURS_FAILED) {
+		call_back(CMD_REQUEST_NEIGHBOR_UPDATE, discovery_session,
+			  event == ZWAVE_CTL_EVT_NEIGHBOURS_UPDATED ? DISCOVERY_DONE
+								    : DISCOVERY_FAILED);
+		return;
+	}
 	mode.busy = event == ZWAVE_CTL_EVT_NODE_FOUND;
 	switch (event) {
 	case ZWAVE_CTL_EVT_NODE_FOUND:
@@ -293,6 +313,8 @@ static void on_ctl_event(struct zwave_ctl *c, enum zwave_ctl_event event, uint8_
 		break;
 	case ZWAVE_CTL_EVT_NODE_FAILED:
 		notify_mode(MODE_FAILED, node_id, NULL);
+		break;
+	default:
 		break;
 	}
 }
@@ -341,16 +363,20 @@ static void on_nwk_event(struct zwave_nwk *n, enum zwave_nwk_event event)
 	ARG_UNUSED(event);
 }
 
-/** Send a Z-Wave frame, blocking; returns its Tx Status. */
-static uint8_t send(uint8_t dst, const uint8_t *data, uint8_t len)
+/** Remember whether a node took a frame; returns the Tx Status of that. */
+static uint8_t tx_status(uint8_t dst, int ret)
 {
-	int ret = zwave_nwk_send(&nwk, dst, data, len);
-
 	if (IN_RANGE(dst, 1, ZWAVE_NODE_ID_MAX) && (ret == 0 || ret == -ETIMEDOUT)) {
 		mask_write(failed, dst, ret != 0);
 	}
 
 	return ret == 0 ? TX_OK : ret == -ETIMEDOUT ? TX_NO_ACK : TX_FAIL;
+}
+
+/** Send a Z-Wave frame, blocking; returns its Tx Status. */
+static uint8_t send(uint8_t dst, const uint8_t *data, uint8_t len)
+{
+	return tx_status(dst, zwave_nwk_send(&nwk, dst, data, len));
 }
 
 /** Tell the host that the module is up. */
@@ -663,6 +689,55 @@ static void is_failed_node(const uint8_t *p, uint8_t len)
 			     (failed[bit / BITS_PER_BYTE] & BIT(bit % BITS_PER_BYTE)) != 0);
 }
 
+/** Request: NodeID, destination of the routes, session. */
+static void assign_return_route(const uint8_t *p, uint8_t len)
+{
+	ARG_UNUSED(len);
+
+	respond_byte(CMD_ASSIGN_RETURN_ROUTE, STATUS_OK);
+	call_back(CMD_ASSIGN_RETURN_ROUTE, p[2],
+		  tx_status(p[0], zwave_ctl_assign_return_routes(&ctl, p[0], p[1])));
+}
+
+/** Request: NodeID, session. */
+static void delete_return_route(const uint8_t *p, uint8_t len)
+{
+	ARG_UNUSED(len);
+
+	respond_byte(CMD_DELETE_RETURN_ROUTE, STATUS_OK);
+	call_back(CMD_DELETE_RETURN_ROUTE, p[1],
+		  tx_status(p[0], zwave_ctl_delete_return_routes(&ctl, p[0])));
+}
+
+/** Request: NodeID, session. It has callbacks but no response. */
+static void request_neighbor_update(const uint8_t *p, uint8_t len)
+{
+	int ret;
+
+	ARG_UNUSED(len);
+
+	/* The end may come before this thread goes on. */
+	k_sched_lock();
+	ret = zwave_ctl_update_neighbours(&ctl, p[0]);
+	if (ret == 0) {
+		discovery_session = p[1];
+	}
+	call_back(CMD_REQUEST_NEIGHBOR_UPDATE, p[1], ret == 0 ? DISCOVERY_STARTED : DISCOVERY_FAILED);
+	k_sched_unlock();
+}
+
+/** Request: NodeID, whether to leave out bad links and nodes that do not repeat. */
+static void get_neighbors(const uint8_t *p, uint8_t len)
+{
+	uint8_t res[ZWAVE_NWK_NODE_MASK_SIZE];
+
+	ARG_UNUSED(len);
+
+	/* shortcut: bad links are not told apart, as nothing measures them yet. */
+	zwave_ctl_neighbours(&ctl, p[0], p[2] != 0, res);
+	respond(CMD_GET_NEIGHBORS, res, sizeof(res));
+}
+
 static void get_capabilities(const uint8_t *p, uint8_t len);
 
 /** The commands. */
@@ -689,6 +764,9 @@ static const struct {
 	{CMD_GET_NETWORK_IDS, 0, get_network_ids},
 	{CMD_GET_NODE_PROTOCOL_INFO, 1, get_node_protocol_info},
 	{CMD_SET_DEFAULT, 1, set_default},
+	{CMD_ASSIGN_RETURN_ROUTE, 3, assign_return_route},
+	{CMD_DELETE_RETURN_ROUTE, 2, delete_return_route},
+	{CMD_REQUEST_NEIGHBOR_UPDATE, 2, request_neighbor_update},
 	{CMD_APPLICATION_UPDATE, 0, NULL},
 	{CMD_ADD_NODE, 2, add_node},
 	{CMD_REMOVE_NODE, 2, remove_node},
@@ -696,6 +774,7 @@ static const struct {
 	{CMD_REQUEST_NODE_INFO, 1, request_node_info},
 	{CMD_REMOVE_FAILED_NODE, 2, remove_failed_node},
 	{CMD_IS_FAILED_NODE, 1, is_failed_node},
+	{CMD_GET_NEIGHBORS, 3, get_neighbors},
 };
 
 static void get_capabilities(const uint8_t *p, uint8_t len)

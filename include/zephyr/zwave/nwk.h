@@ -131,6 +131,11 @@ struct zwave_nwk_route {
 	uint8_t hops;
 	/** Repeater NodeIDs. */
 	uint8_t repeaters[ZWAVE_NWK_MAX_REPEATERS];
+	/**
+	 * Wake Up Interval of an FL destination, @ref ZWAVE_MAC_FL_250MS or
+	 * @ref ZWAVE_MAC_FL_1000MS, or 0. Of the destination, so the same in all its routes.
+	 */
+	uint16_t wake_up_ms;
 };
 
 /** The return routes of a node, to keep across reboots. */
@@ -169,6 +174,9 @@ struct zwave_nwk {
 	uint8_t route_dst[CONFIG_ZWAVE_NWK_RETURN_ROUTE_DESTS];
 	struct zwave_nwk_route routes[CONFIG_ZWAVE_NWK_RETURN_ROUTE_DESTS]
 				     [CONFIG_ZWAVE_NWK_RETURN_ROUTES];
+	uint8_t last_route_dst[CONFIG_ZWAVE_NWK_LAST_ROUTES];
+	struct zwave_nwk_route last_route[CONFIG_ZWAVE_NWK_LAST_ROUTES];
+	uint8_t last_route_next;
 	uint8_t last_rate[ZWAVE_NODE_ID_MAX + 1];
 	struct k_mutex lock;
 	struct k_msgq rxq;
@@ -177,13 +185,33 @@ struct zwave_nwk {
 	struct k_sem routed_ack_sem;
 	uint8_t routed_ack_from;
 	atomic_t routed_ack_wanted;
+	bool routed_error;
+	struct k_mutex routed_lock;
+	struct k_mutex hop_lock;
+	struct {
+		uint8_t src;
+		uint8_t dst;
+		uint8_t seq;
+		uint8_t hops;
+		bool reply;
+	} hop;
+	atomic_t hop_wanted;
+	uint8_t routed_src;
+	uint8_t routed_seq;
+	bool routed_reply;
+	int64_t routed_time;
+	/* From here on, zwave_nwk_init() keeps what is there. */
+	struct k_work_q workq;
+	bool workq_started;
+	K_KERNEL_STACK_MEMBER(workq_stack, CONFIG_ZWAVE_NWK_THREAD_STACK_SIZE);
 	/** @endcond */
 };
 
 /**
  * @brief Set up the network layer on a radio, receiver off.
  *
- * @param nwk State to initialize.
+ * @param nwk State to initialize; zeroed before the first call, as a static one is. It has a
+ *	      thread of its own, which later calls keep.
  * @param radio The radio.
  * @param info What to advertise; must stay valid.
  * @param cb Application callbacks; must stay valid.
@@ -243,8 +271,10 @@ void zwave_nwk_smart_start_stop(struct zwave_nwk *nwk);
 /**
  * @brief Send an application frame to a node and wait for its acknowledgement.
  *
- * Tries direct range first, then the return routes assigned for @p dst (5006 clause
- * 4.5.1.3).
+ * Tries the route that last worked, direct range, then the return routes assigned for @p dst,
+ * or on a controller the routes it calculates (5006 clause 4.5.1.3). An FL destination is woken
+ * with a beam when it does not answer: one that this node knows as such, as a controller or from
+ * an Assign Return Route Command. That takes up to seconds.
  *
  * @param nwk The network layer; started and included.
  * @param dst Destination NodeID, or @ref ZWAVE_NODE_ID_BROADCAST (sent once, unacknowledged).

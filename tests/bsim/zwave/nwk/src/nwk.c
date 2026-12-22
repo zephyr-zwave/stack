@@ -574,7 +574,9 @@ ZTEST(zwave_nwk, test_fl_node)
 
 	k_msleep(FL_AWAKE_MS);
 	zassert_false(b_answers(), "awake");
-	zassert_ok(zwave_radio_remote_beam(radio_c, NODE_B, HOME_ID_HASH, BEAM_LONG_MS));
+	zassert_ok(zwave_radio_tx_beam(
+		radio_c, &(struct zwave_radio_beam){.node_id = NODE_B, .home_id_hash = HOME_ID_HASH},
+		BEAM_LONG_MS));
 	zassert_true(b_answers());
 
 	zwave_nwk_keep_awake(&nwk_b, true);

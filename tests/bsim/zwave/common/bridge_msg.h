@@ -44,7 +44,7 @@ enum bridge_msg_type {
 	BRIDGE_TX,
 	/** zwave_radio_receive_beam(); NodeID in @c arg. */
 	BRIDGE_RECEIVE_BEAM,
-	/** Send @c beam for @c arg milliseconds. */
+	/** zwave_radio_tx_beam(); @c beam, and milliseconds in @c arg. */
 	BRIDGE_BEAM,
 	/** From the bridge: a request is done; its return value in @c arg. */
 	BRIDGE_RESULT,

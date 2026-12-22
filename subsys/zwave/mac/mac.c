@@ -46,6 +46,20 @@ LOG_MODULE_REGISTER(zwave_mac, CONFIG_ZWAVE_MAC_LOG_LEVEL);
 /** How long an FL node stays awake after communicating, in ms (5046 clause 8.4.8). */
 #define FL_AWAKE_MS 2000
 
+/** Recommended length of the beam that wakes a 1000 ms FL node, in ms... */
+#define BEAM_LONG_MS  1100
+/** ...and a 250 ms one (G.9959 clause 8.1.3.10). */
+#define BEAM_SHORT_MS 275
+
+/**
+ * How long the next repeater may take to repeat a frame, in ms, besides the air time: its network
+ * layer's thread and its CCA. No clause gives a value.
+ */
+#define SILENT_ACK_WAIT_MS 40
+
+/** PHY and MAC overhead of a frame, in octets, at most: preamble, start of frame and FCS. */
+#define FRAME_OVERHEAD 43
+
 /** Beaming information of a 250 ms FL node: short continuous beam (G.9959 Table 8-14a). */
 #define BEAM_INFO_SHORT 0x1
 /** Beaming information of a 1000 ms FL node: long continuous beam. */
@@ -84,11 +98,29 @@ static k_timeout_t ack_wait(enum zwave_radio_rate rate)
 		      CONFIG_ZWAVE_MAC_ACK_WAIT_MARGIN_US);
 }
 
+/** How long to wait for the next repeater to repeat a PSDU of @p len octets. */
+static k_timeout_t silent_ack_wait(enum zwave_radio_rate rate, uint8_t len)
+{
+	return K_MSEC(SILENT_ACK_WAIT_MS +
+		      (len + FRAME_OVERHEAD) * BITS_PER_BYTE * MSEC_PER_SEC / bit_rates[rate]);
+}
+
 /** A random backoff strictly between aMacMinRetransmitDelay and aMacMaxRetransmitDelay. */
 static k_timeout_t backoff(void)
 {
 	return K_MSEC(MIN_RETRANSMIT_DELAY_MS + 1 +
 		      sys_rand32_get() % (MAX_RETRANSMIT_DELAY_MS - MIN_RETRANSMIT_DELAY_MS - 1));
+}
+
+/** Set the transmit power, if it is another one. */
+static void set_power(struct zwave_mac *mac, bool low_power)
+{
+	int8_t dbm = low_power ? CONFIG_ZWAVE_MAC_TX_POWER_LOW_DBM
+			       : CONFIG_ZWAVE_MAC_TX_POWER_NORMAL_DBM;
+
+	if (dbm != mac->tx_power_dbm && zwave_radio_set_tx_power(mac->radio, dbm) == 0) {
+		mac->tx_power_dbm = dbm;
+	}
 }
 
 /**
@@ -106,12 +138,7 @@ static k_timeout_t backoff(void)
 static int radio_tx(struct zwave_mac *mac, uint8_t channel, enum zwave_radio_rate rate,
 		    const uint8_t *psdu, uint8_t len, bool low_power, uint32_t flags)
 {
-	int8_t dbm = low_power ? CONFIG_ZWAVE_MAC_TX_POWER_LOW_DBM
-			       : CONFIG_ZWAVE_MAC_TX_POWER_NORMAL_DBM;
-
-	if (dbm != mac->tx_power_dbm && zwave_radio_set_tx_power(mac->radio, dbm) == 0) {
-		mac->tx_power_dbm = dbm;
-	}
+	set_power(mac, low_power);
 
 	return zwave_radio_tx(mac->radio, channel, rate, psdu, len, flags);
 }
@@ -179,8 +206,20 @@ static void send_ack(struct zwave_mac *mac, const struct zwave_mac_frame *rx)
 static bool ack_matches(struct zwave_mac *mac, const struct zwave_mac_frame *f)
 {
 	return (f->home_id == mac->ack_home_id[0] || f->home_id == mac->ack_home_id[1]) &&
-	       f->src == mac->ack_src && f->dst == mac->node_id &&
+	       f->src == mac->ack_src && f->dst == mac->ack_dst &&
 	       (f->seq == mac->ack_seq || f->seq == SEQ_LEGACY_ACK);
+}
+
+void zwave_mac_ack(struct zwave_mac *mac, const struct zwave_mac_frame *frame)
+{
+	send_ack(mac, frame);
+}
+
+void zwave_mac_silent_ack(struct zwave_mac *mac)
+{
+	if (atomic_cas(&mac->ack_wanted, true, false)) {
+		k_sem_give(&mac->ack_sem);
+	}
 }
 
 /** Radio receive callback: filter, acknowledge and pass up (G.9959 clause 8.1.5.1.3). */
@@ -437,19 +476,28 @@ int zwave_mac_stop(struct zwave_mac *mac)
  *
  * @param mac The MAC.
  * @param tx The request.
- * @param psdu The encoded MPDU.
+ * @param psdu The encoded MPDU, or NULL to send the beam.
  * @param len Its length.
+ * @param beam The beam.
  * @return 0, -EBUSY (NO_CCA) or the radio's error.
  */
 static int tx_with_cca(struct zwave_mac *mac, const struct zwave_mac_tx *tx, const uint8_t *psdu,
-		       uint8_t len)
+		       uint8_t len, const struct zwave_radio_beam *beam)
 {
 	int64_t deadline = k_uptime_get() + CCA_RETRY_DURATION_MS;
 	int ret;
 
 	while (true) {
-		ret = radio_tx(mac, tx->channel, tx->rate, psdu, len, tx->low_power,
-			       ZWAVE_RADIO_TX_CCA);
+		if (psdu != NULL) {
+			ret = radio_tx(mac, tx->channel, tx->rate, psdu, len, tx->low_power,
+				       ZWAVE_RADIO_TX_CCA);
+		} else {
+			set_power(mac, tx->low_power);
+			ret = zwave_radio_tx_beam(mac->radio, beam,
+						  tx->wake_up_ms == ZWAVE_MAC_FL_250MS
+							  ? BEAM_SHORT_MS
+							  : BEAM_LONG_MS);
+		}
 		if (ret != -EBUSY || k_uptime_get() >= deadline) {
 			return ret;
 		}
@@ -477,7 +525,13 @@ int zwave_mac_send(struct zwave_mac *mac, const struct zwave_mac_tx *tx)
 		.payload = tx->payload,
 		.payload_len = tx->payload_len,
 	};
+	const struct zwave_radio_beam beam = {
+		.node_id = tx->dst,
+		.home_id_hash = home_id_hash(f.home_id),
+	};
+	const bool wait_ack = tx->ack_req || tx->next_hop != ZWAVE_NODE_ID_UNINIT;
 	uint8_t psdu[ZWAVE_RADIO_MAX_FRAME_SIZE];
+	k_timeout_t wait;
 	/* NodeID 0 or 0xEF is a joining node, addressed during inclusion (5006 4.5.4.1). */
 	bool to_node = tx->mcast_mask == NULL &&
 		       (tx->dst <= ZWAVE_NODE_ID_MAX || tx->dst == ZWAVE_NODE_ID_JOINING);
@@ -489,7 +543,7 @@ int zwave_mac_send(struct zwave_mac *mac, const struct zwave_mac_tx *tx)
 	}
 	if (tx->seq < SEQ_MIN || tx->seq > SEQ_MAX || tx->rate >= ZWAVE_RADIO_RATE_COUNT ||
 	    (tx->explore && (tx->ack_req || tx->dst != ZWAVE_NODE_ID_BROADCAST)) ||
-	    (tx->ack_req && !to_node) ||
+	    (wait_ack && !to_node) ||
 	    (tx->mcast_mask == NULL && !to_node && tx->dst != ZWAVE_NODE_ID_BROADCAST)) {
 		return -EINVAL;
 	}
@@ -503,8 +557,16 @@ int zwave_mac_send(struct zwave_mac *mac, const struct zwave_mac_tx *tx)
 	if (ret != 0) {
 		goto out;
 	}
-	if (tx->ack_req) {
-		mac->ack_src = tx->dst;
+	if (tx->wake_up_ms != 0) {
+		ret = tx_with_cca(mac, tx, NULL, 0, &beam);
+		if (ret != 0) {
+			goto out;
+		}
+	}
+	wait = tx->ack_req ? ack_wait(tx->rate) : silent_ack_wait(tx->rate, len);
+	if (wait_ack) {
+		mac->ack_src = tx->ack_req ? tx->dst : tx->next_hop;
+		mac->ack_dst = f.src;
 		mac->ack_seq = tx->seq;
 		mac->ack_home_id[0] = f.home_id;
 		mac->ack_home_id[1] = tx->ack_home_id != 0 ? tx->ack_home_id : f.home_id;
@@ -518,11 +580,11 @@ int zwave_mac_send(struct zwave_mac *mac, const struct zwave_mac_tx *tx)
 			ret = 0;
 			break;
 		}
-		ret = tx_with_cca(mac, tx, psdu, len);
-		if (ret != 0 || !tx->ack_req) {
+		ret = tx_with_cca(mac, tx, psdu, len, NULL);
+		if (ret != 0 || !wait_ack) {
 			break;
 		}
-		ret = k_sem_take(&mac->ack_sem, ack_wait(tx->rate)) == 0 ? 0 : -ETIMEDOUT;
+		ret = k_sem_take(&mac->ack_sem, wait) == 0 ? 0 : -ETIMEDOUT;
 		if (ret == 0) {
 			break;
 		}

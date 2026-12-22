@@ -146,7 +146,8 @@ def identity(h):
     assert caps[:8] == bytes([1, 0, 0x12, 0x34, 0x56, 0x78, 0x9A, 0xBC])
     assert supported(caps[8:]) == {
         0x02, 0x03, 0x04, 0x05, 0x07, 0x08, 0x09, 0x0A, 0x0B, 0x13, 0x15, 0x16,
-        0x20, 0x41, 0x42, 0x49, 0x4A, 0x4B, 0x56, 0x60, 0x61, 0x62,
+        0x20, 0x41, 0x42, 0x46, 0x47, 0x48, 0x49, 0x4A, 0x4B, 0x56, 0x60, 0x61, 0x62,
+        0x80,
     }  # fmt: skip
     version = h.ask(0x15)
     assert len(version) == 13 and version.startswith(b"Z-Wave ") and version[12] == 1
@@ -262,6 +263,24 @@ def light(h):
     # It answers: not a failed node
     assert h.ask(0x61, LIGHT, OTHER) == b"\0"
     h.expect(REQ, 0x61, OTHER, 0x00, timeout=5000)
+
+    # Neighbours: they find each other, and both repeat
+    h.send(0x48, LIGHT, OTHER)
+    h.expect(REQ, 0x48, OTHER, 0x21)
+    h.expect(REQ, 0x48, OTHER, 0x22, timeout=15000)
+    assert supported(h.ask(0x80, LIGHT, 0, 0)) == {1}
+    assert supported(h.ask(0x80, 1, 0, 1)) == {LIGHT}
+    assert supported(h.ask(0x80, LIGHT, 0, 1)) == {1}
+    h.send(0x48, 9, OTHER)
+    h.expect(REQ, 0x48, OTHER, 0x23)
+
+    # Return routes
+    assert h.ask(0x46, LIGHT, 1, OTHER) == b"\1"
+    h.expect(REQ, 0x46, OTHER, 0x00, timeout=5000)
+    assert h.ask(0x47, LIGHT, OTHER) == b"\1"
+    h.expect(REQ, 0x47, OTHER, 0x00, timeout=5000)
+    assert h.ask(0x46, 9, 1, OTHER) == b"\1"
+    h.expect(REQ, 0x46, OTHER, 0x02, timeout=5000)
 
     # A node that is not there
     assert h.ask(0x13, 9, 2, 0x20, 0x02, 0x25, SEND) == b"\1"

@@ -47,15 +47,15 @@ Labs' Serial API controller driven by zwave-js 15.34.1.
 | Specification | Area | Status | Notes |
 |---------------|------|--------|-------|
 | ITU-T G.9959 clause 7, 5005, 5013 | PHY and frequency plans | Partial | Radio driver API and EFR32 (RAIL) driver, which also runs in simulation, on models of RAIL; R1, R2 and R3; the frequency plans of all 10 regions are in the drivers, only EU is tested on hardware. The 5013 test cases were not run as such. |
-| ITU-T G.9959 clause 8, 5004, 5011 | MAC | Partial | Singlecast, multicast, broadcast, ACK, retransmission, LBT and random backoff, HomeID filtering, Explore MPDUs (sending), channel configurations 1 and 2. Beams: receiving (FLiRS nodes, 1000 ms and 250 ms), not sending. Missing: channel configuration 3 (JP, KR); CCA finding the channel busy is untested. Sim tests follow 5011. |
+| ITU-T G.9959 clause 8, 5004, 5011 | MAC | Partial | Singlecast, multicast, broadcast, ACK, retransmission, LBT and random backoff, HomeID filtering, Explore MPDUs (sending), channel configurations 1 and 2. Beams, 1000 ms and 250 ms: receiving (FLiRS nodes), and sending (tested in simulation only). Missing: channel configuration 3 (JP, KR); CCA finding the channel busy is untested. Sim tests follow 5011. |
 | ITU-T G.9959 clause 10 | SAR (Transport Service) | Yes | As the Transport Service Command Class, below. |
-| 5006 chapter 4, 5012 | Classic network layer | Partial | End nodes, and the first part of the controller; see the network layer table. The 5012 test cases were not run as such. |
+| 5006 chapter 4, 5012 | Classic network layer | Partial | End nodes, and a controller that adds nodes and routes to them; see the network layer table. The 5012 test cases were not run as such. |
 | 5006 chapter 6, 5009, 5007, 5008, 5010 | Z-Wave Long Range | No | |
 | 5046 chapters 2 to 6 | Command classes | Partial | 20 of 137 in part or in full, the No Operation and Z-Wave Protocol classes included; see the command class table. |
 | 5046 chapter 7 | Z-Wave Plus v2 device types | Partial | Binary Switch, always listening (`samples/zwave/light`) or battery powered (`samples/zwave/siren`), and Door Lock (`samples/zwave/door_lock`), which lacks the Security 0 its device type mandates. Every command class Z-Wave Plus v2 requires is there, some in part. |
 | 5046 clauses 4.2.5 to 4.2.7 | Security | Partial | S2 version 2 for a joining node; see the security table. No S0. |
 | 5044, 5043 | SmartStart QR code, provisioning information | Partial | QR code version 1 with the ProductType and ProductID TLVs; none of the other 5043 types. |
-| 5023 | Host API (Serial API) | Partial | What zwave-js needs to start, add, use and remove nodes (`samples/zwave/serial_api`). No SUC/SIS, routes, SmartStart, NVM backup, RF region commands, Send Data abort or Tx Status Report. Tested in simulation only. |
+| 5023 | Host API (Serial API) | Partial | What zwave-js needs to start, add, use and remove nodes, their neighbours and return routes (`samples/zwave/serial_api`). No SUC/SIS, priority routes, SmartStart, NVM backup, RF region commands, Send Data abort or Tx Status Report. Tested in simulation only. |
 | 5032, 5037, 5042 | Registries | Yes | Lifeline commands, icon types and indicator IDs come from them. |
 
 ### Network layer (5006 chapter 4)
@@ -68,18 +68,19 @@ The controller (`CONFIG_ZWAVE_NWK_CONTROLLER`) is tested in simulation only.
 | SmartStart inclusion, Included Node Information | Yes | No |
 | Network Wide Inclusion and Exclusion, Set NWI Mode, Exclude Request | No | No |
 | Node Information, Request Node Information | Yes | Yes |
-| Neighbour discovery: Find and Get Nodes in Range, NOP Power, Range Info, Command Complete | Yes, without NOP Power dampening | At inclusion, for always listening nodes |
-| Return routes: Assign Return Route | Yes | No |
+| Neighbour discovery: Find and Get Nodes in Range, NOP Power, Range Info, Command Complete | Yes, without NOP Power dampening | Yes, at inclusion and on request, for always listening and FLiRS nodes; bad links are not measured |
+| Return routes: Assign Return Route | Yes | Yes; deleting them assigns empty ones, as 5006 describes no other way |
 | Priority and SUC return routes | No | No |
-| Routed frames: sending, repeating, Routed ACK | Yes | Answering and repeating only; it computes no routes |
-| Routed Error, silent ACK | No | No |
+| Routed frames: sending, repeating, Routed ACK | Yes | Yes: the last working route, direct range, then the shortest ones over the known neighbours |
+| Routed Error, silent ACK | Yes | Yes |
 | Explore frames | Inclusion Request sending only; no Normal or Search Result frames, no repeating, no route discovery | No |
 | Lost, Accept Lost | No | No |
 | Network Layer Security (covered commands only S2 encrypted) | Yes | No |
 | Keeping HomeID, NodeID and return routes across reboots | Yes | HomeID, node list and neighbours |
-| Forming a network, node list, removing failed nodes | N/A | Yes, except failed FLiRS nodes |
-| Routing table, SUC and SIS, controller replication, network updates | N/A | No |
-| Frequently listening (FLiRS) nodes: sleep, wake-up beam detection | Yes, being woken; no beams to wake others | No |
+| Forming a network, node list, removing failed nodes | N/A | Yes |
+| Routing table | N/A | Yes |
+| SUC and SIS, controller replication, network updates | N/A | No |
+| Frequently listening (FLiRS) nodes: sleep, wake-up beam detection | Yes; waking others too, also as the last repeater of a route | Waking them: yes. It never sleeps itself |
 | Sleeping nodes that wake up by themselves (Wake Up) | No | No |
 
 ### Security (5046 clauses 4.2.5 to 4.2.7)
@@ -278,10 +279,13 @@ zwave/tools/docker/run.sh west twister -p efr32zg23_bsim --fixture bsim_multi_te
 ```
 
 A test (`tests/bsim/zwave`) runs in one device, which holds the stack under test on its own
-radio. Except in `controller` and `serial_api`, where a controller and a light each run a full stack on a device of
-their own, its other radios, the test's peers, are the radios of further devices, driven over a
+radio. Except in `controller`, `routing` and `serial_api`, where a controller and its nodes each run a full
+stack on a device of their own, its other radios, the test's peers, are the radios of further devices, driven over a
 BabbleSim side channel (`tests/bsim/zwave/common`). `tests_scripts` has the script that starts
 the devices and the phy.
+
+In `routing` the controller loses direct range to a sleeping (FLiRS) node, as the channel's
+attenuation changes, and reaches it through a light, which sends the beam.
 
 In `serial_api` the controller has a host outside the simulation: a script that checks single
 frames, and zwave-js, which adds the light with S2, switches it and removes it. An extra device

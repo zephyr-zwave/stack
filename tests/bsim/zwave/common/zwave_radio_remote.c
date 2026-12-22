@@ -237,14 +237,15 @@ static int remote_receive_beam(const struct device *dev, uint8_t node_id,
 	return ret;
 }
 
-int zwave_radio_remote_beam(const struct device *from, uint8_t node_id, uint8_t home_id_hash,
-			    uint32_t duration_ms)
+/** @copydoc zwave_radio_tx_beam */
+static int remote_tx_beam(const struct device *dev, const struct zwave_radio_beam *beam,
+			  uint32_t duration_ms)
 {
-	struct remote_data *data = from->data;
+	struct remote_data *data = dev->data;
 	struct bridge_msg msg = {
 		.type = BRIDGE_BEAM,
 		.arg = duration_ms,
-		.beam = {.node_id = node_id, .home_id_hash = home_id_hash},
+		.beam = *beam,
 	};
 	int ret;
 
@@ -272,6 +273,7 @@ static DEVICE_API(zwave_radio, remote_api) = {
 	.stop = remote_stop,
 	.tx = remote_tx,
 	.receive_beam = remote_receive_beam,
+	.tx_beam = remote_tx_beam,
 };
 
 /** Set up one radio, and with the last one the links to all; does nothing in a bridge. */

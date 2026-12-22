@@ -143,6 +143,8 @@ __subsystem struct zwave_radio_driver_api {
 		  const uint8_t *psdu, uint8_t len, uint32_t flags);
 	int (*receive_beam)(const struct device *dev, uint8_t node_id,
 			    struct zwave_radio_beam *beam);
+	int (*tx_beam)(const struct device *dev, const struct zwave_radio_beam *beam,
+		       uint32_t duration_ms);
 };
 /** @endcond */
 
@@ -254,6 +256,27 @@ static inline int zwave_radio_receive_beam(const struct device *dev, uint8_t nod
 					   struct zwave_radio_beam *beam)
 {
 	return DEVICE_API_GET(zwave_radio, dev)->receive_beam(dev, node_id, beam);
+}
+
+/**
+ * @brief Send a continuous beam (G.9959 clause 8.1.3.10) after a clear CCA and wait for its end.
+ *
+ * The receiver is back on afterwards. The radio must be started.
+ *
+ * @param dev The radio.
+ * @param beam Whom to wake.
+ * @param duration_ms How long it lasts, at most; it ends within one beam fragment of that.
+ * @retval 0 Sent.
+ * @retval -EINVAL Too short for one fragment.
+ * @retval -ENOTSUP The frequency plan has no R2, the data rate of beams.
+ * @retval -ENETDOWN The radio is stopped.
+ * @retval -EBUSY The CCA found the channel busy; nothing was sent.
+ * @retval -EIO The radio failed.
+ */
+static inline int zwave_radio_tx_beam(const struct device *dev,
+				      const struct zwave_radio_beam *beam, uint32_t duration_ms)
+{
+	return DEVICE_API_GET(zwave_radio, dev)->tx_beam(dev, beam, duration_ms);
 }
 
 /**

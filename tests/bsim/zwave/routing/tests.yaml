@@ -1,0 +1,18 @@
+common:
+  platform_allow:
+    - efr32zg23_bsim
+  integration_platforms:
+    - efr32zg23_bsim
+  depends_on: bsim
+  tags:
+    - bsim
+    - zwave
+  harness: bsim
+  timeout: 180
+tests:
+  bsim.zwave.routing:
+    harness_config:
+      fixture: bsim_multi_test
+      bsim_exe_name: tests_bsim_zwave_routing_prj_conf
+      tests_scripts:
+        - tests_scripts/routing.sh

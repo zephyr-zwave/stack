@@ -217,3 +217,9 @@ uint16_t zwave_ctl_node_fl_interval_ms(const struct zwave_ctl_node *node)
 
 	return (node->capability[1] & NIF1_SENSOR_250MS) != 0 ? ZWAVE_MAC_FL_250MS : 0;
 }
+
+bool zwave_ctl_node_repeats(const struct zwave_ctl_node *node)
+{
+	return (node->capability[0] & NIF0_LISTENING) != 0 &&
+	       (node->capability[0] & NIF0_ROUTING) != 0;
+}

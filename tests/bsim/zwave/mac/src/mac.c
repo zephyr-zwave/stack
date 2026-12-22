@@ -421,7 +421,9 @@ static bool b_answers(void)
 /** Send a long beam from C, then a frame from A; whether B acknowledged it. */
 static bool b_answers_beam(uint8_t node_id, uint8_t hash)
 {
-	zassert_ok(zwave_radio_remote_beam(radio_c, node_id, hash, BEAM_LONG_MS));
+	zassert_ok(zwave_radio_tx_beam(
+		radio_c, &(struct zwave_radio_beam){.node_id = node_id, .home_id_hash = hash},
+		BEAM_LONG_MS));
 
 	return b_answers();
 }

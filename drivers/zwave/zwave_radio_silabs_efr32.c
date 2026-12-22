@@ -49,8 +49,20 @@ LOG_MODULE_REGISTER(zwave_radio_efr32, CONFIG_ZWAVE_RADIO_LOG_LEVEL);
  */
 #define CCA_DURATION_US 1000
 
-/** Longest a transmission can take before it is deemed lost. */
-#define TX_TIMEOUT K_MSEC(200)
+/** Longest a frame can take to be sent before it is deemed lost, in ms. */
+#define TX_TIMEOUT_MS 200
+
+/** Beam tag, first byte of a beam fragment (G.9959 clause 8.1.3.10). */
+#define BEAM_TAG 0x55
+
+/** Bytes of a beam fragment after its start of frame: tag, NodeID and HomeID hash. */
+#define BEAM_FRAGMENT_LEN 3
+
+/** Preamble of a beam fragment, in bits: 20 bytes. */
+#define BEAM_PREAMBLE_BITS 160
+
+/** Air time of a beam fragment at R2, in µs: preamble, start of frame and 3 bytes. */
+#define BEAM_FRAGMENT_US 4800
 
 /** Longest a beam check can take before it is deemed failed. */
 #define BEAM_TIMEOUT K_MSEC(200)
@@ -102,6 +114,8 @@ struct efr32_data {
 	struct k_sem tx_sem;
 	/** Result of the last transmission. */
 	int tx_status;
+	/** Packets it still has to send: a beam is one transmission of many. */
+	uint32_t tx_left;
 	/** A beam check is running. */
 	bool beam_check;
 	/** A beam check changed RAIL's setup; @ref efr32_start must restore it. */
@@ -209,12 +223,17 @@ static void efr32_rail_events(sl_rail_handle_t handle, sl_rail_events_t events)
 	if (events & SL_RAIL_EVENTS_TX_COMPLETION) {
 		if (events & SL_RAIL_EVENT_TX_PACKET_SENT) {
 			data->tx_status = 0;
+			data->tx_left--;
 		} else if (events & SL_RAIL_EVENT_TX_CHANNEL_BUSY) {
 			data->tx_status = -EBUSY;
+			data->tx_left = 0;
 		} else {
 			data->tx_status = -EIO;
+			data->tx_left = 0;
 		}
-		k_sem_give(&data->tx_sem);
+		if (data->tx_left == 0) {
+			k_sem_give(&data->tx_sem);
+		}
 	}
 	if (events & SL_RAIL_EVENT_CAL_NEEDED) {
 		(void)sl_rail_calibrate(handle, NULL, SL_RAIL_CAL_ALL_PENDING);
@@ -402,16 +421,18 @@ static int efr32_stop(const struct device *dev)
 	return 0;
 }
 
+/** The CCA of G.9959 clause 7.1.2.9. */
+static const sl_rail_lbt_config_t cca = {
+	.lbt_tries = 1,
+	.lbt_threshold_dbm = ZWAVE_RADIO_CCA_THRESHOLD_DBM,
+	.lbt_duration_us = CCA_DURATION_US,
+};
+
 /** @copydoc zwave_radio_tx */
 static int efr32_tx(const struct device *dev, uint8_t channel, enum zwave_radio_rate rate,
 		    const uint8_t *psdu, uint8_t len, uint32_t flags)
 {
 	struct efr32_data *data = dev->data;
-	const sl_rail_lbt_config_t lbt = {
-		.lbt_tries = 1,
-		.lbt_threshold_dbm = ZWAVE_RADIO_CCA_THRESHOLD_DBM,
-		.lbt_duration_us = CCA_DURATION_US,
-	};
 	sl_rail_status_t status;
 	uint8_t rail_channel;
 	int ret;
@@ -433,13 +454,14 @@ static int efr32_tx(const struct device *dev, uint8_t channel, enum zwave_radio_
 	}
 
 	k_sem_reset(&data->tx_sem);
+	data->tx_left = 1;
 	if (sl_rail_write_tx_fifo(data->handle, psdu, len, true) != len) {
 		ret = -EIO;
 		goto out;
 	}
 	if (flags & ZWAVE_RADIO_TX_CCA) {
 		status = sl_rail_start_cca_lbt_tx(data->handle, rail_channel,
-						  SL_RAIL_TX_OPTIONS_DEFAULT, &lbt, NULL);
+						  SL_RAIL_TX_OPTIONS_DEFAULT, &cca, NULL);
 	} else {
 		status = sl_rail_start_tx(data->handle, rail_channel, SL_RAIL_TX_OPTIONS_DEFAULT,
 					  NULL);
@@ -449,7 +471,7 @@ static int efr32_tx(const struct device *dev, uint8_t channel, enum zwave_radio_
 		ret = -EIO;
 		goto out;
 	}
-	ret = k_sem_take(&data->tx_sem, TX_TIMEOUT) == 0 ? data->tx_status : -EIO;
+	ret = k_sem_take(&data->tx_sem, K_MSEC(TX_TIMEOUT_MS)) == 0 ? data->tx_status : -EIO;
 out:
 	k_mutex_unlock(&data->lock);
 
@@ -489,6 +511,62 @@ static int efr32_receive_beam(const struct device *dev, uint8_t node_id,
 	return ret;
 }
 
+/** @copydoc zwave_radio_tx_beam */
+static int efr32_tx_beam(const struct device *dev, const struct zwave_radio_beam *beam,
+			 uint32_t duration_ms)
+{
+	struct efr32_data *data = dev->data;
+	const uint8_t fragment[BEAM_FRAGMENT_LEN] = {BEAM_TAG, beam->node_id, beam->home_id_hash};
+	const uint32_t count = duration_ms * USEC_PER_MSEC / BEAM_FRAGMENT_US;
+	const sl_rail_tx_repeat_config_t repeat = {.iterations = count - 1};
+	uint8_t rail_channel = NO_RAIL_CHANNEL;
+	int ret;
+
+	if (count == 0 || count > UINT16_MAX) {
+		return -EINVAL;
+	}
+
+	k_mutex_lock(&data->lock, K_FOREVER);
+	for (uint8_t ch = 0; ch < ZWAVE_RADIO_MAX_CHANNELS && rail_channel == NO_RAIL_CHANNEL;
+	     ch++) {
+		rail_channel = data->rail_channel[ch][ZWAVE_RADIO_RATE_R2];
+	}
+	if (!data->started) {
+		ret = -ENETDOWN;
+		goto out;
+	}
+	if (rail_channel == NO_RAIL_CHANNEL) {
+		ret = -ENOTSUP;
+		goto out;
+	}
+
+	/* The same fragment, back to back, with RAIL's repeated transmissions. */
+	k_sem_reset(&data->tx_sem);
+	data->tx_left = count;
+	if (sl_rail_write_tx_fifo(data->handle, fragment, sizeof(fragment), true) !=
+		    sizeof(fragment) ||
+	    sl_rail_set_tx_alt_preamble_length(data->handle, BEAM_PREAMBLE_BITS) !=
+		    SL_RAIL_STATUS_NO_ERROR ||
+	    sl_rail_set_next_tx_repeat(data->handle, &repeat) != SL_RAIL_STATUS_NO_ERROR ||
+	    sl_rail_start_cca_lbt_tx(data->handle, rail_channel,
+				     SL_RAIL_TX_OPTION_REMOVE_CRC | SL_RAIL_TX_OPTION_RESEND |
+					     SL_RAIL_TX_OPTION_ALT_PREAMBLE_LEN,
+				     &cca, NULL) != SL_RAIL_STATUS_NO_ERROR) {
+		LOG_ERR("beam start failed");
+		ret = -EIO;
+		goto out;
+	}
+	if (k_sem_take(&data->tx_sem, K_MSEC(duration_ms + TX_TIMEOUT_MS)) == 0) {
+		ret = data->tx_status;
+	} else {
+		ret = -EIO;
+	}
+out:
+	k_mutex_unlock(&data->lock);
+
+	return ret;
+}
+
 /** Driver API of the EFR32 radio. */
 static DEVICE_API(zwave_radio, efr32_api) = {
 	.set_region = efr32_set_region,
@@ -497,6 +575,7 @@ static DEVICE_API(zwave_radio, efr32_api) = {
 	.stop = efr32_stop,
 	.tx = efr32_tx,
 	.receive_beam = efr32_receive_beam,
+	.tx_beam = efr32_tx_beam,
 };
 
 /** Bring RAIL up in Z-Wave mode on the default plan, receiver off. */

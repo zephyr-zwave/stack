@@ -56,6 +56,33 @@
 #define FIND_DATA_RATE     GENMASK(2, 0)
 /** Wake Up Time of an AL node (5006 Table 4.33). */
 #define WAKE_UP_NONE       0x00
+/** Wake Up Time of a 1000 ms FL node. */
+#define WAKE_UP_1000MS     0x01
+/** Wake Up Time of a 250 ms FL node. */
+#define WAKE_UP_250MS      0x02
+
+/** Length of an Assign Return Route Command (5006 Table 4.44). */
+#define ARR_LEN          9
+/** Offset of the destination NodeID in Assign Return Route. */
+#define ARR_DST          2
+/** Offset of Route Number and Number of Hops. */
+#define ARR_ROUTE        3
+/** Assign Return Route: Route Number. */
+#define ARR_ROUTE_NUMBER GENMASK(6, 4)
+/** Assign Return Route: Number of Hops. */
+#define ARR_HOPS         GENMASK(3, 0)
+/** Offset of Repeater 0. */
+#define ARR_REPEATERS    4
+/** Offset of the destination's speed and Wake Up Time. */
+#define ARR_DST_INFO     8
+/** Assign Return Route: destination speed, coded as @ref FIND_DATA_RATE. */
+#define ARR_DST_SPEED    GENMASK(5, 3)
+/** Assign Return Route: destination Wake Up; 1 is 250 ms and 2 is 1000 ms here. */
+#define ARR_DST_WAKE_UP  GENMASK(2, 1)
+/** @ref ARR_DST_WAKE_UP of a 250 ms FL node. */
+#define ARR_WAKE_UP_250MS  1
+/** @ref ARR_DST_WAKE_UP of a 1000 ms FL node. */
+#define ARR_WAKE_UP_1000MS 2
 
 /** Data rate used before a node's own rate is known: R2 is in every classic plan. */
 #define DEFAULT_RATE ZWAVE_RADIO_RATE_R2
@@ -168,9 +195,6 @@ int zwave_nwk_nif_encode(const struct zwave_nwk_node_info *info, uint8_t *buf, s
  */
 int zwave_nwk_nif_decode(const uint8_t *p, uint8_t len, struct zwave_ctl_nif *nif);
 
-/** Thread of every network layer instance. */
-extern struct k_work_q zwave_nwk_workq;
-
 /** A random HomeID (aNwkRandomHomeID, 5006 Table 4.74). */
 uint32_t zwave_nwk_random_home_id(void);
 
@@ -185,11 +209,29 @@ uint32_t zwave_nwk_random_home_id(void);
  * @param len Its length.
  * @param ack Whether to ask for a MAC ACK; ignored for broadcast.
  * @param rate Data rate.
+ * @param wake_up_ms Wake Up Interval of an FL destination to wake with a beam, or 0.
  * @return The result of @ref zwave_mac_send.
  */
 int zwave_nwk_send_direct(struct zwave_nwk *nwk, uint32_t home_id, uint32_t ack_home_id,
 			  uint8_t dst, const uint8_t *data, uint8_t len, bool ack,
-			  enum zwave_radio_rate rate);
+			  enum zwave_radio_rate rate, uint16_t wake_up_ms);
+
+/** Whether a node repeats routed frames: listening and routing (5006 Table 4.25). */
+bool zwave_ctl_node_repeats(const struct zwave_ctl_node *node);
+
+/**
+ * @brief Calculate routes between two nodes from what the nodes in range of each other are (5006
+ *	  clause 4.5.1.3).
+ *
+ * @param ctl The controller.
+ * @param from NodeID of the source.
+ * @param to NodeID of the destination.
+ * @param routes Filled in, shortest first; none is direct, and no two share a repeater.
+ * @param max Number of @p routes.
+ * @return How many were found.
+ */
+uint8_t zwave_ctl_routes(struct zwave_ctl *ctl, uint8_t from, uint8_t to,
+			 struct zwave_nwk_route *routes, uint8_t max);
 
 /**
  * @brief Whether a controller takes a frame from outside its network: a Node Information Frame,

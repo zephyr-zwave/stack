@@ -16,6 +16,4 @@ function(zwave_bridge_sources)
     ${BSIM_COMPONENTS_PATH}/libUtilv1/src
     ${BSIM_COMPONENTS_PATH}/libPhyComv1/src
   )
-  # The bridge sends beams, which the driver API cannot, through the driver's RAIL handle.
-  target_link_options(app PUBLIC -Wl,--wrap=sl_rail_init)
 endfunction()

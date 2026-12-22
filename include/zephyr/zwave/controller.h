@@ -40,7 +40,10 @@ struct zwave_ctl_node {
 	uint8_t generic;
 	/** Specific Device Class, 0 if none. */
 	uint8_t specific;
-	/** AL nodes in its direct range: bit 0 of the first octet is NodeID 1. */
+	/**
+	 * Nodes in its direct range, as it found them when it was asked: bit 0 of the first octet
+	 * is NodeID 1. See @ref zwave_ctl_neighbours for what the others found.
+	 */
 	uint8_t neighbours[ZWAVE_NWK_NODE_MASK_SIZE];
 };
 
@@ -70,6 +73,10 @@ enum zwave_ctl_event {
 	ZWAVE_CTL_EVT_NODE_REMOVED,
 	/** A node did not complete the steps. The mode goes on. */
 	ZWAVE_CTL_EVT_NODE_FAILED,
+	/** The end of @ref zwave_ctl_update_neighbours. */
+	ZWAVE_CTL_EVT_NEIGHBOURS_UPDATED,
+	/** The same, but the node did not answer. */
+	ZWAVE_CTL_EVT_NEIGHBOURS_FAILED,
 };
 
 struct zwave_ctl;
@@ -96,6 +103,7 @@ struct zwave_ctl {
 	uint8_t mode;
 	uint8_t step;
 	uint8_t node_id;
+	bool fl_round;
 	enum zwave_radio_rate rate;
 	int load_err;
 	struct {
@@ -173,17 +181,65 @@ int zwave_ctl_remove_node(struct zwave_ctl *ctl, bool on);
 /**
  * @brief Drop a node that no longer answers from the node list (5006 clause 4.5.6.1).
  *
- * Blocks while it tries to reach the node. A node that does not listen is not tried.
+ * Blocks while it tries to reach the node, an FL one with beams. A node that does not listen is
+ * not tried.
  *
  * @param ctl The controller; started.
  * @param node_id Its NodeID.
  * @retval 0 Dropped.
  * @retval -ENOENT No such node.
  * @retval -EBUSY The node answered, or a node is being added or removed.
- * @retval -ENOTSUP An FL node, which cannot be woken up yet.
  * @return Another error of @ref zwave_nwk_send.
  */
 int zwave_ctl_remove_failed(struct zwave_ctl *ctl, uint8_t node_id);
+
+/**
+ * @brief Ask a node of the network anew which nodes it reaches (5006 clause 4.3.2.4).
+ *
+ * Ends with @ref ZWAVE_CTL_EVT_NEIGHBOURS_UPDATED or @ref ZWAVE_CTL_EVT_NEIGHBOURS_FAILED.
+ *
+ * @param ctl The controller; started.
+ * @param node_id NodeID of the node.
+ * @retval 0 Started.
+ * @retval -ENOENT No such node, or the controller itself.
+ * @retval -EBUSY The controller adds or removes nodes, or does this already.
+ */
+int zwave_ctl_update_neighbours(struct zwave_ctl *ctl, uint8_t node_id);
+
+/**
+ * @brief The nodes in direct range of a node, as it or they found.
+ *
+ * @param ctl The controller.
+ * @param node_id NodeID of the node; the controller's own included.
+ * @param repeaters_only Leave out the nodes that do not repeat.
+ * @param mask Filled in: bit 0 of the first octet is NodeID 1. All 0 for an unknown node.
+ */
+void zwave_ctl_neighbours(struct zwave_ctl *ctl, uint8_t node_id, bool repeaters_only,
+			  uint8_t mask[ZWAVE_NWK_NODE_MASK_SIZE]);
+
+/**
+ * @brief Calculate return routes from a node to another and give them to it (5006 clause
+ *	  4.3.2.12), in place of those it had to that destination.
+ *
+ * Blocks while it sends them.
+ *
+ * @param ctl The controller; started.
+ * @param node_id The node that gets the routes.
+ * @param dst Their destination, e.g. @ref ZWAVE_CTL_NODE_ID.
+ * @retval 0 The node has them.
+ * @retval -ENOENT One of them is not in the network, or @p node_id is the controller.
+ * @return An error of @ref zwave_nwk_send.
+ */
+int zwave_ctl_assign_return_routes(struct zwave_ctl *ctl, uint8_t node_id, uint8_t dst);
+
+/**
+ * @brief Make a node forget its return routes to the controller, except direct range.
+ *
+ * @param ctl The controller; started.
+ * @param node_id The node.
+ * @return See @ref zwave_ctl_assign_return_routes.
+ */
+int zwave_ctl_delete_return_routes(struct zwave_ctl *ctl, uint8_t node_id);
 
 /**
  * @brief Look up a node.
