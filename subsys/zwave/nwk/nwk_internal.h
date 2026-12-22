@@ -12,6 +12,8 @@
 
 #include <stdbool.h>
 #include <stdint.h>
+#include <zephyr/sys/util.h>
+#include <zephyr/zwave/controller.h>
 #include <zephyr/zwave/nwk.h>
 
 /** No Operation Command Class (5006 Table 4.22). */
@@ -20,6 +22,43 @@
 #define ZWAVE_CC_PROTOCOL     0x01
 /** Command Classes below this one belong to the network layer (5006 clause 4.3). */
 #define ZWAVE_CC_FIRST_APP    0x20
+
+/** Lowest random HomeID (aNwkRandomHomeID, 5006 Table 4.74); the top two bits set. */
+#define RANDOM_HOME_ID_BASE 0xC0000000U
+
+/** Transfer Presentation Option: trying to exclude a node (5006 Table 4.39). */
+#define TP_OPT_EXCLUDE BIT(1)
+/** Transfer Presentation Option: trying to include a node. */
+#define TP_OPT_INCLUDE BIT(2)
+
+/** Offset of the Command Class in a DLPDU (5006 Figure 4.1). */
+#define DL_CC    0
+/** Offset of the Command. */
+#define DL_CMD   1
+/** Offset of the first payload byte. */
+#define DL_PARAM 2
+
+/** Transfer Presentation Option: Network Wide Inclusion, always set by a sender. */
+#define TP_OPT_NWI     BIT(0)
+
+/** Length of an Assign IDs Command (5006 Table 4.31). */
+#define ASSIGN_ID_LEN  7
+/** Offset of the NodeID in Assign IDs. */
+#define ASSIGN_ID_NODE 2
+/** Offset of the HomeID in Assign IDs. */
+#define ASSIGN_ID_HOME 3
+
+/** Find Nodes in Range: Speed Present (5006 Table 4.32). */
+#define FIND_SPEED_PRESENT BIT(7)
+/** Find Nodes in Range: Bitmask Length. */
+#define FIND_MASK_LEN      GENMASK(4, 0)
+/** Find Nodes in Range: Data rate (5006 Table 4.34). */
+#define FIND_DATA_RATE     GENMASK(2, 0)
+/** Wake Up Time of an AL node (5006 Table 4.33). */
+#define WAKE_UP_NONE       0x00
+
+/** Data rate used before a node's own rate is known: R2 is in every classic plan. */
+#define DEFAULT_RATE ZWAVE_RADIO_RATE_R2
 
 /** Z-Wave Protocol Command Class commands (5006 Table 4.24). */
 enum zwave_protocol_cmd {
@@ -117,5 +156,59 @@ int zwave_nwk_rhdr_encode(const struct zwave_nwk_rhdr *h, uint8_t *buf, size_t s
  * @return Its length, or -ENOMEM.
  */
 int zwave_nwk_nif_encode(const struct zwave_nwk_node_info *info, uint8_t *buf, size_t size);
+
+/**
+ * @brief Decode a Node Information Frame Command.
+ *
+ * @param p The DLPDU, from its Command Class.
+ * @param len Its length.
+ * @param nif Filled in; @c cmd_classes points into @p p.
+ * @retval 0 Done.
+ * @retval -EBADMSG Too short.
+ */
+int zwave_nwk_nif_decode(const uint8_t *p, uint8_t len, struct zwave_ctl_nif *nif);
+
+/** Thread of every network layer instance. */
+extern struct k_work_q zwave_nwk_workq;
+
+/** A random HomeID (aNwkRandomHomeID, 5006 Table 4.74). */
+uint32_t zwave_nwk_random_home_id(void);
+
+/**
+ * @brief Send a direct-range frame.
+ *
+ * @param nwk The network layer.
+ * @param home_id HomeID to send on, or 0 for this node's.
+ * @param ack_home_id Another HomeID the MAC ACK may come on, or 0.
+ * @param dst Destination NodeID.
+ * @param data Payload.
+ * @param len Its length.
+ * @param ack Whether to ask for a MAC ACK; ignored for broadcast.
+ * @param rate Data rate.
+ * @return The result of @ref zwave_mac_send.
+ */
+int zwave_nwk_send_direct(struct zwave_nwk *nwk, uint32_t home_id, uint32_t ack_home_id,
+			  uint8_t dst, const uint8_t *data, uint8_t len, bool ack,
+			  enum zwave_radio_rate rate);
+
+/**
+ * @brief Whether a controller takes a frame from outside its network: a Node Information Frame,
+ *	  while it adds or removes nodes.
+ *
+ * @param ctl The controller.
+ * @param f The frame.
+ */
+bool zwave_ctl_wants(struct zwave_ctl *ctl, const struct zwave_mac_frame *f);
+
+/**
+ * @brief Give a controller a Z-Wave Protocol command, in the network layer's thread.
+ *
+ * @param ctl The controller.
+ * @param f The MPDU it came in.
+ * @param p The DLPDU.
+ * @param len Its length, at least 2.
+ */
+void zwave_ctl_rx(struct zwave_ctl *ctl, const struct zwave_mac_frame *f, const uint8_t *p,
+		  uint8_t len);
 
 #endif /* ZEPHYR_SUBSYS_ZWAVE_NWK_NWK_INTERNAL_H_ */

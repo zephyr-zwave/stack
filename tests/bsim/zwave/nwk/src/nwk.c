@@ -21,6 +21,8 @@
 
 /** HomeID of the controller's network. */
 #define HOME_ID        0xC0FFEE01
+/** HomeID of another network. */
+#define FOREIGN_HOME_ID 0xC0FFEE02
 /** NodeID of the controller. */
 #define CTL            1
 /** NodeID given to end node B. */
@@ -364,6 +366,38 @@ ZTEST(zwave_nwk, test_classic_exclusion)
 	zassert_equal(zwave_nwk_node_id(&nwk_c), 0);
 	zassert_true(zwave_nwk_home_id(&nwk_c) >= 0xC0000000);
 	zassert_equal(zwave_nwk_send(&nwk_c, CTL, ccs, sizeof(ccs)), -ENOTCONN);
+}
+
+/** 5006 Figure 4.30: the controller of another network excludes C, but cannot take it over. */
+ZTEST(zwave_nwk, test_foreign_exclusion)
+{
+	uint8_t assign[] = {ZWAVE_CC_PROTOCOL, ZWAVE_CMD_ASSIGN_ID, NODE_B, 0xC0, 0xFF, 0xEE, 0x02};
+	const struct zwave_mac_tx tx = {
+		.dst = NODE_C,
+		.seq = 1,
+		.ack_req = true,
+		.ack_home_id = HOME_ID,
+		.channel = EU_CH_R1_R2,
+		.rate = ZWAVE_RADIO_RATE_R2,
+		.payload = assign,
+		.payload_len = sizeof(assign),
+	};
+
+	zassert_ok(zwave_mac_set_address(&ctl, FOREIGN_HOME_ID, CTL));
+	zassert_equal(zwave_mac_send(&ctl, &tx), -ETIMEDOUT, "acknowledged out of learn mode");
+
+	zassert_ok(zwave_nwk_learn_mode(&nwk_c, true));
+	k_sleep(SETTLE);
+	(void)zwave_mac_send(&ctl, &tx);
+	k_sleep(SETTLE);
+	zassert_equal(zwave_nwk_node_id(&nwk_c), NODE_C, "taken over");
+	zassert_equal(zwave_nwk_home_id(&nwk_c), HOME_ID);
+
+	memset(&assign[ASSIGN_ID_NODE], 0, sizeof(assign) - ASSIGN_ID_NODE);
+	zassert_ok(zwave_mac_send(&ctl, &tx));
+	k_sleep(SETTLE);
+	zassert_equal(last_event_c, ZWAVE_NWK_EVT_EXCLUDED);
+	zassert_equal(zwave_nwk_node_id(&nwk_c), 0);
 }
 
 /** 5006 4.3.2.3.3: Assign IDs outside learn mode, or multicast, is ignored. */

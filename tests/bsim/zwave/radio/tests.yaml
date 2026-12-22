@@ -8,6 +8,7 @@ common:
     - bsim
     - zwave
   harness: bsim
+  timeout: 180
 tests:
   bsim.zwave.radio:
     harness_config:

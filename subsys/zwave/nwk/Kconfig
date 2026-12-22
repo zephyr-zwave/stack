@@ -15,7 +15,7 @@ if ZWAVE_NWK
 
 config ZWAVE_NWK_THREAD_STACK_SIZE
 	int "Network layer thread stack size"
-	default 4096 if ZWAVE_APP_S2
+	default 4096 if ZWAVE_APP_S2 || ZWAVE_NWK_CONTROLLER
 	default 2048
 
 config ZWAVE_NWK_THREAD_PRIORITY
@@ -50,6 +50,15 @@ config ZWAVE_NWK_RETURN_ROUTES
 	help
 	  nwkRecommendedNumberOfReturnRoutes is 4 (5006 Table 4.73); Route
 	  Number has 3 bits.
+
+config ZWAVE_NWK_CONTROLLER
+	bool "Controller role"
+	depends on SETTINGS
+	help
+	  A primary controller that forms its own network, adds and removes
+	  nodes in direct range and keeps the node list in settings, under
+	  "zwave_ctl/". An instance is a controller when it is set up with
+	  zwave_ctl_init(); the others stay end nodes.
 
 config ZWAVE_NWK_SHELL
 	bool "Z-Wave network layer shell"

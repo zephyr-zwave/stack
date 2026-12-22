@@ -5,6 +5,8 @@
 # bridges, with the SubG PHY and no error in the
 # signal strengths that the radios report.
 
+# Real time for a simulation, in s: the default is short when many run at once
+EXECUTE_TIMEOUT=${EXECUTE_TIMEOUT:-150}
 source ${ZEPHYR_BASE}/tests/bsim/sh_common.source
 
 # The PHY's resynchronization offset, in us; below BRIDGE_LATENCY_US of bridge_msg.h
@@ -12,13 +14,15 @@ MRO=500
 # Attenuation between any two devices, in dB
 ATTENUATION=50
 
-# run_zwave_test <image name> <number of devices>
+# run_zwave_test <image name> <number of devices> [options of the image...]
+# An image with storage needs -flash_in_ram: else all devices and tests share one flash file.
 function run_zwave_test(){
   local exe=./bs_${BOARD_TS}_$1 sim_id=$1 count=$2
+  shift 2
 
   cd ${BSIM_OUT_PATH}/bin
   for ((dev = 0; dev < count; dev++)); do
-    Execute ${exe} -v=2 -s=${sim_id} -d=${dev} -mro=${MRO}
+    Execute ${exe} -v=2 -s=${sim_id} -d=${dev} -mro=${MRO} "$@"
   done
   Execute ./bs_SubG_phy_v1 -v=2 -s=${sim_id} -D=${count} -sim_length=3600e6 \
     -argschannel -at=${ATTENUATION} -argsdefmodem -RSSI_offset_std=0 -RSSI_meas_noisedB_std=0

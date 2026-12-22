@@ -178,7 +178,8 @@ static void send_ack(struct zwave_mac *mac, const struct zwave_mac_frame *rx)
  */
 static bool ack_matches(struct zwave_mac *mac, const struct zwave_mac_frame *f)
 {
-	return f->home_id == mac->home_id && f->src == mac->ack_src && f->dst == mac->node_id &&
+	return (f->home_id == mac->ack_home_id[0] || f->home_id == mac->ack_home_id[1]) &&
+	       f->src == mac->ack_src && f->dst == mac->node_id &&
 	       (f->seq == mac->ack_seq || f->seq == SEQ_LEGACY_ACK);
 }
 
@@ -219,8 +220,8 @@ static void radio_rx(const struct device *dev, const struct zwave_radio_rx_frame
 	 * Acknowledge what is addressed to this node, also in promiscuous mode and with NodeID 0:
 	 * a node in learn mode listens to every HomeID yet acknowledges its Assign IDs Command.
 	 */
-	if (for_us && f.header_type == ZWAVE_MAC_HDR_SINGLECAST && f.ack_req &&
-	    f.dst == mac->node_id) {
+	if ((f.home_id == mac->home_id || mac->ack_any_home) &&
+	    f.header_type == ZWAVE_MAC_HDR_SINGLECAST && f.ack_req && f.dst == mac->node_id) {
 		send_ack(mac, &f);
 	}
 
@@ -370,6 +371,11 @@ void zwave_mac_set_promiscuous(struct zwave_mac *mac, bool on)
 	mac->promiscuous = on;
 }
 
+void zwave_mac_set_ack_any_home(struct zwave_mac *mac, bool on)
+{
+	mac->ack_any_home = on;
+}
+
 int zwave_mac_set_fl(struct zwave_mac *mac, uint16_t interval_ms)
 {
 	if (interval_ms != 0 && interval_ms != ZWAVE_MAC_FL_250MS &&
@@ -472,8 +478,9 @@ int zwave_mac_send(struct zwave_mac *mac, const struct zwave_mac_tx *tx)
 		.payload_len = tx->payload_len,
 	};
 	uint8_t psdu[ZWAVE_RADIO_MAX_FRAME_SIZE];
-	/* NodeID 0 is a node in learn mode, addressed during inclusion (5006 Figure 4.21). */
-	bool to_node = tx->mcast_mask == NULL && tx->dst <= ZWAVE_NODE_ID_MAX;
+	/* NodeID 0 or 0xEF is a joining node, addressed during inclusion (5006 4.5.4.1). */
+	bool to_node = tx->mcast_mask == NULL &&
+		       (tx->dst <= ZWAVE_NODE_ID_MAX || tx->dst == ZWAVE_NODE_ID_JOINING);
 	int len;
 	int ret;
 
@@ -499,6 +506,8 @@ int zwave_mac_send(struct zwave_mac *mac, const struct zwave_mac_tx *tx)
 	if (tx->ack_req) {
 		mac->ack_src = tx->dst;
 		mac->ack_seq = tx->seq;
+		mac->ack_home_id[0] = f.home_id;
+		mac->ack_home_id[1] = tx->ack_home_id != 0 ? tx->ack_home_id : f.home_id;
 		k_sem_reset(&mac->ack_sem);
 		atomic_set(&mac->ack_wanted, true);
 	}

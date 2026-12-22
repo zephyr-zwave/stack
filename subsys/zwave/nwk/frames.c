@@ -55,14 +55,18 @@
 #define NIF1_SENSOR_1000MS    BIT(6)
 /** NIF octet 2: an FL node waking up every 250 ms. */
 #define NIF1_SENSOR_250MS     BIT(5)
+/** NIF octet 2: Controller. */
+#define NIF1_CONTROLLER       BIT(1)
 /** NIF octet 2: Routing End Node. */
 #define NIF1_ROUTING_END_NODE BIT(3)
 /** NIF octet 2: Specific Device. */
 #define NIF1_SPECIFIC_DEVICE  BIT(2)
 /** NIF octet 3: Speed Extension, 100 kbit/s (5006 Table 4.28). */
 #define NIF2_SPEED_100K       BIT(0)
-/** NIF octets before the device classes of an end node. */
-#define NIF_HDR_LEN           5
+/** NIF octets before the device classes. */
+#define NIF_CAPABILITY_LEN    3
+/** NIF octets before the Command Classes of an end node; a controller has one more. */
+#define NIF_HDR_LEN           (NIF_CAPABILITY_LEN + 2)
 
 int zwave_nwk_rhdr_decode(const uint8_t *p, uint8_t len, struct zwave_nwk_rhdr *h)
 {
@@ -138,7 +142,9 @@ int zwave_nwk_rhdr_encode(const struct zwave_nwk_rhdr *h, uint8_t *buf, size_t s
 
 int zwave_nwk_nif_encode(const struct zwave_nwk_node_info *info, uint8_t *buf, size_t size)
 {
-	size_t n = 2 + NIF_HDR_LEN + info->cmd_classes_len;
+	bool controller = info->basic != ZWAVE_NWK_BASIC_END_NODE;
+	size_t n = DL_PARAM + NIF_HDR_LEN + controller + info->cmd_classes_len;
+	uint8_t *p = &buf[DL_PARAM + NIF_CAPABILITY_LEN];
 
 	if (size < n || info->cmd_classes_len > ZWAVE_NWK_MAX_NIF_CCS) {
 		return -ENOMEM;
@@ -146,20 +152,68 @@ int zwave_nwk_nif_encode(const struct zwave_nwk_node_info *info, uint8_t *buf, s
 
 	buf[0] = ZWAVE_CC_PROTOCOL;
 	buf[1] = ZWAVE_CMD_NODE_INFO;
-	/* A routing end node supporting every classic data rate; only an AL one repeats. */
+	/* Every classic data rate is supported; only an AL node repeats. */
 	buf[2] = (info->fl_interval_ms == 0 ? NIF0_LISTENING | NIF0_ROUTING : 0) |
 		 NIF0_SPEED_9K6 | NIF0_SPEED_40K |
 		 FIELD_PREP(NIF0_PROTOCOL_VERSION, NIF_PROTOCOL_VERSION);
-	buf[3] = NIF1_OPTIONAL | NIF1_ROUTING_END_NODE | NIF1_SPECIFIC_DEVICE;
+	buf[3] = NIF1_OPTIONAL | NIF1_SPECIFIC_DEVICE |
+		 (controller ? NIF1_CONTROLLER : NIF1_ROUTING_END_NODE);
 	if (info->fl_interval_ms == ZWAVE_MAC_FL_1000MS) {
 		buf[3] |= NIF1_SENSOR_1000MS;
 	} else if (info->fl_interval_ms == ZWAVE_MAC_FL_250MS) {
 		buf[3] |= NIF1_SENSOR_250MS;
 	}
 	buf[4] = NIF2_SPEED_100K;
-	buf[5] = info->generic;
-	buf[6] = info->specific;
-	memcpy(&buf[2 + NIF_HDR_LEN], info->cmd_classes, info->cmd_classes_len);
+	if (controller) {
+		*p++ = info->basic;
+	}
+	*p++ = info->generic;
+	*p++ = info->specific;
+	memcpy(p, info->cmd_classes, info->cmd_classes_len);
 
 	return n;
+}
+
+int zwave_nwk_nif_decode(const uint8_t *p, uint8_t len, struct zwave_ctl_nif *nif)
+{
+	const uint8_t *end = &p[len];
+	size_t classes;
+
+	memset(nif, 0, sizeof(*nif));
+	if (len < DL_PARAM + NIF_CAPABILITY_LEN) {
+		return -EBADMSG;
+	}
+	p += DL_PARAM;
+	memcpy(nif->node.capability, p, NIF_CAPABILITY_LEN);
+	p += NIF_CAPABILITY_LEN;
+	classes = 1 + ((nif->node.capability[1] & NIF1_CONTROLLER) != 0) +
+		  ((nif->node.capability[1] & NIF1_SPECIFIC_DEVICE) != 0);
+	if (end - p < classes) {
+		return -EBADMSG;
+	}
+	if (nif->node.capability[1] & NIF1_CONTROLLER) {
+		nif->node.basic = *p++;
+	}
+	nif->node.generic = *p++;
+	if (nif->node.capability[1] & NIF1_SPECIFIC_DEVICE) {
+		nif->node.specific = *p++;
+	}
+	nif->cmd_classes = p;
+	nif->cmd_classes_len = end - p;
+
+	return 0;
+}
+
+bool zwave_ctl_node_listening(const struct zwave_ctl_node *node)
+{
+	return (node->capability[0] & NIF0_LISTENING) != 0;
+}
+
+uint16_t zwave_ctl_node_fl_interval_ms(const struct zwave_ctl_node *node)
+{
+	if (node->capability[1] & NIF1_SENSOR_1000MS) {
+		return ZWAVE_MAC_FL_1000MS;
+	}
+
+	return (node->capability[1] & NIF1_SENSOR_250MS) != 0 ? ZWAVE_MAC_FL_250MS : 0;
 }

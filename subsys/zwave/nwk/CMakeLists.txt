@@ -2,4 +2,5 @@
 
 zephyr_library()
 zephyr_library_sources(frames.c nwk.c)
+zephyr_library_sources_ifdef(CONFIG_ZWAVE_NWK_CONTROLLER controller.c)
 zephyr_library_sources_ifdef(CONFIG_ZWAVE_NWK_SHELL nwk_shell.c)

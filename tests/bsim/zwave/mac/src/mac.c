@@ -280,6 +280,9 @@ ZTEST(zwave_mac, test_ack_mismatch)
 	zassert_equal(send_a((struct zwave_mac_tx){.dst = NODE_NONE, .ack_req = true}), -ETIMEDOUT);
 	c_mode = C_ACK_WRONG_HOME;
 	zassert_equal(send_a((struct zwave_mac_tx){.dst = NODE_NONE, .ack_req = true}), -ETIMEDOUT);
+	/* ...unless the sender expects the ACK there (5006 Figure 4.30). */
+	zassert_ok(send_a((struct zwave_mac_tx){
+		.dst = NODE_NONE, .ack_req = true, .ack_home_id = OTHER_HOME_ID}));
 }
 
 /** Errata 5004 3.3: an ACK during the backoff ends the transmission without a retry. */
@@ -337,6 +340,11 @@ ZTEST(zwave_mac, test_filtering)
 	zassert_equal(send_a((struct zwave_mac_tx){.dst = NODE_B, .ack_req = true}), -ETIMEDOUT);
 	zassert_equal(b_rx_len, 1 + MAX_FRAME_RETRIES);
 	zassert_equal(c_log_len, 1 + MAX_FRAME_RETRIES, "promiscuous B acknowledged");
+
+	/* In learn mode B acknowledges another domain too, on its own HomeID. */
+	zwave_mac_set_ack_any_home(&mac_b, true);
+	zassert_ok(send_a((struct zwave_mac_tx){
+		.dst = NODE_B, .ack_req = true, .ack_home_id = HOME_ID}));
 }
 
 /** 5011 3.28: the ACK to a low-power frame has its Low power bit set. */

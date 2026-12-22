@@ -4,7 +4,8 @@
 
 /**
  * @file
- * @brief Z-Wave network layer for an AL or FL end node (5006 chapter 4).
+ * @brief Z-Wave network layer of an AL or FL end node (5006 chapter 4); a controller's builds on
+ *	  it, see controller.c.
  *
  * Received frames are queued from the MAC's receive callback and handled in the network
  * layer's own thread, which may send and wait for MAC ACKs: those arrive through the radio's
@@ -24,37 +25,6 @@
 
 LOG_MODULE_REGISTER(zwave_nwk, CONFIG_ZWAVE_NWK_LOG_LEVEL);
 
-/** Lowest random HomeID (aNwkRandomHomeID, 5006 Table 4.74); the top two bits set. */
-#define RANDOM_HOME_ID_BASE 0xC0000000U
-
-/** Transfer Presentation Option: trying to exclude a node (5006 Table 4.39). */
-#define TP_OPT_EXCLUDE BIT(1)
-/** Transfer Presentation Option: trying to include a node. */
-#define TP_OPT_INCLUDE BIT(2)
-
-/** Offset of the Command Class in a DLPDU (5006 Figure 4.1). */
-#define DL_CC    0
-/** Offset of the Command. */
-#define DL_CMD   1
-/** Offset of the first payload byte. */
-#define DL_PARAM 2
-
-/** Length of an Assign IDs Command (5006 Table 4.31). */
-#define ASSIGN_ID_LEN  7
-/** Offset of the NodeID in Assign IDs. */
-#define ASSIGN_ID_NODE 2
-/** Offset of the HomeID in Assign IDs. */
-#define ASSIGN_ID_HOME 3
-
-/** Find Nodes in Range: Speed Present (5006 Table 4.32). */
-#define FIND_SPEED_PRESENT BIT(7)
-/** Find Nodes in Range: Bitmask Length. */
-#define FIND_MASK_LEN      GENMASK(4, 0)
-/** Find Nodes in Range: Data rate (5006 Table 4.34). */
-#define FIND_DATA_RATE     GENMASK(2, 0)
-/** Wake Up Time of an AL node (5006 Table 4.33). */
-#define WAKE_UP_NONE       0x00
-
 /** Length of an Assign Return Route Command (5006 Table 4.44). */
 #define ARR_LEN          9
 /** Offset of the destination NodeID in Assign Return Route. */
@@ -72,9 +42,6 @@ LOG_MODULE_REGISTER(zwave_nwk, CONFIG_ZWAVE_NWK_LOG_LEVEL);
 #define RH_HOPS_OFFSET 1
 /** Hops bits of that octet. */
 #define RH_HOPS        GENMASK(3, 0)
-
-/** Data rate used before a node's own rate is known: R2 is in every classic plan. */
-#define DEFAULT_RATE ZWAVE_RADIO_RATE_R2
 
 /** Highest MAC sequence number before wrapping to 1 (G.9959 clause 8.1.3.3.7). */
 #define MAC_SEQ_MAX 0xF
@@ -109,9 +76,9 @@ LOG_MODULE_REGISTER(zwave_nwk, CONFIG_ZWAVE_NWK_LOG_LEVEL);
 #define SMART_START_GROWING      7
 
 /** Thread of every network layer instance. */
-static struct k_work_q nwk_workq;
+struct k_work_q zwave_nwk_workq;
 K_THREAD_STACK_DEFINE(nwk_stack, CONFIG_ZWAVE_NWK_THREAD_STACK_SIZE);
-/** Whether @ref nwk_workq runs. */
+/** Whether @ref zwave_nwk_workq runs. */
 static atomic_t workq_started;
 
 /** Next MAC sequence number, 1..15. */
@@ -143,21 +110,13 @@ static uint8_t channel_for(struct zwave_nwk *nwk, enum zwave_radio_rate rate)
 	return 0;
 }
 
-/**
- * @brief Send a direct-range frame.
- *
- * @param nwk The network layer.
- * @param dst Destination NodeID.
- * @param data Payload.
- * @param len Its length.
- * @param ack Whether to ask for a MAC ACK.
- * @param rate Data rate.
- * @return The result of @ref zwave_mac_send.
- */
-static int send_direct(struct zwave_nwk *nwk, uint8_t dst, const uint8_t *data, uint8_t len,
-		       bool ack, enum zwave_radio_rate rate)
+int zwave_nwk_send_direct(struct zwave_nwk *nwk, uint32_t home_id, uint32_t ack_home_id,
+			  uint8_t dst, const uint8_t *data, uint8_t len, bool ack,
+			  enum zwave_radio_rate rate)
 {
 	const struct zwave_mac_tx tx = {
+		.home_id = home_id,
+		.ack_home_id = ack_home_id,
 		.dst = dst,
 		.seq = next_seq(nwk),
 		.ack_req = ack && dst != ZWAVE_NODE_ID_BROADCAST,
@@ -168,6 +127,13 @@ static int send_direct(struct zwave_nwk *nwk, uint8_t dst, const uint8_t *data, 
 	};
 
 	return zwave_mac_send(&nwk->mac, &tx);
+}
+
+/** Send a direct-range frame on this node's HomeID; see @ref zwave_nwk_send_direct. */
+static int send_direct(struct zwave_nwk *nwk, uint8_t dst, const uint8_t *data, uint8_t len,
+		       bool ack, enum zwave_radio_rate rate)
+{
+	return zwave_nwk_send_direct(nwk, 0, 0, dst, data, len, ack, rate);
 }
 
 /**
@@ -319,7 +285,7 @@ static void smart_start_fn(struct k_work *work)
 	if (!nwk->smart_start_primed) {
 		ret = send_smart_start(nwk, ZWAVE_CMD_SMART_START_PRIME);
 		nwk->smart_start_primed = true;
-		k_work_reschedule_for_queue(&nwk_workq, dwork, SMART_START_GAP);
+		k_work_reschedule_for_queue(&zwave_nwk_workq, dwork, SMART_START_GAP);
 	} else {
 		ret = send_smart_start(nwk, ZWAVE_CMD_SMART_START_INCLUDE);
 		nwk->smart_start_primed = false;
@@ -328,7 +294,7 @@ static void smart_start_fn(struct k_work *work)
 		}
 		uint32_t wait_s = smart_start_backoff(nwk->smart_start_requests);
 
-		k_work_reschedule_for_queue(&nwk_workq, dwork, K_SECONDS(wait_s));
+		k_work_reschedule_for_queue(&zwave_nwk_workq, dwork, K_SECONDS(wait_s));
 	}
 	if (ret != 0) {
 		LOG_WRN("SmartStart request failed: %d", ret);
@@ -352,6 +318,7 @@ static void learn_end(struct zwave_nwk *nwk, int event)
 {
 	nwk->learning = false;
 	zwave_mac_set_promiscuous(&nwk->mac, false);
+	zwave_mac_set_ack_any_home(&nwk->mac, false);
 	k_work_cancel_delayable(&nwk->learn_timeout);
 	if (event >= 0 && nwk->cb->event != NULL) {
 		nwk->cb->event(nwk, event);
@@ -381,10 +348,15 @@ static void set_address(struct zwave_nwk *nwk, uint32_t home_id, uint8_t node_id
 	update_sleep(nwk);
 }
 
+uint32_t zwave_nwk_random_home_id(void)
+{
+	return RANDOM_HOME_ID_BASE | sys_rand32_get();
+}
+
 /** Leave the network: NodeID 0, a random HomeID, no routes (5006 clause 4.5.5.1). */
 static void leave_network(struct zwave_nwk *nwk)
 {
-	set_address(nwk, RANDOM_HOME_ID_BASE | (sys_rand32_get() & ~RANDOM_HOME_ID_BASE), 0);
+	set_address(nwk, zwave_nwk_random_home_id(), ZWAVE_NODE_ID_UNINIT);
 	k_mutex_lock(&nwk->lock, K_FOREVER);
 	memset(nwk->route_dst, ZWAVE_NODE_ID_UNINIT, sizeof(nwk->route_dst));
 	memset(nwk->routes, 0, sizeof(nwk->routes));
@@ -547,6 +519,10 @@ static void handle_dlpdu(struct zwave_nwk *nwk, const struct zwave_mac_frame *f,
 		return;
 	}
 
+	if (IS_ENABLED(CONFIG_ZWAVE_NWK_CONTROLLER) && nwk->ctl != NULL) {
+		zwave_ctl_rx(nwk->ctl, f, p, len);
+	}
+
 	/* Network commands sent singlecast only are ignored when received otherwise. */
 	switch (p[DL_CMD]) {
 	case ZWAVE_CMD_TRANSFER_PRESENTATION:
@@ -559,7 +535,10 @@ static void handle_dlpdu(struct zwave_nwk *nwk, const struct zwave_mac_frame *f,
 		break;
 	case ZWAVE_CMD_ASSIGN_ID:
 		if (nwk->learning && !group && len >= ASSIGN_ID_LEN &&
-		    p[ASSIGN_ID_NODE] <= ZWAVE_NODE_ID_MAX) {
+		    p[ASSIGN_ID_NODE] <= ZWAVE_NODE_ID_MAX &&
+		    /* A node in a network expects exclusion only (5006 clause 4.5.2). */
+		    (nwk->node_id == ZWAVE_NODE_ID_UNINIT ||
+		     p[ASSIGN_ID_NODE] == ZWAVE_NODE_ID_UNINIT)) {
 			uint32_t home = sys_get_be32(&p[ASSIGN_ID_HOME]);
 			uint8_t node = p[ASSIGN_ID_NODE];
 
@@ -686,6 +665,27 @@ static void handle_routed(struct zwave_nwk *nwk, const struct zwave_mac_frame *f
 	}
 }
 
+/**
+ * @brief Whether a frame that is not on this node's HomeID, or not for it, matters.
+ *
+ * In learn mode, broadcasts and an exclusion by a foreign controller (5006 clause 4.5.5.2); for a
+ * controller that adds or removes nodes, their Node Information Frames.
+ */
+static bool foreign_for_us(struct zwave_nwk *nwk, const struct zwave_mac_frame *f)
+{
+	if (IS_ENABLED(CONFIG_ZWAVE_NWK_CONTROLLER) && nwk->ctl != NULL) {
+		return zwave_ctl_wants(nwk->ctl, f);
+	}
+	if (!nwk->learning) {
+		return false;
+	}
+
+	return f->dst == ZWAVE_NODE_ID_BROADCAST ||
+	       (nwk->node_id != ZWAVE_NODE_ID_UNINIT && f->dst == nwk->node_id &&
+		f->header_type == ZWAVE_MAC_HDR_SINGLECAST && f->payload_len >= ASSIGN_ID_LEN &&
+		f->payload[DL_CC] == ZWAVE_CC_PROTOCOL && f->payload[DL_CMD] == ZWAVE_CMD_ASSIGN_ID);
+}
+
 /** Handle queued frames, in the network layer's thread. */
 static void rx_work_fn(struct k_work *work)
 {
@@ -697,7 +697,7 @@ static void rx_work_fn(struct k_work *work)
 		bool for_us;
 
 		f->payload = item.payload;
-		if (f->src <= ZWAVE_NODE_ID_MAX) {
+		if (f->home_id == nwk->home_id && f->src <= ZWAVE_NODE_ID_MAX) {
 			nwk->last_rate[f->src] = f->rate + 1;
 		}
 		/* shortcut: Explore Frames are neither answered nor repeated. */
@@ -713,9 +713,7 @@ static void rx_work_fn(struct k_work *work)
 		} else {
 			for_us = f->dst == nwk->node_id || f->dst == ZWAVE_NODE_ID_BROADCAST;
 		}
-		/* In learn mode the MAC is promiscuous; only broadcasts of other HomeIDs count. */
-		if ((f->home_id == nwk->home_id && for_us) ||
-		    (nwk->learning && f->dst == ZWAVE_NODE_ID_BROADCAST)) {
+		if ((f->home_id == nwk->home_id && for_us) || foreign_for_us(nwk, f)) {
 			handle_dlpdu(nwk, f, f->payload, f->payload_len);
 		}
 	}
@@ -744,7 +742,7 @@ static void mac_rx(struct zwave_mac *mac, const struct zwave_mac_frame *f, void 
 		LOG_WRN("RX queue full, frame dropped");
 		return;
 	}
-	k_work_submit_to_queue(&nwk_workq, &nwk->rx_work);
+	k_work_submit_to_queue(&zwave_nwk_workq, &nwk->rx_work);
 }
 
 int zwave_nwk_init(struct zwave_nwk *nwk, const struct device *radio,
@@ -755,7 +753,7 @@ int zwave_nwk_init(struct zwave_nwk *nwk, const struct device *radio,
 	if (atomic_cas(&workq_started, false, true)) {
 		const struct k_work_queue_config cfg = {.name = "zwave_nwk"};
 
-		k_work_queue_start(&nwk_workq, nwk_stack, K_THREAD_STACK_SIZEOF(nwk_stack),
+		k_work_queue_start(&zwave_nwk_workq, nwk_stack, K_THREAD_STACK_SIZEOF(nwk_stack),
 				   CONFIG_ZWAVE_NWK_THREAD_PRIORITY, &cfg);
 	}
 
@@ -791,6 +789,10 @@ int zwave_nwk_start(struct zwave_nwk *nwk, uint32_t home_id, uint8_t node_id)
 
 int zwave_nwk_learn_mode(struct zwave_nwk *nwk, bool on)
 {
+	if (nwk->ctl != NULL) {
+		/* shortcut: a controller joins no other network; needed for replication. */
+		return -ENOTSUP;
+	}
 	if (nwk->smart_start) {
 		/* Classic learn mode stops the SmartStart requests (5006 clause 4.5.4.3.2). */
 		zwave_nwk_smart_start_stop(nwk);
@@ -807,7 +809,8 @@ int zwave_nwk_learn_mode(struct zwave_nwk *nwk, bool on)
 	nwk->learn_included = false;
 	update_sleep(nwk);
 	zwave_mac_set_promiscuous(&nwk->mac, true);
-	k_work_schedule_for_queue(&nwk_workq, &nwk->learn_timeout,
+	zwave_mac_set_ack_any_home(&nwk->mac, nwk->node_id != ZWAVE_NODE_ID_UNINIT);
+	k_work_schedule_for_queue(&zwave_nwk_workq, &nwk->learn_timeout,
 				  K_MSEC(CONFIG_ZWAVE_NWK_LEARN_TIMEOUT_MS));
 
 	/* Without waiting for a Transfer Presentation (5006 clause 4.5.4.1). */
@@ -965,7 +968,7 @@ int zwave_nwk_smart_start(struct zwave_nwk *nwk, uint32_t nwi_home_id, uint32_t 
 	zwave_mac_set_promiscuous(&nwk->mac, false);
 	/* An Assign IDs Command comes on the Auth HomeID (5006 clause 4.3.2.35). */
 	set_address(nwk, auth_home_id, ZWAVE_NODE_ID_UNINIT);
-	k_work_reschedule_for_queue(&nwk_workq, &nwk->smart_start_work, K_NO_WAIT);
+	k_work_reschedule_for_queue(&zwave_nwk_workq, &nwk->smart_start_work, K_NO_WAIT);
 
 	return 0;
 }

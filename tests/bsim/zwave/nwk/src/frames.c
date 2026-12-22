@@ -119,4 +119,47 @@ ZTEST(zwave_nwk_frames, test_nif)
 	zassert_mem_equal(buf, expected, sizeof(expected));
 }
 
+/** A controller's NIF has a Basic Device Type; every NIF decodes to what it was made of. */
+ZTEST(zwave_nwk_frames, test_nif_decode)
+{
+	static const uint8_t ccs[] = {0x5e, 0x25};
+	const uint8_t expected[] = {0x01, 0x01, 0xdb, 0x86, 0x01, 0x02, 0x02, 0x07, 0x5e, 0x25};
+	/* No Specific Device Class, no Command Classes. */
+	const uint8_t shortest[] = {0x01, 0x01, 0x53, 0x20, 0x00, 0x10};
+	struct zwave_nwk_node_info info = {
+		.basic = ZWAVE_NWK_BASIC_STATIC_CONTROLLER,
+		.generic = 0x02,
+		.specific = 0x07,
+		.cmd_classes = ccs,
+		.cmd_classes_len = sizeof(ccs),
+	};
+	struct zwave_ctl_nif nif;
+	uint8_t buf[64];
+	int len = zwave_nwk_nif_encode(&info, buf, sizeof(buf));
+
+	zassert_equal(len, sizeof(expected));
+	zassert_mem_equal(buf, expected, sizeof(expected));
+	zassert_ok(zwave_nwk_nif_decode(buf, len, &nif));
+	zassert_equal(nif.node.basic, ZWAVE_NWK_BASIC_STATIC_CONTROLLER);
+	zassert_equal(nif.node.generic, info.generic);
+	zassert_equal(nif.node.specific, info.specific);
+	zassert_true(zwave_ctl_node_listening(&nif.node));
+	zassert_equal(nif.cmd_classes_len, sizeof(ccs));
+	zassert_mem_equal(nif.cmd_classes, ccs, sizeof(ccs));
+
+	zassert_ok(zwave_nwk_nif_decode(shortest, sizeof(shortest), &nif));
+	zassert_equal(nif.node.basic, ZWAVE_NWK_BASIC_END_NODE);
+	zassert_equal(nif.node.generic, 0x10);
+	zassert_equal(nif.node.specific, 0);
+	zassert_equal(nif.cmd_classes_len, 0);
+	zassert_false(zwave_ctl_node_listening(&nif.node));
+	zassert_equal(zwave_ctl_node_fl_interval_ms(&nif.node), ZWAVE_MAC_FL_250MS);
+
+	for (int n = 0; n < sizeof(shortest); n++) {
+		zassert_equal(zwave_nwk_nif_decode(shortest, n, &nif), -EBADMSG);
+	}
+	/* Cut before the Specific Device Class. */
+	zassert_equal(zwave_nwk_nif_decode(expected, 7, &nif), -EBADMSG);
+}
+
 ZTEST_SUITE(zwave_nwk_frames, NULL, NULL, NULL, NULL, NULL);

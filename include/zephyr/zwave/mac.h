@@ -41,6 +41,9 @@ extern "C" {
 /** Broadcast NodeID (G.9959 Table 8-15). */
 #define ZWAVE_NODE_ID_BROADCAST 0xFF
 
+/** Source NodeID some joining nodes use instead of 0 (5006 clause 4.5.4.1). */
+#define ZWAVE_NODE_ID_JOINING 0xEF
+
 /** Bytes of a multicast bit mask (G.9959 Figure 8-14). */
 #define ZWAVE_MAC_MCAST_MASK_SIZE 29
 
@@ -104,7 +107,7 @@ struct zwave_mac_tx {
 	const uint8_t *mcast_mask;
 	/** Sequence number, given by higher layers (G.9959 clause 8.1.3.3.7): 0x1..0xF. */
 	uint8_t seq;
-	/** Ask for an ACK; singlecast to a NodeID (0 included) only. */
+	/** Ask for an ACK; singlecast to a NodeID, 0 and 0xEF of joining nodes included. */
 	bool ack_req;
 	/** Transmit at low power and mark the frame so (TxOptions 0x04). */
 	bool low_power;
@@ -120,6 +123,11 @@ struct zwave_mac_tx {
 	bool explore;
 	/** HomeID to send on, or 0 for the MAC's own (SmartStart, 5006 clause 4.3.2.34). */
 	uint32_t home_id;
+	/**
+	 * Another HomeID the ACK may come on, or 0: a node leaving a foreign network answers on
+	 * its own (5006 Figure 4.30).
+	 */
+	uint32_t ack_home_id;
 	/** Channel to use. */
 	uint8_t channel;
 	/** Data rate to use. */
@@ -157,6 +165,7 @@ struct zwave_mac {
 	uint32_t home_id;
 	uint8_t node_id;
 	bool promiscuous;
+	bool ack_any_home;
 	enum zwave_radio_region region;
 	bool started;
 	int8_t tx_power_dbm;
@@ -165,6 +174,7 @@ struct zwave_mac {
 	atomic_t ack_wanted;
 	uint8_t ack_src;
 	uint8_t ack_seq;
+	uint32_t ack_home_id[2];
 	uint16_t fl_interval_ms;
 	bool sleep_allowed;
 	bool asleep;
@@ -217,6 +227,15 @@ int zwave_mac_set_address(struct zwave_mac *mac, uint32_t home_id, uint8_t node_
  * @param on Whether to accept every frame.
  */
 void zwave_mac_set_promiscuous(struct zwave_mac *mac, bool on);
+
+/**
+ * @brief Acknowledge singlecasts to this NodeID on every HomeID: an included node in learn mode
+ *	  takes an Assign IDs Command of a foreign controller (5006 clause 4.5.5.2).
+ *
+ * @param mac The MAC.
+ * @param on Whether to.
+ */
+void zwave_mac_set_ack_any_home(struct zwave_mac *mac, bool on);
 
 /**
  * @brief Make this a frequently listening (FL) node; the MAC must be stopped.

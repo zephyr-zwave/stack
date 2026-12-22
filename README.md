@@ -49,7 +49,7 @@ Labs' Serial API controller driven by zwave-js 15.34.1.
 | ITU-T G.9959 clause 7, 5005, 5013 | PHY and frequency plans | Partial | Radio driver API and EFR32 (RAIL) driver, which also runs in simulation, on models of RAIL; R1, R2 and R3; the frequency plans of all 10 regions are in the drivers, only EU is tested on hardware. The 5013 test cases were not run as such. |
 | ITU-T G.9959 clause 8, 5004, 5011 | MAC | Partial | Singlecast, multicast, broadcast, ACK, retransmission, LBT and random backoff, HomeID filtering, Explore MPDUs (sending), channel configurations 1 and 2. Beams: receiving (FLiRS nodes, 1000 ms and 250 ms), not sending. Missing: channel configuration 3 (JP, KR); CCA finding the channel busy is untested. Sim tests follow 5011. |
 | ITU-T G.9959 clause 10 | SAR (Transport Service) | Yes | As the Transport Service Command Class, below. |
-| 5006 chapter 4, 5012 | Classic network layer | Partial | End node only; see the network layer table. The 5012 test cases were not run as such. |
+| 5006 chapter 4, 5012 | Classic network layer | Partial | End nodes, and the first part of the controller; see the network layer table. The 5012 test cases were not run as such. |
 | 5006 chapter 6, 5009, 5007, 5008, 5010 | Z-Wave Long Range | No | |
 | 5046 chapters 2 to 6 | Command classes | Partial | 20 of 137 in part or in full, the No Operation and Z-Wave Protocol classes included; see the command class table. |
 | 5046 chapter 7 | Z-Wave Plus v2 device types | Partial | Binary Switch, always listening (`samples/zwave/light`) or battery powered (`samples/zwave/siren`), and Door Lock (`samples/zwave/door_lock`), which lacks the Security 0 its device type mandates. Every command class Z-Wave Plus v2 requires is there, some in part. |
@@ -60,22 +60,25 @@ Labs' Serial API controller driven by zwave-js 15.34.1.
 
 ### Network layer (5006 chapter 4)
 
+The controller (`CONFIG_ZWAVE_NWK_CONTROLLER`) is tested in simulation only.
+
 | Feature | End node | Controller |
 |---------|----------|------------|
-| Classic inclusion and exclusion (learn mode) | Yes | No |
+| Classic inclusion and exclusion | Yes (learn mode) | Yes, in direct range, also excluding nodes of other networks; no learn mode |
 | SmartStart inclusion, Included Node Information | Yes | No |
 | Network Wide Inclusion and Exclusion, Set NWI Mode, Exclude Request | No | No |
-| Node Information, Request Node Information | Yes | No |
-| Neighbour discovery: Find and Get Nodes in Range, NOP Power, Range Info, Command Complete | Yes, without NOP Power dampening | No |
+| Node Information, Request Node Information | Yes | Yes |
+| Neighbour discovery: Find and Get Nodes in Range, NOP Power, Range Info, Command Complete | Yes, without NOP Power dampening | At inclusion, for always listening nodes |
 | Return routes: Assign Return Route | Yes | No |
 | Priority and SUC return routes | No | No |
-| Routed frames: sending, repeating, Routed ACK | Yes | No |
+| Routed frames: sending, repeating, Routed ACK | Yes | Answering and repeating only; it computes no routes |
 | Routed Error, silent ACK | No | No |
 | Explore frames | Inclusion Request sending only; no Normal or Search Result frames, no repeating, no route discovery | No |
 | Lost, Accept Lost | No | No |
 | Network Layer Security (covered commands only S2 encrypted) | Yes | No |
-| Keeping HomeID, NodeID and return routes across reboots | Yes | No |
-| Controller role: add and remove nodes, routing table, SUC and SIS, controller replication, network updates | N/A | No |
+| Keeping HomeID, NodeID and return routes across reboots | Yes | HomeID, node list and neighbours |
+| Forming a network, node list, removing failed nodes | N/A | Yes, except failed FLiRS nodes |
+| Routing table, SUC and SIS, controller replication, network updates | N/A | No |
 | Frequently listening (FLiRS) nodes: sleep, wake-up beam detection | Yes, being woken; no beams to wake others | No |
 | Sleeping nodes that wake up by themselves (Wake Up) | No | No |
 
@@ -84,7 +87,7 @@ Labs' Serial API controller driven by zwave-js 15.34.1.
 | Feature | Status | Notes |
 |---------|--------|-------|
 | S2 bootstrapping, joining node: S2 Unauthenticated, Authenticated, Access Control | Yes | DSK PIN or QR code; the KEX checks, timeouts and KEX Fail of 4.2.6.6.5, also for commands at the wrong class. |
-| S2 bootstrapping, including node | No | Comes with the controller role. |
+| S2 bootstrapping, including node | No | |
 | S2 singlecast encapsulation (SPAN) | Yes | |
 | S2 Multicast | Partial | Receiving, with MPAN, MGRP and MOS; no sending, which an end node does not need. |
 | Network Layer Security (S2 version 2) | Partial | NLS State Get, Set and Report and the covered network commands; no NLS Node List, which the SIS answers. Tested in simulation only: zwave-js 15.34 has no NLS. |
@@ -275,7 +278,8 @@ zwave/tools/docker/run.sh west twister -p efr32zg23_bsim --fixture bsim_multi_te
 ```
 
 A test (`tests/bsim/zwave`) runs in one device, which holds the stack under test on its own
-radio. Its other radios, the test's peers, are the radios of further devices, driven over a
+radio. Except in `controller`, where a controller and a light each run a full stack on a device of
+their own, its other radios, the test's peers, are the radios of further devices, driven over a
 BabbleSim side channel (`tests/bsim/zwave/common`). `tests_scripts` has the script that starts
 the devices and the phy.
 

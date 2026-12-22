@@ -4,7 +4,7 @@
 
 /**
  * @file
- * @brief Z-Wave network layer, end node role.
+ * @brief Z-Wave network layer, end node role; zephyr/zwave/controller.h adds the controller's.
  *
  * The classic Z-Wave network layer of the Z-Wave and Z-Wave Long Range Network Layer
  * Specification (5006), chapter 4, for an always listening (AL) or frequently listening (FL)
@@ -41,8 +41,20 @@ extern "C" {
 /** Longest Command Class list in a Node Information Frame (5006 clause 4.3.2.1.1). */
 #define ZWAVE_NWK_MAX_NIF_CCS 35
 
+/** An end node, which has no Basic Device Type. */
+#define ZWAVE_NWK_BASIC_END_NODE            0x00
+/** Basic Device Type of a portable controller. */
+#define ZWAVE_NWK_BASIC_PORTABLE_CONTROLLER 0x01
+/** Basic Device Type of a static controller. */
+#define ZWAVE_NWK_BASIC_STATIC_CONTROLLER   0x02
+
 /** What this node advertises in its Node Information Frame (5006 clause 4.3.2.1). */
 struct zwave_nwk_node_info {
+	/**
+	 * Basic Device Type of a controller (5006 clause 4.3.2.1.2), or
+	 * @ref ZWAVE_NWK_BASIC_END_NODE.
+	 */
+	uint8_t basic;
 	/** Generic Device Class. */
 	uint8_t generic;
 	/** Specific Device Class. */
@@ -93,6 +105,7 @@ struct zwave_nwk_rx_item {
 /** @endcond */
 
 struct zwave_nwk;
+struct zwave_ctl;
 
 /** Callbacks into the application, called in the network layer's thread. */
 struct zwave_nwk_cb {
@@ -130,6 +143,7 @@ struct zwave_nwk {
 	struct zwave_mac mac;
 	const struct zwave_nwk_node_info *info;
 	const struct zwave_nwk_cb *cb;
+	struct zwave_ctl *ctl;
 	uint32_t home_id;
 	uint8_t node_id;
 	bool keep_awake;
@@ -194,7 +208,7 @@ int zwave_nwk_start(struct zwave_nwk *nwk, uint32_t home_id, uint8_t node_id);
  *
  * @param nwk The network layer; started.
  * @param on Whether to enter learn mode.
- * @return 0, or the error of sending the Node Information Frame.
+ * @return 0, -ENOTSUP on a controller, or the error of sending the Node Information Frame.
  */
 int zwave_nwk_learn_mode(struct zwave_nwk *nwk, bool on);
 
