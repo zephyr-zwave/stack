@@ -27,10 +27,6 @@
 #define CAPABILITY_CC              BIT(1)
 /** Z-Wave Library Type: Routing End Node (5046 Table 3.166). */
 #define LIBRARY_ROUTING_END_NODE   0x06
-/** Version of this protocol stack, advertised as Z-Wave Protocol Version. */
-#define PROTOCOL_VERSION           0
-/** Sub version of this protocol stack. */
-#define PROTOCOL_SUB_VERSION       1
 
 static enum zwave_cc_status handle(const struct zwave_cc_ctx *ctx, const uint8_t *data,
 				   uint8_t len)
@@ -41,8 +37,8 @@ static enum zwave_cc_status handle(const struct zwave_cc_ctx *ctx, const uint8_t
 	case VERSION_GET: {
 		/* Only Firmware 0: no Firmware Targets follow. */
 		const uint8_t report[] = {ZWAVE_CC_VERSION, VERSION_REPORT,
-					  LIBRARY_ROUTING_END_NODE, PROTOCOL_VERSION,
-					  PROTOCOL_SUB_VERSION, info->fw_version,
+					  LIBRARY_ROUTING_END_NODE, ZWAVE_PROTOCOL_VERSION,
+					  ZWAVE_PROTOCOL_SUB_VERSION, info->fw_version,
 					  info->fw_sub_version, info->hw_version, 0};
 
 		zwave_cc_reply(ctx, report, sizeof(report));

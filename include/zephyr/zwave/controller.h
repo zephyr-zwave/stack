@@ -56,6 +56,11 @@ struct zwave_ctl_nif {
 
 /** Controller events. */
 enum zwave_ctl_event {
+	/**
+	 * A node asks to be added or removed, and the steps begin. NodeID 0 for one that is not
+	 * in this network.
+	 */
+	ZWAVE_CTL_EVT_NODE_FOUND,
 	/** The node is in the network and in the node list. The mode has ended. */
 	ZWAVE_CTL_EVT_NODE_ADDED,
 	/**
@@ -75,7 +80,8 @@ struct zwave_ctl_cb {
 	void (*event)(struct zwave_ctl *ctl, enum zwave_ctl_event event, uint8_t node_id);
 	/**
 	 * A node sent its Node Information Frame. A node being added is reported here, with its
-	 * new NodeID, before @ref ZWAVE_CTL_EVT_NODE_ADDED. Optional.
+	 * new NodeID, before @ref ZWAVE_CTL_EVT_NODE_ADDED, and a removed one, with the NodeID
+	 * of the event, before @ref ZWAVE_CTL_EVT_NODE_REMOVED. Optional.
 	 */
 	void (*node_info)(struct zwave_ctl *ctl, uint8_t node_id, const struct zwave_ctl_nif *nif);
 };
@@ -128,6 +134,16 @@ int zwave_ctl_init(struct zwave_ctl *ctl, struct zwave_nwk *nwk, const struct de
  * @return 0, or an error of settings or of @ref zwave_nwk_start.
  */
 int zwave_ctl_start(struct zwave_ctl *ctl);
+
+/**
+ * @brief Forget the network and form a new one, which the nodes of the old one are not told.
+ *
+ * @param ctl The controller; started.
+ * @retval 0 Done.
+ * @retval -EBUSY A node is being added or removed right now.
+ * @return Another error of settings or of @ref zwave_nwk_start.
+ */
+int zwave_ctl_reset(struct zwave_ctl *ctl);
 
 /**
  * @brief Start or stop adding a node (classic inclusion, 5006 clause 4.5.4.1).

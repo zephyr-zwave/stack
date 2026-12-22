@@ -1,0 +1,46 @@
+# SPDX-License-Identifier: Apache-2.0
+
+config ZWAVE_SERIAL_API
+	bool "Z-Wave Serial API (controller)"
+	depends on ZWAVE_NWK_CONTROLLER
+	depends on UART_INTERRUPT_DRIVEN
+	help
+	  Lets a host drive this device over a UART as a Z-Wave controller,
+	  after the Z-Wave Host API Specification (5023): this device has the
+	  radio, the network and its node list; the host has the Command
+	  Classes and security. Set up with zwave_serial_api_start().
+
+if ZWAVE_SERIAL_API
+
+config ZWAVE_SERIAL_API_LINK_STACK_SIZE
+	int "Stack size of the thread that serves the UART"
+	default 1024
+
+config ZWAVE_SERIAL_API_LINK_PRIORITY
+	int "Priority of the thread that serves the UART"
+	default 6
+	help
+	  Above the commands' thread, so that frames from the host are
+	  acknowledged while a command runs.
+
+config ZWAVE_SERIAL_API_CMD_STACK_SIZE
+	int "Stack size of the thread that runs the commands"
+	default 3072
+
+config ZWAVE_SERIAL_API_CMD_PRIORITY
+	int "Priority of the thread that runs the commands"
+	default 8
+
+config ZWAVE_SERIAL_API_TX_QUEUE_SIZE
+	int "Frames queued for the host"
+	default 8
+
+config ZWAVE_SERIAL_API_RX_QUEUE_SIZE
+	int "Commands queued from the host"
+	default 2
+
+module = ZWAVE_SERIAL_API
+module-str = Z-Wave Serial API
+source "subsys/logging/Kconfig.template.log_config"
+
+endif # ZWAVE_SERIAL_API

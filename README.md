@@ -55,7 +55,7 @@ Labs' Serial API controller driven by zwave-js 15.34.1.
 | 5046 chapter 7 | Z-Wave Plus v2 device types | Partial | Binary Switch, always listening (`samples/zwave/light`) or battery powered (`samples/zwave/siren`), and Door Lock (`samples/zwave/door_lock`), which lacks the Security 0 its device type mandates. Every command class Z-Wave Plus v2 requires is there, some in part. |
 | 5046 clauses 4.2.5 to 4.2.7 | Security | Partial | S2 version 2 for a joining node; see the security table. No S0. |
 | 5044, 5043 | SmartStart QR code, provisioning information | Partial | QR code version 1 with the ProductType and ProductID TLVs; none of the other 5043 types. |
-| 5023 | Host API (Serial API) | No | |
+| 5023 | Host API (Serial API) | Partial | What zwave-js needs to start, add, use and remove nodes (`samples/zwave/serial_api`). No SUC/SIS, routes, SmartStart, NVM backup, RF region commands, Send Data abort or Tx Status Report. Tested in simulation only. |
 | 5032, 5037, 5042 | Registries | Yes | Lifeline commands, icon types and indicator IDs come from them. |
 
 ### Network layer (5006 chapter 4)
@@ -278,10 +278,16 @@ zwave/tools/docker/run.sh west twister -p efr32zg23_bsim --fixture bsim_multi_te
 ```
 
 A test (`tests/bsim/zwave`) runs in one device, which holds the stack under test on its own
-radio. Except in `controller`, where a controller and a light each run a full stack on a device of
+radio. Except in `controller` and `serial_api`, where a controller and a light each run a full stack on a device of
 their own, its other radios, the test's peers, are the radios of further devices, driven over a
 BabbleSim side channel (`tests/bsim/zwave/common`). `tests_scripts` has the script that starts
 the devices and the phy.
+
+In `serial_api` the controller has a host outside the simulation: a script that checks single
+frames, and zwave-js, which adds the light with S2, switches it and removes it. An extra device
+(`host/sim_pace.c`) lets the host set the pace: a simulated millisecond passes only when the host
+has nothing left to do, and zwave-js's clock and timers are replaced, so its timeouts are in
+simulated time too. The container has zwave-js for this.
 
 On the boards, the `zwave_radio` and `zwave_mac` shell samples drive the radio and the MAC.
 

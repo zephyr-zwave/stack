@@ -134,6 +134,15 @@ static int load(const char *key, size_t len, settings_read_cb read_cb, void *cb_
 	return 0;
 }
 
+/** Put the controller in a new network, on a HomeID of its own. */
+static int new_network(struct zwave_ctl *ctl)
+{
+	ctl->home.home_id = zwave_nwk_random_home_id();
+	ctl->home.last_id = ZWAVE_CTL_NODE_ID;
+
+	return save_home(ctl);
+}
+
 /** Drop a node from the node list, and from every node's neighbours. */
 static void drop_node(struct zwave_ctl *ctl, uint8_t id)
 {
@@ -344,14 +353,16 @@ static void include(struct zwave_ctl *ctl, const struct zwave_mac_frame *f,
 }
 
 /** Remove the node that sent a Node Information Frame (5006 Figures 4.29 and 4.30). */
-static void exclude(struct zwave_ctl *ctl, const struct zwave_mac_frame *f)
+static void exclude(struct zwave_ctl *ctl, const struct zwave_mac_frame *f,
+		    const struct zwave_ctl_nif *nif)
 {
 	bool foreign = f->home_id != ctl->home.home_id;
+	uint8_t id = foreign ? ZWAVE_NODE_ID_UNINIT : f->src;
 
 	/* A foreign node hears this network's HomeID and answers on its own. */
 	if (assign_ids(ctl, 0, foreign ? f->home_id : 0, f->src, ZWAVE_NODE_ID_UNINIT) != 0 ||
 	    (!foreign && nop(ctl, f->src) == 0)) {
-		finish(ctl, ZWAVE_CTL_EVT_NODE_FAILED, foreign ? ZWAVE_NODE_ID_UNINIT : f->src);
+		finish(ctl, ZWAVE_CTL_EVT_NODE_FAILED, id);
 		return;
 	}
 	if (!foreign) {
@@ -359,7 +370,10 @@ static void exclude(struct zwave_ctl *ctl, const struct zwave_mac_frame *f)
 		drop_node(ctl, f->src);
 		k_mutex_unlock(&ctl->lock);
 	}
-	finish(ctl, ZWAVE_CTL_EVT_NODE_REMOVED, foreign ? ZWAVE_NODE_ID_UNINIT : f->src);
+	if (ctl->cb->node_info != NULL) {
+		ctl->cb->node_info(ctl, id, nif);
+	}
+	finish(ctl, ZWAVE_CTL_EVT_NODE_REMOVED, id);
 }
 
 /** Handle a Node Information Frame, by mode. */
@@ -388,10 +402,13 @@ static void node_info(struct zwave_ctl *ctl, const struct zwave_mac_frame *f, co
 	}
 	k_mutex_unlock(&ctl->lock);
 
+	if (mode != MODE_IDLE) {
+		ctl->cb->event(ctl, ZWAVE_CTL_EVT_NODE_FOUND, own ? f->src : ZWAVE_NODE_ID_UNINIT);
+	}
 	if (mode == MODE_ADD) {
 		include(ctl, f, &nif);
 	} else if (mode == MODE_REMOVE) {
-		exclude(ctl, f);
+		exclude(ctl, f, &nif);
 	} else if (own && in_list(ctl, f->src) && ctl->cb->node_info != NULL) {
 		/* Not expected by the network layer: for the application (5006 4.3.2.1.3). */
 		ctl->cb->node_info(ctl, f->src, &nif);
@@ -545,13 +562,32 @@ int zwave_ctl_start(struct zwave_ctl *ctl)
 		return ret;
 	}
 	if (ctl->home.home_id == 0) {
-		ctl->home.home_id = zwave_nwk_random_home_id();
-		ctl->home.last_id = ZWAVE_CTL_NODE_ID;
-		ret = save_home(ctl);
+		ret = new_network(ctl);
 		if (ret != 0) {
 			return ret;
 		}
 	}
 
 	return zwave_nwk_start(ctl->nwk, ctl->home.home_id, ZWAVE_CTL_NODE_ID);
+}
+
+int zwave_ctl_reset(struct zwave_ctl *ctl)
+{
+	int ret;
+
+	k_mutex_lock(&ctl->lock, K_FOREVER);
+	ret = set_mode(ctl, ctl->mode, false);
+	if (ret == 0) {
+		/* The nodes first: a reset cut short must not leave them in the new network. */
+		for (int id = ZWAVE_CTL_NODE_ID + 1; id <= ZWAVE_NODE_ID_MAX; id++) {
+			if (in_list(ctl, id)) {
+				memset(entry(ctl, id), 0, sizeof(struct zwave_ctl_node));
+				save_node(ctl, id);
+			}
+		}
+		ret = new_network(ctl);
+	}
+	k_mutex_unlock(&ctl->lock);
+
+	return ret == 0 ? zwave_nwk_start(ctl->nwk, ctl->home.home_id, ZWAVE_CTL_NODE_ID) : ret;
 }

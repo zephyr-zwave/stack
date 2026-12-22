@@ -1,0 +1,11 @@
+sample:
+  name: Z-Wave Serial API controller
+common:
+  tags: zwave
+  filter: dt_chosen_enabled("zephyr,zwave-radio") and dt_chosen_enabled("zephyr,zwave-serial-api")
+tests:
+  sample.zwave.serial_api:
+    build_only: true
+    integration_platforms:
+      - efr32zg23_bsim
+      - zgm230_rb4205b

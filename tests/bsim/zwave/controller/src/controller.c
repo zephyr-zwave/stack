@@ -105,7 +105,7 @@ static struct zwave_ctl ctl;
 /** Last controller event and its NodeID. */
 static enum zwave_ctl_event last_event;
 static uint8_t last_event_id;
-/** Given at every event. */
+/** Given at every event but @ref ZWAVE_CTL_EVT_NODE_FOUND. */
 static K_SEM_DEFINE(event_sem, 0, K_SEM_MAX_LIMIT);
 /** NodeID and Command Classes of the last Node Information Frame. */
 static uint8_t nif_id;
@@ -117,6 +117,9 @@ static void ctl_event(struct zwave_ctl *c, enum zwave_ctl_event event, uint8_t n
 {
 	ARG_UNUSED(c);
 
+	if (event == ZWAVE_CTL_EVT_NODE_FOUND) {
+		return;
+	}
 	last_event = event;
 	last_event_id = node_id;
 	k_sem_give(&event_sem);
@@ -239,11 +242,13 @@ ZTEST(zwave_controller, test_light)
 	expect(LIGHT_ADDED_AGAIN, ZWAVE_CTL_EVT_NODE_ADDED, SECOND_ID);
 	check_switch(SECOND_ID, 0xFF);
 
-	/* A controller without storage forms another network and frees the light of its own. */
-	zassert_ok(settings_delete("zwave_ctl/home"));
-	zassert_ok(settings_delete("zwave_ctl/n/3"));
-	restart();
+	/* A controller reset to defaults forms another network and frees the light of its own. */
+	zassert_ok(zwave_ctl_reset(&ctl));
 	zassert_not_equal(zwave_nwk_home_id(&nwk), home_id);
+	home_id = zwave_nwk_home_id(&nwk);
+	restart();
+	zassert_equal(zwave_nwk_home_id(&nwk), home_id);
+	zassert_equal(zwave_ctl_node(&ctl, SECOND_ID, NULL), -ENOENT, "still stored");
 	zassert_ok(zwave_ctl_remove_node(&ctl, true));
 	expect(LIGHT_REMOVED_FOREIGN, ZWAVE_CTL_EVT_NODE_REMOVED, 0);
 

@@ -1,0 +1,15 @@
+.. _zwave_serial_api_sample:
+
+Z-Wave Serial API controller
+############################
+
+A Z-Wave controller for a host, such as zwave-js, over a UART: the Z-Wave Host API (Z-Wave
+Alliance document 5023). The board keeps the radio and the network; the host speaks to the nodes
+through it, and does Security 2 and the Command Classes itself.
+
+The UART is the one chosen as ``zephyr,zwave-serial-api``, at 115200 baud. On the ZGM230 radio
+board it is the only one to the host, so the sample has no console there. The network is kept in
+the storage partition.
+
+In simulation (``efr32zg23_bsim``) the UART is a pseudoterminal, whose name the sample prints
+when it starts. ``tests/bsim/zwave/serial_api`` shows how to run zwave-js on simulated time.

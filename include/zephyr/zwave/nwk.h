@@ -32,6 +32,11 @@ extern "C" {
  * @{
  */
 
+/** Version of this protocol stack, advertised as Z-Wave Protocol Version. */
+#define ZWAVE_PROTOCOL_VERSION     0
+/** Sub version of this protocol stack. */
+#define ZWAVE_PROTOCOL_SUB_VERSION 1
+
 /** Bytes of a NodeID bitmask covering NodeIDs 1..232 (5006 Table 4.32). */
 #define ZWAVE_NWK_NODE_MASK_SIZE 29
 

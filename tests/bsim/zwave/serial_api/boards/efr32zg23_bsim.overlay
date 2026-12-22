@@ -1,0 +1,14 @@
+/* SPDX-License-Identifier: Apache-2.0 */
+
+/* The console keeps uart0. */
+/ {
+	chosen {
+		zephyr,zwave-serial-api = &uart1;
+	};
+
+	uart1: uart1 {
+		compatible = "zephyr,native-pty-uart";
+		/* The binding requires a speed; this UART has none. */
+		current-speed = <0>;
+	};
+};

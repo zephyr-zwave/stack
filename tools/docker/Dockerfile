@@ -1,10 +1,11 @@
 # Linux environment for the simulated tests: twister, CMake and a host GCC, on the host's own
-# architecture.
-FROM ubuntu:24.04
+# architecture. 26.04 is the first LTS whose Node.js is new enough for zwave-js.
+FROM ubuntu:26.04
 
 ARG DEBIAN_FRONTEND=noninteractive
 RUN apt-get update && apt-get install -y --no-install-recommends \
 	gcc g++ make cmake ninja-build device-tree-compiler git file python3 python3-venv \
+	nodejs npm \
 	&& rm -rf /var/lib/apt/lists/*
 
 # Python modules the Zephyr build scripts and twister import (subset of
@@ -13,6 +14,11 @@ RUN python3 -m venv /opt/venv && /opt/venv/bin/pip install --no-cache-dir \
 	west pyelftools PyYAML pykwalify jsonschema packaging anytree tabulate intelhex psutil \
 	semver colorama ply pytest junitparser python-dotenv natsort pyserial requests
 ENV PATH=/opt/venv/bin:$PATH
+
+# zwave-js, the host of the Serial API test, and its simulated clock. The link in the root folder
+# is for Node.js, which looks for modules in every parent folder of a script.
+RUN npm install --prefix /opt/zwjs --no-audit --no-fund \
+	zwave-js@15.34.1 @sinonjs/fake-timers@15.5.0 && ln -s /opt/zwjs/node_modules /node_modules
 
 # The west workspace is mounted at /work.
 ENV ZEPHYR_BASE=/work/zephyr \
