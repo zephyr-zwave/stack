@@ -9,7 +9,7 @@ through it, and does Security 2 and the Command Classes itself.
 
 The UART is the one chosen as ``zephyr,zwave-serial-api``, at 115200 baud. On the ZGM230 radio
 board it is the only one to the host, so the sample has no console there. The network is kept in
-the storage partition.
+the storage partition. Building with ``-DEXTRA_CONF_FILE=debug.conf`` adds logging, over RTT.
 
 In simulation (``efr32zg23_bsim``) the UART is a pseudoterminal, whose name the sample prints
 when it starts. ``tests/bsim/zwave/serial_api`` shows how to run zwave-js on simulated time.

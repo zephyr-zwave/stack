@@ -41,3 +41,14 @@ Building and Running
    :board: zgm230_rb4205b
    :goals: build flash
    :west-args: --sysbuild
+
+This is the release build: no shell, logging or console. The debug build has them. It also prints
+the DSK and QR code, which the release does not. Run it once to note them down; they stay the same
+when the release is flashed over it:
+
+.. zephyr-app-commands::
+   :zephyr-app: samples/zwave/light
+   :board: zgm230_rb4205b
+   :goals: build flash
+   :west-args: --sysbuild
+   :gen-args: -Dlight_EXTRA_CONF_FILE=../common/debug.conf

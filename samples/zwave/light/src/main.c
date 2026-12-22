@@ -83,6 +83,7 @@ static void on_input(struct input_event *evt, void *user_data)
 
 INPUT_CALLBACK_DEFINE(NULL, on_input, NULL);
 
+#if defined(CONFIG_SHELL)
 static int cmd_toggle(const struct shell *sh, size_t argc, char **argv)
 {
 	toggle();
@@ -94,6 +95,7 @@ SHELL_STATIC_SUBCMD_SET_CREATE(light_cmds,
 	SHELL_SUBCMD_SET_END);
 
 SHELL_CMD_REGISTER(light, &light_cmds, "Z-Wave light", NULL);
+#endif /* CONFIG_SHELL */
 
 int main(void)
 {

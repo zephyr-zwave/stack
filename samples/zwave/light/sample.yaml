@@ -1,11 +1,14 @@
 sample:
   name: Z-Wave light
 common:
+  build_only: true
+  sysbuild: true
+  integration_platforms:
+    - zgm230_rb4205b
   tags: zwave
   filter: dt_chosen_enabled("zephyr,zwave-radio") and dt_alias_exists("led0")
 tests:
-  sample.zwave.light:
-    build_only: true
-    sysbuild: true
-    integration_platforms:
-      - zgm230_rb4205b
+  sample.zwave.light: {}
+  sample.zwave.light.debug:
+    extra_args:
+      - light_EXTRA_CONF_FILE=../common/debug.conf

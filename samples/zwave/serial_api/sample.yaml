@@ -9,3 +9,11 @@ tests:
     integration_platforms:
       - efr32zg23_bsim
       - zgm230_rb4205b
+  sample.zwave.serial_api.debug:
+    build_only: true
+    platform_allow:
+      - zgm230_rb4205b
+    integration_platforms:
+      - zgm230_rb4205b
+    extra_args:
+      - EXTRA_CONF_FILE=debug.conf

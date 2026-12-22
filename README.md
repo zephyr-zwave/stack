@@ -113,13 +113,32 @@ for it, and the certification tests have not been run.
 An end node has no controller code: `CONFIG_ZWAVE_NWK_CONTROLLER` is off by default, and only the
 Serial API controller sets it. In the door lock it would add 3.4 KB of flash. The other options
 that decide the size are `CONFIG_ZWAVE_SERIAL_API`, `CONFIG_ZWAVE_APP_S2`, `CONFIG_ZWAVE_APP_S0`
-and one per optional command class. Flash used by the door lock:
+and one per optional command class.
 
-| Build | Bytes |
-|-------|-------|
-| As in the sample | 197,252 |
-| Without the shell | 167,048 |
-| Without the shell and logging | 152,332 |
+### Release and debug builds
+
+The light, siren, door lock and Serial API controller samples build as a release: no shell,
+logging, console or bootloader messages. The battery powered ones then use deep sleep (EM2).
+Adding `debug.conf` turns the shell, logging and console on:
+
+```
+west build -b zgm230_rb4205b zwave/samples/zwave/light --sysbuild -- -Dlight_EXTRA_CONF_FILE=../common/debug.conf
+west build -b zgm230_rb4205b zwave/samples/zwave/serial_api -- -DEXTRA_CONF_FILE=debug.conf
+```
+
+The controller logs over RTT, as its UART belongs to the host. A release does not show the DSK
+or the QR code: run the debug build first and note them down. The node keeps its key when the
+release is flashed over it. The radio and `samples/zwave/shell` samples are shells, so they have
+no release build.
+
+The release is the reference for size, in bytes on `zgm230_rb4205b`, without the bootloader:
+
+| Sample | Release flash | Release RAM | Debug flash | Debug RAM |
+|--------|---------------|-------------|-------------|-----------|
+| Light | 136,652 | 34,368 | 189,192 | 41,712 |
+| Siren | 150,984 | 35,320 | 194,016 | 42,184 |
+| Door lock | 153,748 | 35,976 | 197,252 | 42,840 |
+| Serial API controller | 123,936 | 35,658 | 137,628 | 39,338 |
 
 ### Command classes (5046, versions from the `zwave_5030_1.xml` registry)
 
@@ -329,7 +348,7 @@ cd tools/zwave-js && npm install zwave-js
 node zwjs.mjs /dev/cu.usbmodem<controller> include     # on the node: zwave_nwk start; zwave_nwk learn on
 ```
 
-With `samples/zwave/light` on the node (`zwave learn` in its shell), `include` also runs the
+With the debug build of `samples/zwave/light` on the node (`zwave learn` in its shell), `include` also runs the
 interview, switches the light on and off and identifies it. `listen` only logs what the
 controller hears, e.g. a Lifeline report after `light toggle` or the node's removal after
 `zwave reset`.
@@ -342,7 +361,7 @@ granted. zwave-js keeps its network keys in `cache/keys.json`.
 `smartstart <seconds> <QR>` provisions the light from the QR code string it prints at boot
 (`zwave qr`) and enables SmartStart; the light, out of a network, then joins by itself with
 S2. `update <seconds> 11,<zephyr.signed.bin>` sends node 11 a new firmware image; allow 3000 s,
-the light's 192 KB took 42 minutes. `multicast <seconds> 10,9` switches a group of nodes, with S2
+a 192 KB debug image of the light took 42 minutes. `multicast <seconds> 10,9` switches a group of nodes, with S2
 Multicast when they are secure. `sleepy <seconds> <node>` switches the siren, or locks and unlocks
 the door lock, with pauses in which it sleeps, so that each command needs a beam. The door lock is
 included with `include-s2` and its PIN, which its S2 Access Control key requires.

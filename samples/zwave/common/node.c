@@ -60,7 +60,9 @@ void node_identify(bool on)
 /** Button work: the stack sends, so not from the input thread. */
 static void learn_work_fn(struct k_work *work)
 {
-	printk("learn mode: %d\n", zwave_app_learn_mode(true));
+	int ret = zwave_app_learn_mode(true);
+
+	printk("learn mode: %d\n", ret);
 }
 
 static K_WORK_DEFINE(learn_work, learn_work_fn);
@@ -79,7 +81,7 @@ static void print_dsk(void)
 {
 	uint8_t dsk[ZWAVE_DSK_LEN];
 
-	if (zwave_app_dsk(dsk) != 0) {
+	if (!IS_ENABLED(CONFIG_PRINTK) || zwave_app_dsk(dsk) != 0) {
 		return;
 	}
 	printk("DSK ");
@@ -94,7 +96,7 @@ static void print_qr(void)
 {
 	char qr[ZWAVE_QR_CODE_LEN + 1];
 
-	if (zwave_app_qr_code(qr, sizeof(qr)) >= 0) {
+	if (IS_ENABLED(CONFIG_PRINTK) && zwave_app_qr_code(qr, sizeof(qr)) >= 0) {
 		printk("QR %s\n", qr);
 	}
 }
@@ -162,7 +164,9 @@ int node_start(const struct zwave_app_info *info, const struct zwave_app_cb *cb)
 	}
 	if (ret == 0 && !boot_is_img_confirmed()) {
 		/* The updated firmware is back on the network: MCUboot shall keep it. */
-		printk("new firmware confirmed: %d\n", boot_write_img_confirmed());
+		int err = boot_write_img_confirmed();
+
+		printk("new firmware confirmed: %d\n", err);
 	}
 	printk("Z-Wave node " APP_VERSION_STRING ": %d, home %08x node %u\n", ret,
 	       zwave_nwk_home_id(zwave_app_nwk()), zwave_nwk_node_id(zwave_app_nwk()));

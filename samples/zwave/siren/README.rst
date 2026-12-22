@@ -29,15 +29,16 @@ Building and Running
    :goals: build flash
    :west-args: --sysbuild
 
-This build has a shell, whose UART keeps the SoC out of deep sleep: only the radio sleeps. For
-deep sleep (EM2) between beams, build without the shell; the DSK and QR code are still printed at
-boot:
+This is the release build: no shell, logging or console, and deep sleep (EM2) between beams. The
+debug build has them, but its UART keeps the SoC out of deep sleep: only the radio sleeps. It also
+prints the DSK and QR code, which the release does not. Run it once to note them down; they stay
+the same when the release is flashed over it:
 
 .. zephyr-app-commands::
    :zephyr-app: samples/zwave/siren
    :board: zgm230_rb4205b
    :goals: build flash
    :west-args: --sysbuild
-   :gen-args: -Dsiren_EXTRA_CONF_FILE=<path>/zwave/samples/zwave/common/low_power.conf
+   :gen-args: -Dsiren_EXTRA_CONF_FILE=../common/debug.conf
 
 A node that is in no network does not sleep, since it waits for SmartStart inclusion.
