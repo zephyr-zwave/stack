@@ -107,6 +107,8 @@ enum fw_activation_status {
 #define S2_OVERHEAD          (4 + 18 + 8)
 /** Largest fragment that fits a datagram with S2 encapsulation. */
 #define FRAGMENT_MAX         (ZWAVE_DATAGRAM_MAX - S2_OVERHEAD - REPORT_HDR_LEN - REPORT_CRC_LEN)
+/** Largest fragment that fits a command in two S0 frames. */
+#define FRAGMENT_MAX_S0      (ZWAVE_S0_CMD_MAX - REPORT_HDR_LEN - REPORT_CRC_LEN)
 /** Repeat an unanswered Update Get (5046 clause 3.2.22.8). */
 #define GET_INTERVAL         K_SECONDS(10)
 /** Give up this long after the last good report, in ms (5046 clause 3.2.22.8). */
@@ -403,6 +405,12 @@ out:
 	return ret;
 }
 
+/** Largest fragment the node takes, for the encapsulation of its highest Security Class. */
+static uint16_t fragment_max(void)
+{
+	return zwave_highest_sec() == ZWAVE_SEC_S0 ? FRAGMENT_MAX_S0 : FRAGMENT_MAX;
+}
+
 /** Whether a Request Get may start an update. Lock held. */
 static enum fw_request_status check_request(const struct zwave_cc_ctx *ctx, const uint8_t *data,
 					    uint8_t len)
@@ -419,7 +427,7 @@ static enum fw_request_status check_request(const struct zwave_cc_ctx *ctx, cons
 	if (sys_get_be16(&data[4]) != info->firmware_id) {
 		return REQUEST_INVALID;
 	}
-	if (len >= REQ_LEN_V3 && !IN_RANGE(sys_get_be16(&data[9]), 1, FRAGMENT_MAX)) {
+	if (len >= REQ_LEN_V3 && !IN_RANGE(sys_get_be16(&data[9]), 1, fragment_max())) {
 		return REQUEST_FRAGMENT_SIZE;
 	}
 	if (v5 && data[12] != info->hw_version) {
@@ -527,7 +535,7 @@ static void md_report(const struct zwave_cc_ctx *ctx)
 
 	sys_put_be16(info->manufacturer_id, &report[2]);
 	sys_put_be16(info->firmware_id, &report[4]);
-	sys_put_be16(FRAGMENT_MAX, &report[10]);
+	sys_put_be16(fragment_max(), &report[10]);
 	zwave_cc_reply(ctx, report, sizeof(report));
 }
 

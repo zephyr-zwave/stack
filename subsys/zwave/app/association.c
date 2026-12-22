@@ -78,7 +78,7 @@ int zwave_assoc_send(const struct zwave_assoc_dest *d, const uint8_t *data, uint
 
 	/* Root Device to Root Device goes non-encapsulated (5046 Table 3.136). */
 	if (!d->ep_dest || d->ep == 0) {
-		return zwave_cc_send(d->node, zwave_s2_highest(), data, len);
+		return zwave_cc_send(d->node, zwave_highest_sec(), data, len);
 	}
 	if (len > sizeof(buf) - MULTI_CHANNEL_HDR_LEN) {
 		return -EINVAL;
@@ -89,7 +89,7 @@ int zwave_assoc_send(const struct zwave_assoc_dest *d, const uint8_t *data, uint
 	buf[3] = d->ep;
 	memcpy(&buf[MULTI_CHANNEL_HDR_LEN], data, len);
 
-	return zwave_cc_send(d->node, zwave_s2_highest(), buf, len + MULTI_CHANNEL_HDR_LEN);
+	return zwave_cc_send(d->node, zwave_highest_sec(), buf, len + MULTI_CHANNEL_HDR_LEN);
 }
 
 /** Whether two destinations are the same. */

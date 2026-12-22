@@ -113,18 +113,30 @@ int zwave_cc_send(uint8_t dst, uint8_t sec, const uint8_t *data, uint8_t len)
 	if (sec == ZWAVE_SEC_NONE) {
 		return zwave_ts_send(dst, data, len);
 	}
+	if (sec == ZWAVE_SEC_S0) {
+		return zwave_s0_send(dst, data, len);
+	}
 
 	return zwave_s2_send(dst, sec, data, len);
 }
 
+uint8_t zwave_highest_sec(void)
+{
+	uint8_t sec = zwave_s2_highest();
+
+	/* Any S2 class is above S0. */
+	return sec == ZWAVE_SEC_NONE && zwave_s0_granted() ? ZWAVE_SEC_S0 : sec;
+}
+
 bool zwave_cc_supported_at(uint8_t sec)
 {
-	/* A lock without the S2 Access Control key supports nothing else (5046 7.2.6.8.3). */
-	if (IS_ENABLED(CONFIG_ZWAVE_APP_DOOR_LOCK) && sec != ZWAVE_SEC_S2_ACCESS) {
+	/* A lock works with S2 Access Control or S0 only (5046 clause 7.2.6.8.3). */
+	if (IS_ENABLED(CONFIG_ZWAVE_APP_DOOR_LOCK) && sec != ZWAVE_SEC_S2_ACCESS &&
+	    sec != ZWAVE_SEC_S0) {
 		return false;
 	}
 
-	return sec == zwave_s2_highest();
+	return sec == zwave_highest_sec();
 }
 
 enum zwave_cc_status zwave_cc_dispatch(const struct zwave_cc_ctx *ctx, const uint8_t *data,
@@ -139,7 +151,8 @@ enum zwave_cc_status zwave_cc_dispatch(const struct zwave_cc_ctx *ctx, const uin
 	if (cc == NULL || cc->handle == NULL) {
 		return ZWAVE_CC_NO_SUPPORT;
 	}
-	if (!cc->insecure && !zwave_cc_supported_at(ctx->sec)) {
+	if (!cc->insecure && !zwave_cc_supported_at(ctx->sec) &&
+	    !zwave_ms_plain_get(ctx, data)) {
 		return ZWAVE_CC_NO_SUPPORT;
 	}
 
@@ -244,7 +257,10 @@ static void on_event(struct zwave_nwk *n, enum zwave_nwk_event event)
 		zwave_store_lifeline();
 		zwave_store_s2();
 	} else if (event == ZWAVE_NWK_EVT_INCLUDED) {
-		zwave_ss_included();
+		if (!zwave_ss_included()) {
+			/* SmartStart is S2 only. */
+			zwave_s0_included();
+		}
 		zwave_s2_included();
 	}
 	if (event != ZWAVE_NWK_EVT_LEARN_TIMEOUT) {
@@ -366,6 +382,7 @@ static int reset_locally(void)
 	if (zwave_nwk_node_id(&nwk) != 0) {
 		zwave_cc_lifeline_report(NULL, notification, sizeof(notification));
 		zwave_s2_flush();
+		zwave_s0_flush();
 	}
 	reset_ccs();
 	zwave_app_security_changed();

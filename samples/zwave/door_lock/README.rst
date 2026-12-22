@@ -45,7 +45,7 @@ boot:
 
 A node that is in no network does not sleep, since it waits for SmartStart inclusion.
 
-.. warning::
+.. note::
 
-   The Door Lock Device Type also mandates the Security 0 command class, which this stack does not
-   have (see the module's README). The lock works with S2 controllers but cannot be certified.
+   The Door Lock Device Type also mandates the Security 0 command class, for controllers without S2.
+   S0 sends its network key under a well-known key during inclusion: use an S2 controller if possible.

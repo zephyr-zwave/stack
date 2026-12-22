@@ -51,9 +51,9 @@ Labs' Serial API controller driven by zwave-js 15.34.1.
 | ITU-T G.9959 clause 10 | SAR (Transport Service) | Yes | As the Transport Service Command Class, below. |
 | 5006 chapter 4, 5012 | Classic network layer | Partial | End nodes, and a controller that adds nodes and routes to them; see the network layer table. The 5012 test cases were not run as such. |
 | 5006 chapter 6, 5009, 5007, 5008, 5010 | Z-Wave Long Range | No | |
-| 5046 chapters 2 to 6 | Command classes | Partial | 20 of 137 in part or in full, the No Operation and Z-Wave Protocol classes included; see the command class table. |
-| 5046 chapter 7 | Z-Wave Plus v2 device types | Partial | Binary Switch, always listening (`samples/zwave/light`) or battery powered (`samples/zwave/siren`), and Door Lock (`samples/zwave/door_lock`), which lacks the Security 0 its device type mandates. Every command class Z-Wave Plus v2 requires is there, some in part. |
-| 5046 clauses 4.2.5 to 4.2.7 | Security | Partial | S2 version 2 for a joining node; see the security table. No S0. |
+| 5046 chapters 2 to 6 | Command classes | Partial | 21 of 137 in part or in full, the No Operation and Z-Wave Protocol classes included; see the command class table. |
+| 5046 chapter 7 | Z-Wave Plus v2 device types | Partial | Binary Switch, always listening (`samples/zwave/light`) or battery powered (`samples/zwave/siren`), and Door Lock (`samples/zwave/door_lock`), with S2 Access Control or S0. Every command class Z-Wave Plus v2 requires is there, some in part. |
+| 5046 clauses 4.2.5 to 4.2.7 | Security | Partial | S2 version 2 and S0 for a joining node; see the security table. |
 | 5044, 5043 | SmartStart QR code, provisioning information | Partial | QR code version 1 with the ProductType and ProductID TLVs; none of the other 5043 types. |
 | 5023 | Host API (Serial API) | Partial | What zwave-js needs to start, add, use and remove nodes, their neighbours and return routes (`samples/zwave/serial_api`). No SUC/SIS, priority routes, SmartStart, NVM backup, RF region commands, Send Data abort or Tx Status Report. Tested on hardware with the door lock, routes in simulation only. |
 | 5032, 5037, 5042 | Registries | Yes | Lifeline commands, icon types and indicator IDs come from them. |
@@ -95,21 +95,31 @@ exclusion and waking a sleeping node; routing is tested in simulation only.
 | Network Layer Security (S2 version 2) | Partial | NLS State Get, Set and Report and the covered network commands; no NLS Node List, which the SIS answers. Tested in simulation only: zwave-js 15.34 has no NLS. |
 | Client-Side Authentication | N/A | For devices without a DSK label; the light has one. |
 | SmartStart | Yes | Learn mode, retries after a failed S2 bootstrapping, QR code string. |
-| Security 0 | No | Skipped, see below. |
+| Security 0, joining node | Yes | `CONFIG_ZWAVE_APP_S0`, on for the door lock only; see below. |
+| Security 0, including node | No | |
 
 The cryptography comes from Zephyr's PSA Crypto API.
 
-Security 0 (`COMMAND_CLASS_SECURITY`, 0x98) is not implemented, on purpose. The stack is
-written from the Z-Wave Alliance specifications only, and the Security 0 chapter of the 2026A
-package (5046 clause 4.2.5) does not specify its cryptography. It defines the commands, the
-frame flows, the timers and the all-zero temporary key, and says commands are encapsulated
-"using AES-128", but not the AES mode, how the message authentication code is computed or
-which bytes it covers, nor how the encryption and authentication keys are derived from the
-network key. No other document in the package defines them either. Rather than take them from
-another source, S0 was left out. S2 replaces it: the node never requests the S0 key, and refuses
-a KEX Set granting it (KEX Fail, key). Z-Wave Plus v2 does not require S0 for the light and the
-siren, but it does for the Door Lock Device Type (5046 clause 7.3.5.1): **the door lock works
-with S2 controllers and cannot be certified as it is.**
+Security 0 (`COMMAND_CLASS_SECURITY`, 0x98) is mandatory for the Door Lock Device Type (5046
+clause 7.3.5.1), so the lock has it; the light and the siren do not need it. The commands, timers
+and rules come from 5046 clause 4.2.5, the cryptography from SDS10865. The node accepts S0 only
+from a controller that does not start S2, and never with SmartStart. S0 sends its network key
+under a well-known key, so anyone listening during the inclusion learns it: prefer S2. It was
+tested in simulation and on hardware against zwave-js. The specifications have no test vectors
+for it, and the certification tests have not been run.
+
+### Leaving out what a node does not need
+
+An end node has no controller code: `CONFIG_ZWAVE_NWK_CONTROLLER` is off by default, and only the
+Serial API controller sets it. In the door lock it would add 3.4 KB of flash. The other options
+that decide the size are `CONFIG_ZWAVE_SERIAL_API`, `CONFIG_ZWAVE_APP_S2`, `CONFIG_ZWAVE_APP_S0`
+and one per optional command class. Flash used by the door lock:
+
+| Build | Bytes |
+|-------|-------|
+| As in the sample | 197,252 |
+| Without the shell | 167,048 |
+| Without the shell and logging | 152,332 |
 
 ### Command classes (5046, versions from the `zwave_5030_1.xml` registry)
 
@@ -239,7 +249,7 @@ with S2 controllers and cannot be certified as it is.**
 | 0x95 | AV Content Directory Meta Data | v1 | — | No |  |
 | 0x96 | AV Renderer Status | v1 | — | No |  |
 | 0x97 | AV Content Search Meta Data | v1 | — | No |  |
-| 0x98 | Security | v1 | — | No | Skipped: its cryptography is not in the specifications, see Security |
+| 0x98 | Security 0 | v1 | v1 | Partial | Joining node only; on in the door lock |
 | 0x99 | AV Tagging Meta Data | v1 | — | No |  |
 | 0x9A | IP Configuration | v1 | — | No | Spec: obsoleted. |
 | 0x9B | Association Command Configuration | v1 | — | No |  |

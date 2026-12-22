@@ -7,7 +7,7 @@ project(zwave_app)
 
 zwave_bridge_sources()
 if(CONFIG_ZWAVE_APP_DOOR_LOCK)
-  target_sources(app PRIVATE src/door_lock.c)
+  target_sources(app PRIVATE src/door_lock.c src/s0.c)
 else()
   target_sources(app PRIVATE src/app.c src/s2_crypto.c)
   # The firmware update tests catch the reboot.

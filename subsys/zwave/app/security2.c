@@ -8,7 +8,7 @@
  *	  management, singlecast message encapsulation and S2 bootstrapping.
  *
  * Received frames are handled in the network layer's thread, timers on the application work
- * queue; @ref s2_lock serializes them and the senders.
+ * queue; @ref zwave_s2_lock serializes them and the senders.
  */
 
 #include <errno.h>
@@ -196,7 +196,7 @@ struct mpan {
 	uint32_t lru;
 };
 
-static K_MUTEX_DEFINE(s2_lock);
+K_MUTEX_DEFINE(zwave_s2_lock);
 
 /** What is kept across reboots. */
 static struct zwave_s2_stored st;
@@ -453,7 +453,7 @@ int zwave_s2_send(uint8_t dst, uint8_t sec, const uint8_t *data, uint8_t len)
 		return -EMSGSIZE;
 	}
 
-	k_mutex_lock(&s2_lock, K_FOREVER);
+	k_mutex_lock(&zwave_s2_lock, K_FOREVER);
 	if (!(have_keys & BIT(sec))) {
 		ret = -EACCES;
 	} else if (span_find(dst, SPAN_PEER_REI, 0) != NULL ||
@@ -473,7 +473,7 @@ int zwave_s2_send(uint8_t dst, uint8_t sec, const uint8_t *data, uint8_t len)
 		pending.busy = true;
 		ret = zwave_ts_send(dst, get, sizeof(get));
 	}
-	k_mutex_unlock(&s2_lock);
+	k_mutex_unlock(&zwave_s2_lock);
 
 	return ret;
 }
@@ -627,9 +627,9 @@ static void mc_decap(const struct zwave_cc_ctx *ctx, const uint8_t *data, uint8_
 	}
 
 	inner.sec = e->sec;
-	k_mutex_unlock(&s2_lock);
+	k_mutex_unlock(&zwave_s2_lock);
 	(void)zwave_cc_dispatch(&inner, pt, pt_len);
-	k_mutex_lock(&s2_lock, K_FOREVER);
+	k_mutex_lock(&zwave_s2_lock, K_FOREVER);
 }
 
 /**
@@ -765,9 +765,9 @@ static void decap(const struct zwave_cc_ctx *ctx, const uint8_t *data, uint8_t l
 	}
 	if (pt_len - off >= 2) {
 		inner.sec = sec;
-		k_mutex_unlock(&s2_lock);
+		k_mutex_unlock(&zwave_s2_lock);
 		(void)zwave_cc_dispatch(&inner, &pt[off], pt_len - off);
-		k_mutex_lock(&s2_lock, K_FOREVER);
+		k_mutex_lock(&zwave_s2_lock, K_FOREVER);
 	}
 	mos_reply_peer = 0;
 	if (mos && !supervised) {
@@ -861,7 +861,7 @@ static void boot_timeout(struct k_work *work)
 {
 	ARG_UNUSED(work);
 
-	k_mutex_lock(&s2_lock, K_FOREVER);
+	k_mutex_lock(&zwave_s2_lock, K_FOREVER);
 	if (boot.state == BOOT_WAIT_KEX_ECHO && ++boot.echoes < ECHO_REPEATS) {
 		send_kex_echo();
 		k_work_reschedule_for_queue(&zwave_app_workq, &boot_work, ECHO_INTERVAL);
@@ -870,7 +870,7 @@ static void boot_timeout(struct k_work *work)
 		LOG_WRN("S2 bootstrapping timed out in state %d", boot.state);
 		boot_abort();
 	}
-	k_mutex_unlock(&s2_lock);
+	k_mutex_unlock(&zwave_s2_lock);
 }
 
 /** KEX Set from the including node: check it, then send our public key (steps 6 and 7). */
@@ -975,6 +975,8 @@ static void bootstrap(const struct zwave_cc_ctx *ctx, const uint8_t *data, uint8
 	case BOOT_WAIT_KEX_GET:
 	case BOOT_WAIT_KEX_SET:
 		if (cmd == S2_KEX_GET && ctx->sec == ZWAVE_SEC_NONE) {
+			/* No S0 once S2 bootstrapping began, even if it fails (5046 4.2.5.1). */
+			zwave_s0_block();
 			boot.includer = ctx->src;
 			boot.report[0] = ZWAVE_CC_SECURITY_2;
 			boot.report[1] = S2_KEX_REPORT;
@@ -1065,7 +1067,7 @@ static enum zwave_cc_status handle(const struct zwave_cc_ctx *ctx, const uint8_t
 		return ZWAVE_CC_NO_SUPPORT;
 	}
 
-	k_mutex_lock(&s2_lock, K_FOREVER);
+	k_mutex_lock(&zwave_s2_lock, K_FOREVER);
 	switch (data[1]) {
 	case S2_NONCE_GET:
 		if (!ctx->group && ctx->sec == ZWAVE_SEC_NONE && len >= 3 &&
@@ -1125,7 +1127,7 @@ static enum zwave_cc_status handle(const struct zwave_cc_ctx *ctx, const uint8_t
 		}
 		break;
 	}
-	k_mutex_unlock(&s2_lock);
+	k_mutex_unlock(&zwave_s2_lock);
 
 	return ZWAVE_CC_SUCCESS;
 }
@@ -1139,13 +1141,20 @@ void zwave_s2_flush(void)
 	}
 }
 
+void zwave_s2_cancel(void)
+{
+	if (boot.state == BOOT_WAIT_KEX_GET) {
+		boot_abort();
+	}
+}
+
 void zwave_s2_included(void)
 {
-	k_mutex_lock(&s2_lock, K_FOREVER);
+	k_mutex_lock(&zwave_s2_lock, K_FOREVER);
 	boot_wait(BOOT_WAIT_KEX_GET, TB1);
 	/* The user may take minutes to enter the PIN: an FL node must not sleep meanwhile. */
 	zwave_nwk_keep_awake(zwave_app_nwk(), true);
-	k_mutex_unlock(&s2_lock);
+	k_mutex_unlock(&zwave_s2_lock);
 }
 
 int zwave_s2_start(void)
@@ -1154,7 +1163,7 @@ int zwave_s2_start(void)
 	uint8_t entropy[S2_SEED_LEN];
 	int ret;
 
-	k_mutex_lock(&s2_lock, K_FOREVER);
+	k_mutex_lock(&zwave_s2_lock, K_FOREVER);
 	ret = s2_crypto_init();
 	if (ret == 0 && !started) {
 		sys_csrand_get(entropy, sizeof(entropy));
@@ -1177,7 +1186,7 @@ int zwave_s2_start(void)
 			}
 		}
 	}
-	k_mutex_unlock(&s2_lock);
+	k_mutex_unlock(&zwave_s2_lock);
 
 	return ret;
 }
@@ -1186,11 +1195,11 @@ int zwave_app_dsk(uint8_t dsk[ZWAVE_DSK_LEN])
 {
 	int ret = started ? 0 : -EAGAIN;
 
-	k_mutex_lock(&s2_lock, K_FOREVER);
+	k_mutex_lock(&zwave_s2_lock, K_FOREVER);
 	if (ret == 0) {
 		memcpy(dsk, pub_key, ZWAVE_DSK_LEN);
 	}
-	k_mutex_unlock(&s2_lock);
+	k_mutex_unlock(&zwave_s2_lock);
 
 	return ret;
 }
@@ -1208,7 +1217,7 @@ uint8_t *zwave_s2_nls(void)
 /** Forget the network keys, SPANs and bootstrapping; the key pair stays. */
 static void reset(void)
 {
-	k_mutex_lock(&s2_lock, K_FOREVER);
+	k_mutex_lock(&zwave_s2_lock, K_FOREVER);
 	boot_cleanup();
 	st.granted = 0;
 	memset(st.keys, 0, sizeof(st.keys));
@@ -1219,7 +1228,7 @@ static void reset(void)
 	memset(mpans, 0, sizeof(mpans));
 	memset(rx_seq, 0, sizeof(rx_seq));
 	pending.busy = false;
-	k_mutex_unlock(&s2_lock);
+	k_mutex_unlock(&zwave_s2_lock);
 }
 
 ZWAVE_CC_DEFINE(zwave_cc_security_2, .cc = ZWAVE_CC_SECURITY_2, .version = 2, .in_nif = true,

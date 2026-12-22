@@ -5,6 +5,7 @@
 //   include     classic inclusion, no security
 //   include-s2  grants the S2 classes the node asks for; S2 Authenticated and Access
 //               Control only with the PIN (the first 5 digits of the DSK)
+//   include-s0  classic inclusion with Security 0 only
 //   smartstart  provisions the node from its QR code string and waits for it to join; the
 //               entry is removed again on exit
 //   multicast   switches a group of nodes, e.g. 10,9, on and off (S2 Multicast if secure)
@@ -22,7 +23,7 @@ import { parseQRCodeString, SecurityClass } from "@zwave-js/core";
 import { DoorLockMode, Driver, InclusionStrategy, RFRegion } from "zwave-js";
 
 const [port, mode, seconds = "120", pin] = process.argv.slice(2);
-const modes = ["include", "include-s2", "smartstart", "multicast", "sleepy",
+const modes = ["include", "include-s2", "include-s0", "smartstart", "multicast", "sleepy",
 	       "remove-failed", "update", "exclude", "listen"];
 if (!port || !modes.includes(mode)) {
 	console.error(`usage: node zwjs.mjs <port> ${modes.join("|")} [seconds] ` +
@@ -103,6 +104,8 @@ d.once("driver ready", async () => {
 	}
 	if (mode === "include") {
 		log(mode, await c.beginInclusion({ strategy: InclusionStrategy.Insecure }));
+	} else if (mode === "include-s0") {
+		log(mode, await c.beginInclusion({ strategy: InclusionStrategy.Security_S0 }));
 	} else if (mode === "include-s2") {
 		const auth = [SecurityClass.S2_Authenticated, SecurityClass.S2_AccessControl];
 

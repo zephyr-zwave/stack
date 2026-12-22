@@ -75,10 +75,12 @@ void zwave_ss_classic_learn(void)
 	learning = false;
 }
 
-void zwave_ss_included(void)
+bool zwave_ss_included(void)
 {
 	included = learning;
 	learning = false;
+
+	return included;
 }
 
 static void leave_work_fn(struct k_work *work)

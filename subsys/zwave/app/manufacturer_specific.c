@@ -35,6 +35,13 @@
 /** Octets before the Device ID Data. */
 #define DEVICE_SPECIFIC_HDR_LEN      4
 
+bool zwave_ms_plain_get(const struct zwave_cc_ctx *ctx, const uint8_t *data)
+{
+	return ctx->sec == ZWAVE_SEC_NONE && !ctx->group &&
+	       zwave_highest_sec() == ZWAVE_SEC_S0 && data[0] == ZWAVE_CC_MANUFACTURER_SPECIFIC &&
+	       data[1] == MANUFACTURER_SPECIFIC_GET;
+}
+
 static enum zwave_cc_status handle(const struct zwave_cc_ctx *ctx, const uint8_t *data,
 				   uint8_t len)
 {

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //
-// zwave-js as the host: start, add a light with S2, switch it, remove it.
+// zwave-js as the host: start, add a light, switch it, remove it, with S2 and then with S0.
 // Usage: node zwave_js.mjs <sim_pace> <simulation id> <device number> <controller's output>
 //
 // zwave-js sees simulated time: its clock and timers are replaced, and each simulated
@@ -92,41 +92,47 @@ async function scenario(cacheDir) {
 	log("ready, home", controller.homeId.toString(16));
 	assert.deepEqual([...controller.nodes.keys()], [1]);
 
-	/* Refusing the PIN is enough: the light asks for S2 Unauthenticated only. */
-	const added = event(controller, "node added");
+	/** Add the light, switch it and remove it. */
+	async function round(strategy, securityClass) {
+		/* Refusing the PIN is enough: the light asks for S2 Unauthenticated only. */
+		const added = event(controller, "node added");
 
-	assert(await controller.beginInclusion({
-		strategy: InclusionStrategy.Security_S2,
-		userCallbacks: {
-			grantSecurityClasses: async (req) => req,
-			validateDSKAndEnterPIN: async () => false,
-			abort: () => log("S2 bootstrapping aborted"),
-		},
-	}));
+		assert(await controller.beginInclusion({
+			strategy,
+			userCallbacks: {
+				grantSecurityClasses: async (req) => req,
+				validateDSKAndEnterPIN: async () => false,
+				abort: () => log("S2 bootstrapping aborted"),
+			},
+		}));
 
-	const [node, result] = await added;
+		const [node, result] = await added;
 
-	log("added", node.id, JSON.stringify(result));
-	assert(!result.lowSecurity);
-	await event(node, "interview completed");
-	log("interviewed");
-	assert.equal(node.getHighestSecurityClass(), SecurityClass.S2_Unauthenticated);
+		log("added", node.id, JSON.stringify(result));
+		assert(!result.lowSecurity);
+		await event(node, "interview completed");
+		log("interviewed");
+		assert.equal(node.getHighestSecurityClass(), securityClass);
 
-	const light = node.commandClasses["Binary Switch"];
+		const light = node.commandClasses["Binary Switch"];
 
-	for (const on of [true, false]) {
-		await light.set(on);
-		assert.equal((await light.get()).currentValue, on);
-		log("switched", on ? "on" : "off");
+		for (const on of [true, false]) {
+			await light.set(on);
+			assert.equal((await light.get()).currentValue, on);
+			log("switched", on ? "on" : "off");
+		}
+
+		const removed = event(controller, "node removed");
+
+		assert.equal(controller.inclusionState, InclusionState.Idle);
+		assert(await controller.beginExclusion());
+		assert.equal((await removed)[0].id, node.id);
+		log("removed", node.id);
+		assert.deepEqual([...controller.nodes.keys()], [1]);
 	}
 
-	const removed = event(controller, "node removed");
-
-	assert.equal(controller.inclusionState, InclusionState.Idle);
-	assert(await controller.beginExclusion());
-	assert.equal((await removed)[0].id, node.id);
-	log("removed", node.id);
-	assert.deepEqual([...controller.nodes.keys()], [1]);
+	await round(InclusionStrategy.Security_S2, SecurityClass.S2_Unauthenticated);
+	await round(InclusionStrategy.Security_S0, SecurityClass.S0_Legacy);
 	await driver.destroy();
 }
 

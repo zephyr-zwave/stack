@@ -37,6 +37,7 @@ enum zwave_cc_id {
 	ZWAVE_CC_VERSION = 0x86,
 	ZWAVE_CC_INDICATOR = 0x87,
 	ZWAVE_CC_MULTI_CHANNEL_ASSOCIATION = 0x8E,
+	ZWAVE_CC_SECURITY_0 = 0x98,
 	ZWAVE_CC_SECURITY_2 = 0x9F,
 };
 
@@ -67,6 +68,8 @@ enum zwave_sec {
 	ZWAVE_SEC_S2_ACCESS,
 	/** The temporary key of S2 bootstrapping. */
 	ZWAVE_SEC_TEMP,
+	/** S0; below every S2 class, but last so that those stay array indexes. */
+	ZWAVE_SEC_S0,
 };
 
 /** Where a command came from. */
@@ -108,6 +111,16 @@ struct zwave_cc {
 	void (*reset)(void);
 };
 
+/**
+ * @brief Whether a command is a Manufacturer Specific Get that must be answered though it is
+ *	  not encrypted: S0 is the highest class granted (5046 clause 3.2.30.1).
+ *
+ * @param ctx Where it came from.
+ * @param data Command Class and Command.
+ * @return Whether it is.
+ */
+bool zwave_ms_plain_get(const struct zwave_cc_ctx *ctx, const uint8_t *data);
+
 /** Define a supported command class. */
 #define ZWAVE_CC_DEFINE(name, ...) STRUCT_SECTION_ITERABLE(zwave_cc, name) = {__VA_ARGS__}
 
@@ -127,6 +140,9 @@ const struct zwave_app_cb *zwave_app_get_cb(void);
  * @return It, or NULL.
  */
 const struct zwave_cc *zwave_cc_find(uint8_t cc);
+
+/** The highest Security Class granted, S0 included, or @ref ZWAVE_SEC_NONE. */
+uint8_t zwave_highest_sec(void);
 
 /**
  * @brief Whether the command classes that are not always non-secure are supported at a
@@ -165,14 +181,15 @@ enum zwave_cc_status zwave_cc_dispatch(const struct zwave_cc_ctx *ctx, const uin
 int zwave_ts_send(uint8_t dst, const uint8_t *data, uint8_t len);
 
 /**
- * @brief Send a command with a Security Class: S2 encapsulated unless @ref ZWAVE_SEC_NONE,
- *	  then segmented if needed.
+ * @brief Send a command with a Security Class: encapsulated unless
+ *	  @ref ZWAVE_SEC_NONE, then segmented if needed.
  *
  * @param dst Destination NodeID.
  * @param sec Security Class.
  * @param data The command.
  * @param len Its length.
- * @return 0, or the error of @ref zwave_s2_send or @ref zwave_ts_send.
+ * @return 0, or the error of @ref zwave_s2_send, @ref zwave_s0_send or
+ *	   @ref zwave_ts_send.
  */
 int zwave_cc_send(uint8_t dst, uint8_t sec, const uint8_t *data, uint8_t len);
 
@@ -245,7 +262,10 @@ struct zwave_s2_stored {
 };
 
 #if defined(CONFIG_ZWAVE_APP_S2)
-/** The highest Security Class granted, or @ref ZWAVE_SEC_NONE. */
+/** Protects Security 2 and Security 0. */
+extern struct k_mutex zwave_s2_lock;
+
+/** The highest S2 Security Class granted, or @ref ZWAVE_SEC_NONE. */
 uint8_t zwave_s2_highest(void);
 
 /**
@@ -267,6 +287,9 @@ void zwave_s2_flush(void);
 
 /** Network inclusion done: wait for S2 bootstrapping. */
 void zwave_s2_included(void);
+
+/** S0 bootstrapping starts instead of S2. Lock held. */
+void zwave_s2_cancel(void);
 
 /** Start Security 2 after the stored state was loaded; creates the key pair once. */
 int zwave_s2_start(void);
@@ -297,14 +320,74 @@ static inline int zwave_s2_start(void)
 }
 #endif
 
+/** Longest command S0 can send: two frames (5046 clause 4.2.5.2). */
+#define ZWAVE_S0_CMD_MAX 52
+
+/** Security 0 state kept across reboots. */
+struct zwave_s0_stored {
+	/** Whether @ref key is a granted key. */
+	uint8_t granted;
+	/** The network key. */
+	uint8_t key[16];
+};
+
+#if defined(CONFIG_ZWAVE_APP_S0)
+/** Whether the S0 key was granted. */
+bool zwave_s0_granted(void);
+
+/**
+ * @brief Send a command S0 encapsulated, after a nonce came from the destination.
+ *
+ * @param dst Destination NodeID.
+ * @param data The command.
+ * @param len Its length.
+ * @retval 0 In the queue; its delivery is not reported.
+ * @retval -EACCES No S0 key.
+ * @retval -EBUSY The queue is full.
+ * @retval -EMSGSIZE Longer than @ref ZWAVE_S0_CMD_MAX, or a broadcast.
+ * @return Otherwise, the error of @ref zwave_ts_send.
+ */
+int zwave_s0_send(uint8_t dst, const uint8_t *data, uint8_t len);
+
+/** Wait until the queue is empty, with a limit. */
+void zwave_s0_flush(void);
+
+/** Network inclusion done: S0 bootstrapping may start for a short time. */
+void zwave_s0_included(void);
+
+/** S2 bootstrapping started: no S0 bootstrapping until the next inclusion. Lock held. */
+void zwave_s0_block(void);
+
+/** The state to store. */
+struct zwave_s0_stored *zwave_s0_stored(void);
+#else
+static inline bool zwave_s0_granted(void)
+{
+	return false;
+}
+static inline int zwave_s0_send(uint8_t dst, const uint8_t *data, uint8_t len)
+{
+	return -ENOTSUP;
+}
+static inline void zwave_s0_flush(void)
+{
+}
+static inline void zwave_s0_included(void)
+{
+}
+static inline void zwave_s0_block(void)
+{
+}
+#endif
+
 /** Leave the network without telling anyone, as after a failed SmartStart inclusion. */
 void zwave_app_leave(void);
 
 #if defined(CONFIG_ZWAVE_APP_S2)
 /** Classic learn mode starts: SmartStart Learn Mode is over. */
 void zwave_ss_classic_learn(void);
-/** The node was included; by SmartStart if its Learn Mode was on. */
-void zwave_ss_included(void);
+/** The node was included; returns whether by SmartStart, if its Learn Mode was on. */
+bool zwave_ss_included(void);
 /** S2 bootstrapping succeeded, failed or did not start. */
 void zwave_app_s2_result(bool ok);
 /**
@@ -323,13 +406,14 @@ int zwave_qr_encode(const uint8_t dsk[ZWAVE_DSK_LEN], uint8_t keys,
 static inline void zwave_ss_classic_learn(void)
 {
 }
-static inline void zwave_ss_included(void)
+static inline bool zwave_ss_included(void)
 {
+	return false;
 }
 #endif
 
 #if defined(CONFIG_ZWAVE_APP_S2)
-/** Store the Security 2 state. */
+/** Store the Security 2 and Security 0 state. */
 void zwave_store_s2(void);
 #else
 static inline void zwave_store_s2(void)
