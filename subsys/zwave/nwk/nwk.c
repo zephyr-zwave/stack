@@ -502,7 +502,8 @@ static void find_nodes_in_range(struct zwave_nwk *nwk, uint8_t src, const uint8_
 			wake_up_ms = ZWAVE_MAC_FL_250MS;
 		}
 	}
-	if (speed_present) {
+	/* Also without Speed Present, which Silicon Labs' nodes do not look at. */
+	if (len > speed_byte) {
 		uint8_t code = FIELD_GET(FIND_DATA_RATE, p[speed_byte]);
 
 		/* 5006 Table 4.34: 1 = 9.6, 2 = 40, 3 = 100 kbit/s, above that reserved. */

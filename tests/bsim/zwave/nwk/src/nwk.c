@@ -557,6 +557,9 @@ ZTEST(zwave_nwk, test_find_nodes_invalid)
 		{{0x01, 0x01}, 2, true},
 		/* Data rate reserved. */
 		{{0x81, 0x01, 0x00, 0x04}, 4, false},
+		/* A Data rate without Speed Present, as our controller sends it, counts too. */
+		{{0x01, 0x01, 0x00, 0x02}, 4, true},
+		{{0x01, 0x01, 0x00, 0x04}, 4, false},
 		/* No bitmask, then an empty one. */
 		{{0x80, 0x00, 0x02}, 3, false},
 		{{0x81, 0x00, 0x00, 0x02}, 4, false},

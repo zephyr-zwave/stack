@@ -319,7 +319,11 @@ static int find_neighbours(struct zwave_ctl *ctl, bool fl)
 	if (count == 0) {
 		return -ENOENT;
 	}
-	cmd[DL_PARAM] = FIND_SPEED_PRESENT | FIELD_PREP(FIND_MASK_LEN, mask_len);
+	/*
+	 * Speed Present stays 0, unlike 5006 clause 4.3.2.4.1 asks: Silicon Labs' nodes ignore the
+	 * whole command when it is set, and use the Data rate that follows either way.
+	 */
+	cmd[DL_PARAM] = FIELD_PREP(FIND_MASK_LEN, mask_len);
 	/* 250 ms nodes may be asked for with the longer beam (5006 clause 4.3.2.4). */
 	mask[mask_len] = fl ? WAKE_UP_1000MS : WAKE_UP_NONE;
 	mask[mask_len + 1] = FIELD_PREP(FIND_DATA_RATE, RATE_CODE(DEFAULT_RATE));
