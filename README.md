@@ -231,7 +231,7 @@ cannot be changed by a firmware update over Z-Wave, only by programming the chip
 | 0x69 | Mailbox | v2 | — | No |  |
 | 0x6A | Window Covering | v1 | — | No |  |
 | 0x6B | Irrigation | v1 | — | No |  |
-| 0x6C | Supervision | v2 | v2 | Yes | **Required for Z-Wave Plus v2.** Commands complete at once: never WORKING |
+| 0x6C | Supervision | v2 | v2 | Yes | **Required for Z-Wave Plus v2.** Commands complete at once: never WORKING. Lifeline reports are supervised with S2, not to End Points nor with S0 |
 | 0x6D | Humidity Control Mode | v2 | — | No |  |
 | 0x6E | Humidity Control Operating State | v1 | — | No |  |
 | 0x6F | Entry Control | v1 | — | No |  |

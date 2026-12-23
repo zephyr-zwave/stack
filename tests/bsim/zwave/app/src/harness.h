@@ -279,6 +279,32 @@ static inline size_t cs_decrypt(uint8_t sec, uint8_t *out)
 	} while (0)
 
 /**
+ * @brief Decrypt the node's Supervision Get in the controller's log.
+ *
+ * @param sec Security Class expected.
+ * @param cmd Command expected in it.
+ * @param len Its length.
+ * @return The Session ID.
+ */
+static inline uint8_t cs_supervised(uint8_t sec, const uint8_t *cmd, uint8_t len)
+{
+	uint8_t pt[ZWAVE_RADIO_MAX_FRAME_SIZE];
+
+	zassert_equal(cs_decrypt(sec, pt), 4 + len);
+	zassert_equal(pt[0], 0x6C);
+	zassert_equal(pt[1], 0x01);
+	zassert_equal(pt[2] & 0xC0, 0, "no status updates, reserved bit clear");
+	zassert_equal(pt[3], len);
+	zassert_mem_equal(&pt[4], cmd, len);
+
+	return pt[2];
+}
+
+/** Assert the node's last S2 frame is a Supervision Get of these bytes; gives the Session ID. */
+#define CS_EXPECT_SUPERVISED(sec, ...)                                                             \
+	cs_supervised(sec, (const uint8_t[]){__VA_ARGS__}, sizeof((const uint8_t[]){__VA_ARGS__}))
+
+/**
  * @brief Send from the controller, S2 encapsulated; get a nonce first if needed.
  *
  * @param sec Security Class.

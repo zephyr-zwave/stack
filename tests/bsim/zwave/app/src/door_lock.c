@@ -128,7 +128,7 @@ ZTEST(zwave_door_lock, test_lifeline)
 	ctl.log_len = 0;
 	zwave_app_lock_update(false);
 	k_sleep(SETTLE);
-	CS_EXPECT(ACCESS, 0x62, 0x03, 0x00, 0x00, 0x02, 0xFE, 0xFE, 0x00, 0x00);
+	CS_EXPECT_SUPERVISED(ACCESS, 0x62, 0x03, 0x00, 0x00, 0x02, 0xFE, 0xFE, 0x00, 0x00);
 	zassert_equal(lock_cb_state, -1, "the application did it itself");
 }
 

@@ -847,6 +847,76 @@ ZTEST(zwave_app, test_s2_reset_locally)
 	zassert_equal(zwave_nwk_node_id(zwave_app_nwk()), 0);
 }
 
+/** Time between two repetitions of a supervised report, or more. */
+#define REPEATED K_MSEC(1100)
+
+/** With S2, a Lifeline report is repeated until a Supervision Report confirms it. */
+ZTEST(zwave_app, test_s2_lifeline_supervised)
+{
+	uint8_t sid, next;
+
+	s2_bootstrap();
+	CS_SEND(ZWAVE_SEC_S2_UNAUTH, 0x85, 0x01, 0x01, CTL);
+	ctl.log_len = 0;
+	zwave_app_switch_update(true);
+	k_sleep(SETTLE);
+	sid = CS_EXPECT_SUPERVISED(ZWAVE_SEC_S2_UNAUTH, 0x25, 0x03, 0xFF, 0xFF, 0x00);
+
+	/* Not confirmed by another session, nor non-securely. */
+	CS_SEND(ZWAVE_SEC_S2_UNAUTH, 0x6C, 0x02, (sid - 1) & 0x3F, 0xFF, 0x00);
+	CTL_SEND(0x6C, 0x02, sid, 0xFF, 0x00);
+	k_sleep(REPEATED);
+	next = CS_EXPECT_SUPERVISED(ZWAVE_SEC_S2_UNAUTH, 0x25, 0x03, 0xFF, 0xFF, 0x00);
+	zassert_equal(next, (sid + 1) & 0x3F, "a repetition is a new session");
+
+	/* Confirmed: not sent again. */
+	CS_SEND(ZWAVE_SEC_S2_UNAUTH, 0x6C, 0x02, next, 0xFF, 0x00);
+	k_sleep(K_SECONDS(10));
+	EXPECT_NONE(&ctl, 0x9F);
+}
+
+/** A controller that restarted has no SPAN: the repetition reaches it. */
+ZTEST(zwave_app, test_s2_lifeline_controller_restart)
+{
+	uint8_t sid;
+
+	s2_bootstrap();
+	CS_SEND(ZWAVE_SEC_S2_UNAUTH, 0x85, 0x01, 0x01, CTL);
+	ctl.log_len = 0;
+	zwave_app_switch_update(true);
+	k_sleep(SETTLE);
+	zassert_not_null(find(&ctl, (const uint8_t[]){0x9F, 0x03}, 2));
+	cs_nonce_report();
+	k_sleep(REPEATED);
+	sid = CS_EXPECT_SUPERVISED(ZWAVE_SEC_S2_UNAUTH, 0x25, 0x03, 0xFF, 0xFF, 0x00);
+	CS_SEND(ZWAVE_SEC_S2_UNAUTH, 0x6C, 0x02, sid, 0xFF, 0x00);
+	k_sleep(K_SECONDS(10));
+	EXPECT_NONE(&ctl, 0x9F);
+}
+
+/** A newer report replaces the unconfirmed one, which is given up after three repetitions. */
+ZTEST(zwave_app, test_s2_lifeline_unconfirmed)
+{
+	s2_bootstrap();
+	CS_SEND(ZWAVE_SEC_S2_UNAUTH, 0x85, 0x01, 0x01, CTL);
+	ctl.log_len = 0;
+	zwave_app_switch_update(true);
+	k_sleep(SETTLE);
+	(void)CS_EXPECT_SUPERVISED(ZWAVE_SEC_S2_UNAUTH, 0x25, 0x03, 0xFF, 0xFF, 0x00);
+
+	ctl.log_len = 0;
+	zwave_app_switch_update(false);
+	k_sleep(SETTLE);
+	for (int i = 0; i < 4; i++) {
+		(void)CS_EXPECT_SUPERVISED(ZWAVE_SEC_S2_UNAUTH, 0x25, 0x03, 0x00, 0x00, 0x00);
+		zassert_equal(ctl.log_len, 1);
+		ctl.log_len = 0;
+		k_sleep(K_MSEC(1000 << i));
+	}
+	k_sleep(K_SECONDS(20));
+	zassert_equal(ctl.log_len, 0, "not given up");
+}
+
 /** Bad KEX Sets are refused; an authenticated grant obfuscates the DSK (5046 4.2.6.6.5). */
 ZTEST(zwave_app, test_s2_kex_checks)
 {

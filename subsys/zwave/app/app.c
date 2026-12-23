@@ -11,6 +11,7 @@
 #include <errno.h>
 #include <string.h>
 #include <zephyr/logging/log.h>
+#include <zephyr/random/random.h>
 #include <zephyr/sys/util.h>
 
 #include "app_internal.h"
@@ -23,6 +24,8 @@ LOG_MODULE_REGISTER(zwave_app, CONFIG_ZWAVE_APP_LOG_LEVEL);
 #define SUPERVISION_REPORT      0x02
 /** Supervision Get: Session ID. */
 #define SUPERVISION_SESSION_ID  GENMASK(5, 0)
+/** Supervision Report: shortest one, up to the Status. */
+#define SUPERVISION_REPORT_MIN  4
 /** Supervision Get: octets before the encapsulated command. */
 #define SUPERVISION_GET_HDR_LEN 4
 /** Device Reset Locally Notification (5046 clause 3.2.14.1). */
@@ -46,8 +49,8 @@ static struct zwave_nwk_node_info nif;
 /** Command Classes in the Node Information Frame. */
 static uint8_t nif_ccs[ZWAVE_NWK_MAX_NIF_CCS];
 
-/** Longest held report: an Indicator Report of three properties. */
-#define HELD_REPORT_MAX 16
+/** Longest Lifeline report: an Indicator Report of three properties. */
+#define LIFELINE_REPORT_MAX 16
 
 /**
  * Lifeline report of the last command that came by multicast. It may only go out once the
@@ -59,8 +62,40 @@ static struct {
 	/** Length of @ref data, 0 if there is none. */
 	uint8_t len;
 	/** The report. */
-	uint8_t data[HELD_REPORT_MAX];
+	uint8_t data[LIFELINE_REPORT_MAX];
 } held;
+
+/** Kinds of Lifeline reports a node sends, at most: those of a door lock. */
+#define LIFELINE_REPORT_KINDS 4
+/** Times a supervised report is sent: once and three repetitions (5046 clause 3.2.5.2). */
+#define SUPERVISED_TRIES      4
+/** How long to wait for the first Supervision Report, in ms; doubled for each repetition. */
+#define SUPERVISED_WAIT_MS    1000
+/** Session ID of a report that was not sent yet; no real one has this value. */
+#define SUPERVISED_UNSENT     0xFF
+
+/** A Lifeline report that was not confirmed by its destination yet. */
+struct supervised {
+	/** Destination, 0 if the entry is free. */
+	uint8_t node;
+	/** Session ID it was last sent with, or @ref SUPERVISED_UNSENT. */
+	uint8_t sid;
+	/** Times it was sent. */
+	uint8_t tries;
+	/** Length of @ref data. */
+	uint8_t len;
+	/** Uptime at which to send it next, in ms. */
+	int64_t due;
+	/** The report. */
+	uint8_t data[LIFELINE_REPORT_MAX];
+};
+
+/** Unconfirmed Lifeline reports. */
+static struct supervised supervised[CONFIG_ZWAVE_APP_LIFELINE_NODES * LIFELINE_REPORT_KINDS];
+/** Protects @ref supervised; never held while sending. */
+static K_MUTEX_DEFINE(supervised_lock);
+/** Session ID of the last Supervision Get sent. */
+static uint8_t supervised_sid;
 
 /** Last Supervision session per source: Session ID and SESSION_* flags. */
 static uint8_t last_session[ZWAVE_NODE_ID_MAX + 1];
@@ -106,6 +141,113 @@ void zwave_cc_reply(const struct zwave_cc_ctx *ctx, const uint8_t *data, uint8_t
 	}
 }
 
+/** Send the supervised reports that are due, from the application work queue. */
+static void supervised_run(struct k_work *work)
+{
+	int64_t next = INT64_MAX;
+
+	ARRAY_FOR_EACH_PTR(supervised, e) {
+		uint8_t get[SUPERVISION_GET_HDR_LEN + LIFELINE_REPORT_MAX];
+		struct supervised r = {0};
+		int ret;
+
+		k_mutex_lock(&supervised_lock, K_FOREVER);
+		if (e->node != 0 && e->due <= k_uptime_get()) {
+			if (e->tries == SUPERVISED_TRIES) {
+				LOG_WRN("lifeline report not confirmed by %u", e->node);
+				e->node = 0;
+			} else {
+				/* A repetition is a new session (5046 clause 4.2.8.3). */
+				supervised_sid = (supervised_sid + 1) & SUPERVISION_SESSION_ID;
+				e->sid = supervised_sid;
+				e->tries++;
+				r = *e;
+			}
+		}
+		k_mutex_unlock(&supervised_lock);
+		if (r.node == 0) {
+			continue;
+		}
+
+		get[0] = ZWAVE_CC_SUPERVISION;
+		get[1] = SUPERVISION_GET;
+		get[2] = r.sid;
+		get[3] = r.len;
+		memcpy(&get[SUPERVISION_GET_HDR_LEN], r.data, r.len);
+		ret = zwave_s2_send(r.node, zwave_s2_highest(), get,
+				    SUPERVISION_GET_HDR_LEN + r.len);
+		if (ret != 0) {
+			LOG_WRN("lifeline report to %u failed: %d", r.node, ret);
+		}
+
+		k_mutex_lock(&supervised_lock, K_FOREVER);
+		/* Unless it was confirmed or replaced meanwhile. */
+		if (e->node == r.node && e->sid == r.sid) {
+			e->due = k_uptime_get() + (SUPERVISED_WAIT_MS << (r.tries - 1));
+		}
+		k_mutex_unlock(&supervised_lock);
+	}
+
+	k_mutex_lock(&supervised_lock, K_FOREVER);
+	ARRAY_FOR_EACH_PTR(supervised, e) {
+		if (e->node != 0) {
+			next = MIN(next, e->due);
+		}
+	}
+	k_mutex_unlock(&supervised_lock);
+	if (next != INT64_MAX) {
+		k_work_reschedule_for_queue(&zwave_app_workq, k_work_delayable_from_work(work),
+					    K_TIMEOUT_ABS_MS(next));
+	}
+}
+
+static K_WORK_DELAYABLE_DEFINE(supervised_work, supervised_run);
+
+/** Send a report until @p node confirms it, instead of an older one of the same kind. */
+static void supervised_send(uint8_t node, const uint8_t *data, uint8_t len)
+{
+	struct supervised *slot = NULL;
+
+	__ASSERT_NO_MSG(len <= LIFELINE_REPORT_MAX);
+	k_mutex_lock(&supervised_lock, K_FOREVER);
+	ARRAY_FOR_EACH_PTR(supervised, e) {
+		if (e->node == node && e->data[0] == data[0] && e->data[1] == data[1]) {
+			slot = e;
+			break;
+		}
+		if (e->node == 0 && slot == NULL) {
+			slot = e;
+		}
+	}
+	if (slot != NULL) {
+		*slot = (struct supervised){
+			.node = node,
+			.sid = SUPERVISED_UNSENT,
+			.len = MIN(len, LIFELINE_REPORT_MAX),
+		};
+		memcpy(slot->data, data, slot->len);
+	} else {
+		LOG_WRN("lifeline report to %u dropped", node);
+	}
+	k_mutex_unlock(&supervised_lock);
+	k_work_reschedule_for_queue(&zwave_app_workq, &supervised_work, K_NO_WAIT);
+}
+
+/** A Supervision Report: whatever its status, the report of this session was delivered. */
+static void supervised_confirm(const struct zwave_cc_ctx *ctx, uint8_t sid)
+{
+	if (ctx->group || ctx->sec == ZWAVE_SEC_NONE || ctx->sec != zwave_s2_highest()) {
+		return;
+	}
+	k_mutex_lock(&supervised_lock, K_FOREVER);
+	ARRAY_FOR_EACH_PTR(supervised, e) {
+		if (e->node == ctx->src && e->sid == sid) {
+			e->node = 0;
+		}
+	}
+	k_mutex_unlock(&supervised_lock);
+}
+
 void zwave_cc_lifeline_report(const struct zwave_cc_ctx *ctx, const uint8_t *data, uint8_t len)
 {
 	size_t n;
@@ -128,8 +270,18 @@ void zwave_cc_lifeline_report(const struct zwave_cc_ctx *ctx, const uint8_t *dat
 		return;
 	}
 	for (size_t i = 0; i < n; i++) {
-		int ret = zwave_assoc_send(&d[i], data, len);
+		int ret;
 
+		/*
+		 * Supervision may only go to a node that supports it, as every S2 node does
+		 * (5046 clause 4.2.6.1.1).
+		 * shortcut: not to End Points nor with S0, needed for a lock used that way.
+		 */
+		if (zwave_s2_highest() != ZWAVE_SEC_NONE && (!d[i].ep_dest || d[i].ep == 0)) {
+			supervised_send(d[i].node, data, len);
+			continue;
+		}
+		ret = zwave_assoc_send(&d[i], data, len);
 		if (ret != 0) {
 			LOG_WRN("lifeline report to %u failed: %d", d[i].node, ret);
 		}
@@ -186,13 +338,20 @@ enum zwave_cc_status zwave_cc_dispatch(const struct zwave_cc_ctx *ctx, const uin
 	return cc->handle(ctx, data, len);
 }
 
-/** Supervision Get: run the encapsulated command once per session and report its status. */
+/**
+ * Supervision Get: run the encapsulated command once per session and report its status.
+ * Supervision Report: our own report was delivered.
+ */
 static enum zwave_cc_status supervision_handle(const struct zwave_cc_ctx *ctx, const uint8_t *data,
 					       uint8_t len)
 {
 	uint8_t sid, inner_len, status;
 	uint8_t seen;
 
+	if (data[1] == SUPERVISION_REPORT && len >= SUPERVISION_REPORT_MIN) {
+		supervised_confirm(ctx, FIELD_GET(SUPERVISION_SESSION_ID, data[2]));
+		return ZWAVE_CC_SUCCESS;
+	}
 	if (data[1] != SUPERVISION_GET || len < SUPERVISION_GET_HDR_LEN) {
 		return ZWAVE_CC_NO_SUPPORT;
 	}
@@ -260,6 +419,9 @@ static void reset_ccs(void)
 	}
 	memset(last_session, 0, sizeof(last_session));
 	held.len = 0;
+	k_mutex_lock(&supervised_lock, K_FOREVER);
+	memset(supervised, 0, sizeof(supervised));
+	k_mutex_unlock(&supervised_lock);
 }
 
 void zwave_app_security_changed(void)
@@ -354,6 +516,8 @@ int zwave_app_init(const struct device *radio, const struct zwave_app_info *info
 				   K_THREAD_STACK_SIZEOF(zwave_app_stack),
 				   CONFIG_ZWAVE_APP_THREAD_PRIORITY, &cfg);
 		workq_started = true;
+		/* After a restart, the first session must not look like a repeated one. */
+		supervised_sid = sys_rand8_get();
 	}
 	reset_ccs();
 	zwave_app_security_changed();

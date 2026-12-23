@@ -178,6 +178,9 @@ Command classes
 
 The light does not support Z-Wave Long Range. Its capabilities never change.
 
+With S2, the light also controls Supervision: it sends each Lifeline report in a Supervision Get and
+repeats it up to three times until it is confirmed.
+
 A Supervision Report never has the status WORKING. With valid parameters, the status is FAIL when:
 
 * a Powerlevel Test Node Set comes while a test runs;
