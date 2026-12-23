@@ -59,6 +59,18 @@
 #define BEAM_INFO_LONG          2
 /** How long an FL node stays awake after communicating, in ms (5046 8.4.8). */
 #define FL_AWAKE_MS             2000
+/** EU channel F1, the R3 channel (5005 Table 3.1). */
+#define EU_CH_R3                0
+/** macCCARetryDuration, in ms (G.9959 Table 8-19). */
+#define CCA_RETRY_DURATION_MS   1100
+/** How long 5011 3.10 keeps the channel busy, in ms. */
+#define NOISE_MS                1000
+/** Noise that outlasts macCCARetryDuration and the last backoff, in ms. */
+#define NOISE_LONG_MS           1500
+/** Time for the noise to be on the air before A sends, in ms. */
+#define NOISE_LEAD_MS           20
+/** Power of C, in dBm, that A hears below the -80 dBm CCA threshold: the path loses 50 dB. */
+#define NOISE_WEAK_DBM          (-40)
 /** aMacMaxMSDUSizeR1/R2 (G.9959 Table 8-18). */
 #define MAX_MSDU_R2             54
 
@@ -544,6 +556,128 @@ ZTEST(zwave_mac, test_fl_send)
 	zwave_mac_allow_sleep(&mac_b, false);
 	k_msleep(FL_AWAKE_MS * 2);
 	zassert_true(b_answers(), "asleep though not allowed");
+}
+
+/** Length of the noise @ref noise_fn makes, in ms. */
+static uint32_t noise_ms;
+/** When the noise ended. */
+static int64_t noise_end;
+
+/** Keep the R1/R2 channel busy from C, with a beam no node listens to. */
+static void noise_fn(struct k_work *work)
+{
+	ARG_UNUSED(work);
+
+	zassert_ok(zwave_radio_tx_beam(
+		radio_c,
+		&(struct zwave_radio_beam){.node_id = NODE_NONE, .home_id_hash = NO_HOME_ID_HASH},
+		noise_ms));
+	noise_end = k_uptime_get();
+}
+
+/** Noise from C while A sends. */
+static K_WORK_DEFINE(noise_work, noise_fn);
+
+/**
+ * @brief Send from A while C keeps the R1/R2 channel busy, and wait for the noise to end.
+ *
+ * @param duration_ms Length of the noise.
+ * @param tx The request.
+ * @param end Set to when the send returned.
+ * @return The result of @ref zwave_mac_send.
+ */
+static int send_a_in_noise(uint32_t duration_ms, const struct zwave_mac_tx *tx, int64_t *end)
+{
+	struct k_work_sync sync;
+	int ret;
+
+	noise_ms = duration_ms;
+	k_work_submit(&noise_work);
+	k_msleep(NOISE_LEAD_MS);
+	ret = zwave_mac_send(&mac_a, tx);
+	*end = k_uptime_get();
+	k_work_flush(&noise_work, &sync);
+	k_sleep(SETTLE);
+
+	return ret;
+}
+
+/** 5011 3.10: a frame waits for the channel, and goes out once it is free. */
+ZTEST(zwave_mac, test_cca_busy)
+{
+	const struct zwave_mac_tx tx = {
+		.dst = ZWAVE_NODE_ID_BROADCAST,
+		.seq = SEQ,
+		.channel = EU_CH_R1_R2,
+		.rate = ZWAVE_RADIO_RATE_R2,
+	};
+	int64_t end;
+
+	zassert_ok(send_a_in_noise(NOISE_MS, &tx, &end));
+	zassert_equal(b_rx_len, 1);
+	zassert_true(end >= noise_end, "sent %lld ms before the end", noise_end - end);
+	zassert_true(end <= noise_end + MAX_RETRANSMIT_DELAY_MS + FRAME_MS + SLACK_MS,
+		     "sent %lld ms after the end", end - noise_end);
+}
+
+/** G.9959 8.1.5.1.1: NO_CCA once the channel was busy for macCCARetryDuration. */
+ZTEST(zwave_mac, test_cca_no_cca)
+{
+	struct zwave_mac_tx tx = {
+		.dst = NODE_B,
+		.ack_req = true,
+		.seq = SEQ,
+		.channel = EU_CH_R1_R2,
+		.rate = ZWAVE_RADIO_RATE_R2,
+	};
+
+	/* Then the same for the beam before a frame. */
+	for (int i = 0; i < 2; i++) {
+		int64_t start = k_uptime_get() + NOISE_LEAD_MS;
+		int64_t end;
+
+		zassert_equal(send_a_in_noise(NOISE_LONG_MS, &tx, &end), -EBUSY);
+		zassert_true(end - start >= CCA_RETRY_DURATION_MS, "%lld ms", end - start);
+		zassert_true(end - start <=
+				     CCA_RETRY_DURATION_MS + MAX_RETRANSMIT_DELAY_MS + SLACK_MS,
+			     "%lld ms", end - start);
+		zassert_equal(b_rx_len, 0);
+		tx.wake_up_ms = ZWAVE_MAC_FL_1000MS;
+	}
+}
+
+/** G.9959 7.1.2.5.4: a signal below the CCA threshold does not hold a frame back. */
+ZTEST(zwave_mac, test_cca_threshold)
+{
+	const struct zwave_mac_tx tx = {
+		.dst = ZWAVE_NODE_ID_BROADCAST,
+		.seq = SEQ,
+		.channel = EU_CH_R1_R2,
+		.rate = ZWAVE_RADIO_RATE_R2,
+	};
+	int64_t end;
+	int ret;
+
+	zassert_ok(zwave_radio_set_tx_power(radio_c, NOISE_WEAK_DBM));
+	ret = send_a_in_noise(NOISE_MS, &tx, &end);
+	zassert_ok(zwave_radio_set_tx_power(radio_c, 0));
+	zassert_ok(ret);
+	zassert_true(end < noise_end - NOISE_MS / 2, "waited for a weak signal");
+}
+
+/** 5011 3.10: noise on one channel does not hold back a frame on the other. */
+ZTEST(zwave_mac, test_cca_other_channel)
+{
+	const struct zwave_mac_tx tx = {
+		.dst = ZWAVE_NODE_ID_BROADCAST,
+		.seq = SEQ,
+		.channel = EU_CH_R3,
+		.rate = ZWAVE_RADIO_RATE_R3,
+	};
+	int64_t end;
+
+	zassert_ok(send_a_in_noise(NOISE_MS, &tx, &end));
+	zassert_true(end < noise_end - NOISE_MS / 2, "waited for the other channel");
 }
 
 /** Stop the MACs, whose work must not outlive a test. */
