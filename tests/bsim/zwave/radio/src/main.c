@@ -146,6 +146,37 @@ ZTEST(zwave_radio, test_other_region)
 	zassert_equal(k_sem_take(&rx_sem, RX_WAIT), -EAGAIN, "US radio heard EU");
 }
 
+/** Every channel of every plan carries each of its data rates. */
+ZTEST(zwave_radio, test_all_regions)
+{
+	static const uint8_t psdu[MIN_PSDU] = {0x01};
+	const struct zwave_radio_channel *plan;
+
+	for (int region = 0; region < ZWAVE_RADIO_REGION_COUNT; region++) {
+		zassert_ok(zwave_radio_set_region(a, region));
+		zassert_ok(zwave_radio_set_region(b, region));
+		zassert_ok(zwave_radio_start(a, rx_cb, NULL));
+		zassert_ok(zwave_radio_start(b, rx_cb, NULL));
+		zassert_not_null(zwave_radio_region_channel(region, 0));
+		for (uint8_t ch = 0; (plan = zwave_radio_region_channel(region, ch)) != NULL;
+		     ch++) {
+			for (int rate = 0; rate < ZWAVE_RADIO_RATE_COUNT; rate++) {
+				if ((plan->rates & BIT(rate)) == 0) {
+					continue;
+				}
+				zassert_ok(zwave_radio_tx(a, ch, rate, psdu, sizeof(psdu), 0));
+				zassert_ok(k_sem_take(&rx_sem, RX_WAIT),
+					   "region %d channel %u rate %d", region, ch, rate);
+				zassert_equal_ptr(last.dev, b);
+				zassert_equal(last.channel, ch);
+				zassert_equal(last.rate, rate);
+			}
+		}
+		zassert_ok(zwave_radio_stop(a));
+		zassert_ok(zwave_radio_stop(b));
+	}
+}
+
 /** The EU plan of 5005 Table 3.1. */
 ZTEST(zwave_radio, test_eu_plan)
 {
