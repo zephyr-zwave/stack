@@ -642,6 +642,23 @@ ZTEST(zwave_nwk, test_application_frames)
 }
 
 /**
+ * @brief Check the Incoming Routed RSSI extension of a Routed Acknowledgement that passed one
+ *	  repeater (5012 clauses 3.7.4 and 3.8.4).
+ *
+ * @param h Its routing header.
+ */
+static void check_routed_rssi(const struct zwave_nwk_rhdr *h)
+{
+	static const uint8_t unavailable[] = {0x7F, 0x7F, 0x7F};
+
+	zassert_equal(h->ext_len, 1 + sizeof(unavailable));
+	zassert_equal(h->ext_type, 1);
+	zassert_true((int8_t)h->ext_body[0] < 0, "repeater measured %d dBm",
+		     (int8_t)h->ext_body[0]);
+	zassert_mem_equal(&h->ext_body[1], unavailable, sizeof(unavailable));
+}
+
+/**
  * 5006 4.5.1.4 and Figure 4.13: node B repeats a routed frame from the controller to node C,
  * which returns a Routed Acknowledgement along the route.
  */
@@ -670,6 +687,7 @@ ZTEST(zwave_nwk, test_repeat)
 	zassert_true(zwave_nwk_rhdr_decode(l->f.payload, l->f.payload_len, false, &ack) > 0);
 	zassert_true(ack.r_ack && ack.reply);
 	zassert_equal(ack.hops, ZWAVE_NWK_HOPS_AT_SOURCE);
+	check_routed_rssi(&ack);
 }
 
 /** Channels the radio of node C finds busy once @ref free_timer expires, as a bit mask. */
@@ -735,6 +753,7 @@ ZTEST(zwave_nwk, test_ch3)
 	zassert_equal(l->f.seq, 0);
 	zassert_true(zwave_nwk_rhdr_decode(l->f.payload, l->f.payload_len, true, &reply) > 0);
 	zassert_true(reply.r_ack && reply.reply);
+	check_routed_rssi(&reply);
 
 	/* No fragmented beam yet: the repeater says so rather than send without. */
 	h.dst_wake_up = ZWAVE_NWK_DST_WAKE_UP_FRAGMENTED;
@@ -746,6 +765,7 @@ ZTEST(zwave_nwk, test_ch3)
 	zassert_not_null(l, "no Routed Error");
 	zassert_true(zwave_nwk_rhdr_decode(l->f.payload, l->f.payload_len, true, &reply) > 0);
 	zassert_true(reply.r_err);
+	zassert_equal(reply.ext_len, 0);
 }
 
 /** Payload node C sends over its return route. */

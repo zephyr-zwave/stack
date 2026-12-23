@@ -29,11 +29,17 @@ LOG_MODULE_REGISTER(zwave_nwk, CONFIG_ZWAVE_NWK_LOG_LEVEL);
 #define NOP_CC 0x00
 
 /** Extended Header Type of the Destination Wake Up extension (5006 clause 4.2.2.2.1). */
-#define EXT_DST_WAKE_UP    0
+#define EXT_DST_WAKE_UP     0
 /** Destination Wake Up: a 1000 ms FL node. */
-#define EXT_WAKE_UP_1000MS BIT(6)
+#define EXT_WAKE_UP_1000MS  BIT(6)
 /** Destination Wake Up: a 250 ms FL node. */
-#define EXT_WAKE_UP_250MS  BIT(5)
+#define EXT_WAKE_UP_250MS   BIT(5)
+/** Extended Header Type of the Incoming Routed RSSI extension (5006 clause 4.2.2.2.2). */
+#define EXT_ROUTED_RSSI     1
+/** Its length: an RSSI for each repeater a route can have. */
+#define EXT_ROUTED_RSSI_LEN 4
+/** RSSI of a repeater that has not measured it (5006 Table 4.10). */
+#define RSSI_UNAVAILABLE    0x7F
 
 /** Routed frames alike within this time are the same one, sent again by the previous hop, in ms. */
 #define ROUTED_DUPLICATE_MS 500
@@ -924,6 +930,9 @@ static bool is_silent_ack(const struct zwave_nwk *nwk, const struct zwave_mac_fr
 static void send_reply(struct zwave_nwk *nwk, const struct zwave_mac_frame *f,
 		       const struct zwave_nwk_rhdr *h, bool error)
 {
+	/* 5012 clauses 3.7.4 and 3.8.4 require what 5006 only recommends. */
+	static const uint8_t rssi[EXT_ROUTED_RSSI_LEN] = {RSSI_UNAVAILABLE, RSSI_UNAVAILABLE,
+							  RSSI_UNAVAILABLE, RSSI_UNAVAILABLE};
 	const bool to_source = error && h->hops == 0;
 	struct zwave_nwk_rhdr r = {
 		.ch3 = f->ch3,
@@ -934,6 +943,9 @@ static void send_reply(struct zwave_nwk *nwk, const struct zwave_mac_frame *f,
 		.repeaters = h->repeaters,
 		/* The previous repeater; the destination has Hops at the number of repeaters. */
 		.hops = to_source ? ZWAVE_NWK_HOPS_AT_SOURCE : h->hops - 1,
+		.ext_type = EXT_ROUTED_RSSI,
+		.ext_len = error ? 0 : sizeof(rssi),
+		.ext_body = rssi,
 	};
 	uint8_t buf[ZWAVE_RADIO_MAX_FRAME_SIZE];
 	struct zwave_mac_tx tx = {
@@ -1012,6 +1024,9 @@ static void repeat(struct zwave_nwk *nwk, const struct zwave_mac_frame *f,
 
 	memcpy(buf, f->payload, f->payload_len);
 	buf[RH_HOPS_OFFSET] = (buf[RH_HOPS_OFFSET] & ~RH_HOPS) | FIELD_PREP(RH_HOPS, sent.hops);
+	if (h->r_ack && h->ext_type == EXT_ROUTED_RSSI && h->ext_len == EXT_ROUTED_RSSI_LEN) {
+		buf[h->ext_body - f->payload + h->hops] = f->rssi_dbm;
+	}
 	if (send_hop(nwk, &tx, &sent) != 0 && !h->reply) {
 		send_reply(nwk, f, h, true);
 	}

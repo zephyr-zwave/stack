@@ -74,7 +74,7 @@ Silicon Labs' node and back, and over that node to our light.
 | Neighbour discovery: Find and Get Nodes in Range, NOP Power, Range Info, Command Complete | Yes | Yes, at inclusion and on request, for always listening and FLiRS nodes; bad links are not measured |
 | Return routes: Assign Return Route | Yes | Yes; deleting them assigns empty ones, as 5006 describes no other way |
 | Priority and SUC return routes, passing on Lost | Yes; simulation only | No |
-| Routed frames: sending, repeating, Routed ACK | Yes | Yes: the last working route, direct range, then the shortest ones over the known neighbours |
+| Routed frames: sending, repeating, Routed ACK with the RSSI at each repeater | Yes | Yes: the last working route, direct range, then the shortest ones over the known neighbours |
 | Routed Error, silent ACK | Yes | Yes |
 | Explore frames | Yes: Normal, Inclusion Request and Search Result, repeating, and finding a route when all others fail; simulation only. FLiRS nodes do not repeat | Repeats and answers them; takes no Inclusion Request |
 | Lost, Accept Lost | No | No |
