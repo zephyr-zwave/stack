@@ -283,6 +283,10 @@ static void radio_rx(const struct device *dev, const struct zwave_radio_rx_frame
 	f.channel = rx->channel;
 	f.rssi_dbm = rx->rssi_dbm;
 
+	if (IS_ENABLED(CONFIG_ZWAVE_NWK_TEST_LINK_CUT) && zwave_nwk_test_link_is_cut(&f)) {
+		return;
+	}
+
 	if (f.header_type == ZWAVE_MAC_HDR_ACK && ack_matches(mac, &f) &&
 	    atomic_cas(&mac->ack_wanted, true, false)) {
 		stay_awake(mac);

@@ -42,4 +42,12 @@ uint8_t zwave_mac_max_msdu(enum zwave_radio_rate rate, bool multicast);
  */
 uint8_t zwave_nwk_transmitter(const struct zwave_mac_frame *f);
 
+/**
+ * @brief Whether a frame comes over the link that CONFIG_ZWAVE_NWK_TEST_LINK_CUT cuts.
+ *
+ * @param f The received MPDU.
+ * @return true to drop it.
+ */
+bool zwave_nwk_test_link_is_cut(const struct zwave_mac_frame *f);
+
 #endif /* ZEPHYR_SUBSYS_ZWAVE_MAC_MAC_INTERNAL_H_ */
