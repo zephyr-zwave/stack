@@ -60,6 +60,10 @@ config ZWAVE_NWK_EXPLORE_REPEATS
 config ZWAVE_NWK_RETURN_ROUTE_DESTS
 	int "Destinations with return routes"
 	default 4
+	range 2 232
+	help
+	  One is for the SUC, which keeps its place. Another destination
+	  than these replaces one of the others.
 
 config ZWAVE_NWK_RETURN_ROUTES
 	int "Return routes per destination"

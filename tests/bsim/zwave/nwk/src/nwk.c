@@ -813,6 +813,54 @@ ZTEST(zwave_nwk, test_lost)
 	zassert_mem_equal(l->f.payload, lost, sizeof(lost));
 }
 
+/** The return route command @p cmd: Route Number 0 to @p dst in direct range, for node C. */
+static void assign_direct(uint8_t cmd, uint8_t dst)
+{
+	const uint8_t arr[] = {ZWAVE_CC_PROTOCOL, cmd, dst, 0x00, 0, 0, 0, 0, 0x10};
+
+	zassert_ok(ctl_send(NODE_C, arr, sizeof(arr), true));
+	k_sleep(SETTLE);
+}
+
+/** Have node B send a Lost Command to node C, and check that it goes on to the controller. */
+static void check_lost_to_ctl(void)
+{
+	const uint8_t lost[] = {ZWAVE_CC_PROTOCOL, ZWAVE_CMD_LOST, NODE_B};
+	const struct logged *l;
+
+	ctl_log_len = 0;
+	zassert_ok(zwave_nwk_send(&nwk_b, NODE_C, lost, sizeof(lost)));
+	k_sleep(SETTLE);
+	l = first_from_c();
+	zassert_not_null(l, "the SUC is forgotten");
+	zassert_equal(l->f.dst, CTL);
+}
+
+/**
+ * 5006 4.3.2.20.3 and 4.5.9.5: the SUC stays known when other destinations overfill the table,
+ * when an application's return route replaces its routes, and until another one is assigned.
+ */
+ZTEST(zwave_nwk, test_suc_kept)
+{
+	/** A destination not in the network; so are those after it. */
+	const uint8_t other = 100;
+
+	include_b();
+	assign_direct(ZWAVE_CMD_ASSIGN_SUC_RETURN_ROUTE, CTL);
+	for (int i = 0; i <= CONFIG_ZWAVE_NWK_RETURN_ROUTE_DESTS; i++) {
+		assign_direct(ZWAVE_CMD_ASSIGN_RETURN_ROUTE, other + i);
+	}
+	check_lost_to_ctl();
+
+	assign_direct(ZWAVE_CMD_ASSIGN_RETURN_ROUTE, CTL);
+	check_lost_to_ctl();
+
+	/* The SUC changes and changes back: the one between is not taken for the SUC any more. */
+	assign_direct(ZWAVE_CMD_ASSIGN_SUC_RETURN_ROUTE, other);
+	assign_direct(ZWAVE_CMD_ASSIGN_SUC_RETURN_ROUTE, CTL);
+	check_lost_to_ctl();
+}
+
 /** A new Normal Explore Frame's header. */
 static const struct zwave_nwk_ehdr normal = {
 	.cmd = ZWAVE_NWK_EXPLORE_NORMAL,

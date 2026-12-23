@@ -553,12 +553,42 @@ static void get_nodes_in_range(struct zwave_nwk *nwk, uint8_t src, const uint8_t
 	}
 }
 
+/** The SUC, as learned from its return routes (5006 clause 4.5.9.5), or 0. */
+static uint8_t suc_node_id(struct zwave_nwk *nwk)
+{
+	uint8_t suc = ZWAVE_NODE_ID_UNINIT;
+
+	k_mutex_lock(&nwk->lock, K_FOREVER);
+	for (int i = 0; i < CONFIG_ZWAVE_NWK_RETURN_ROUTE_DESTS; i++) {
+		for (int r = 0; r < CONFIG_ZWAVE_NWK_RETURN_ROUTES; r++) {
+			if ((nwk->routes[i][r].flags & ZWAVE_NWK_ROUTE_SUC) != 0) {
+				suc = nwk->route_dst[i];
+			}
+		}
+	}
+	k_mutex_unlock(&nwk->lock);
+
+	return suc;
+}
+
+/** Forget any other SUC: a network has one, and the latest assignment names it. */
+static void forget_other_sucs(struct zwave_nwk *nwk, uint8_t suc)
+{
+	for (int i = 0; i < CONFIG_ZWAVE_NWK_RETURN_ROUTE_DESTS; i++) {
+		for (int r = 0; r < CONFIG_ZWAVE_NWK_RETURN_ROUTES && nwk->route_dst[i] != suc;
+		     r++) {
+			nwk->routes[i][r].flags &= ~ZWAVE_NWK_ROUTE_SUC;
+		}
+	}
+}
+
 /** Store an Assign (SUC) Return Route (5006 clauses 4.3.2.12.3 and 4.3.2.20.3). */
 static void assign_return_route(struct zwave_nwk *nwk, const uint8_t *p, uint8_t len)
 {
 	uint8_t dst;
 	uint8_t number;
 	uint8_t hops;
+	uint8_t suc;
 	int slot = -1;
 
 	if (len < ARR_LEN) {
@@ -573,6 +603,12 @@ static void assign_return_route(struct zwave_nwk *nwk, const uint8_t *p, uint8_t
 	}
 
 	k_mutex_lock(&nwk->lock, K_FOREVER);
+	if (p[DL_CMD] == ZWAVE_CMD_ASSIGN_SUC_RETURN_ROUTE) {
+		forget_other_sucs(nwk, dst);
+		suc = dst;
+	} else {
+		suc = suc_node_id(nwk);
+	}
 	for (int i = 0; i < CONFIG_ZWAVE_NWK_RETURN_ROUTE_DESTS && slot < 0; i++) {
 		if (nwk->route_dst[i] == dst) {
 			slot = i;
@@ -583,9 +619,12 @@ static void assign_return_route(struct zwave_nwk *nwk, const uint8_t *p, uint8_t
 			slot = i;
 		}
 	}
-	/* shortcut: a full table drops the oldest destination; size it with Kconfig. */
+	/*
+	 * shortcut: a full table drops its first destination but the SUC, which is known by its
+	 * routes only; size it with Kconfig.
+	 */
 	if (slot < 0) {
-		slot = 0;
+		slot = nwk->route_dst[0] == suc ? 1 : 0;
 	}
 	if (nwk->route_dst[slot] != dst || number == 0) {
 		/* Route 0 starts a new set of routes (5006 clause 4.3.2.12.1). */
@@ -594,7 +633,7 @@ static void assign_return_route(struct zwave_nwk *nwk, const uint8_t *p, uint8_t
 	nwk->route_dst[slot] = dst;
 	nwk->routes[slot][number].hops = hops;
 	nwk->routes[slot][number].flags |= ZWAVE_NWK_ROUTE_DEFINED;
-	if (p[DL_CMD] == ZWAVE_CMD_ASSIGN_SUC_RETURN_ROUTE) {
+	if (dst == suc) {
 		nwk->routes[slot][number].flags |= ZWAVE_NWK_ROUTE_SUC;
 	}
 	switch (FIELD_GET(ARR_DST_WAKE_UP, p[ARR_DST_INFO])) {
@@ -638,6 +677,7 @@ static void assign_priority_route(struct zwave_nwk *nwk, const uint8_t *p, uint8
 				  r == p[ARP_ROUTE]);
 		}
 		if (p[DL_CMD] == ZWAVE_CMD_ASSIGN_SUC_RETURN_ROUTE_PRIORITY) {
+			forget_other_sucs(nwk, p[ARR_DST]);
 			routes[p[ARP_ROUTE]].flags |= ZWAVE_NWK_ROUTE_SUC;
 		}
 		changed = true;
@@ -647,24 +687,6 @@ static void assign_priority_route(struct zwave_nwk *nwk, const uint8_t *p, uint8
 	if (changed && nwk->cb->event != NULL) {
 		nwk->cb->event(nwk, ZWAVE_NWK_EVT_ROUTES_CHANGED);
 	}
-}
-
-/** The SUC, as learned from its return routes (5006 clause 4.5.9.5), or 0. */
-static uint8_t suc_node_id(struct zwave_nwk *nwk)
-{
-	uint8_t suc = ZWAVE_NODE_ID_UNINIT;
-
-	k_mutex_lock(&nwk->lock, K_FOREVER);
-	for (int i = 0; i < CONFIG_ZWAVE_NWK_RETURN_ROUTE_DESTS; i++) {
-		for (int r = 0; r < CONFIG_ZWAVE_NWK_RETURN_ROUTES; r++) {
-			if ((nwk->routes[i][r].flags & ZWAVE_NWK_ROUTE_SUC) != 0) {
-				suc = nwk->route_dst[i];
-			}
-		}
-	}
-	k_mutex_unlock(&nwk->lock);
-
-	return suc;
 }
 
 /** Pass a lost node's call for help on to the SUC (5006 clause 4.3.2.22.3). */
