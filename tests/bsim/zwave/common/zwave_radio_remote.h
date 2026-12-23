@@ -26,4 +26,12 @@
  */
 void zwave_radio_remote_block(const struct device *a, const struct device *b, bool blocked);
 
+/**
+ * @brief Make a remote radio find channels busy: its frames sent after a CCA return -EBUSY.
+ *
+ * @param dev A remote radio.
+ * @param channels Bit mask of the busy channels; 0 for none.
+ */
+void zwave_radio_remote_set_busy(const struct device *dev, uint8_t channels);
+
 #endif /* ZWAVE_TESTS_BSIM_ZWAVE_RADIO_REMOTE_H_ */

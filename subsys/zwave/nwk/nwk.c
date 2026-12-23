@@ -1683,8 +1683,11 @@ int zwave_nwk_send(struct zwave_nwk *nwk, uint8_t dst, const uint8_t *data, uint
 		}
 	}
 
-	/* The MAC sent three times at least: nwkMinTransmitAttemptsBeforeExploreFrame. */
-	return ret == -ETIMEDOUT ? explore(nwk, dst, data, len) : ret;
+	/*
+	 * The MAC sent three times at least: nwkMinTransmitAttemptsBeforeExploreFrame. Or the
+	 * channel was busy, and that of Explore Frames may be free.
+	 */
+	return ret == -ETIMEDOUT || ret == -EBUSY ? explore(nwk, dst, data, len) : ret;
 }
 
 uint32_t zwave_nwk_home_id(const struct zwave_nwk *nwk)

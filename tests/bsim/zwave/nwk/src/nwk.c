@@ -37,6 +37,8 @@
 #define TP_EXCLUDE       0x03
 /** EU channel F2, the R1/R2 channel (5005 Table 3.1). */
 #define EU_CH_R1_R2      1
+/** EU channel F1, the R3 channel. */
+#define EU_CH_R3         0
 /** How long the network may take to settle after a step. */
 #define SETTLE           K_MSEC(300)
 /** Most frames the controller records. */
@@ -316,6 +318,7 @@ static void before(void *fixture)
 	zwave_radio_stop(radio_c);
 	k_sleep(SETTLE);
 	zwave_radio_remote_block(radio_a, radio_c, false);
+	zwave_radio_remote_set_busy(radio_c, 0);
 
 	zassert_ok(zwave_mac_init(&ctl, radio_a, ctl_rx, NULL));
 	zassert_ok(zwave_mac_set_address(&ctl, HOME_ID, CTL));
@@ -996,6 +999,43 @@ ZTEST(zwave_nwk, test_explore_route)
 	k_sleep(K_MSEC(100));
 	zassert_not_null(ctl_find_routed(NODE_C), "route not used");
 	ctl_send_routed(NODE_C, &ack, NULL, 0);
+	zassert_ok(k_thread_join(&send_thread, K_SECONDS(4)));
+	zassert_ok(send_result);
+}
+
+/** With the channel of the last rate busy, C still reaches the controller, on the other one. */
+ZTEST(zwave_nwk, test_busy_channel)
+{
+	const uint8_t nop[] = {ZWAVE_CC_NO_OPERATION};
+	const struct zwave_mac_tx tx = {
+		.dst = NODE_C,
+		.seq = 1,
+		.ack_req = true,
+		.channel = EU_CH_R3,
+		.rate = ZWAVE_RADIO_RATE_R3,
+		.payload = nop,
+		.payload_len = sizeof(nop),
+	};
+	const struct zwave_nwk_ehdr result = {
+		.cmd = ZWAVE_NWK_EXPLORE_RESULT, .result = true, .ttl = ZWAVE_NWK_EXPLORE_TTL};
+	uint8_t body[ZWAVE_NWK_RESULT_LEN] = {NODE_C, 0, 0x40};
+	const struct logged *l = NULL;
+	struct zwave_nwk_ehdr h;
+
+	/* C hears the controller at R3, so answers at R3. */
+	zassert_ok(zwave_mac_send(&ctl, &tx));
+	k_sleep(SETTLE);
+	zwave_radio_remote_set_busy(radio_c, BIT(EU_CH_R3));
+	send_start();
+	for (int i = 0; i < 40 && l == NULL; i++) {
+		k_sleep(K_MSEC(50));
+		l = ctl_find_explore(ZWAVE_NWK_EXPLORE_NORMAL, &h, NULL);
+	}
+	zassert_not_null(l, "nothing sent on the free channel");
+	zassert_mem_equal(&l->f.payload[ZWAVE_NWK_EHDR_LEN], route_report, sizeof(route_report));
+
+	body[ZWAVE_NWK_RESULT_HANDLE] = l->f.seq;
+	ctl_send_explore(NODE_C, 9, &result, body, sizeof(body));
 	zassert_ok(k_thread_join(&send_thread, K_SECONDS(4)));
 	zassert_ok(send_result);
 }

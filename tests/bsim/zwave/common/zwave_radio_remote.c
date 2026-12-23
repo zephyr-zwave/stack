@@ -59,6 +59,8 @@ struct remote_data {
 	struct bridge_msg last_tx;
 	/** The radio it cannot hear, or NULL. */
 	struct remote_data *cut;
+	/** Channels it finds busy, as a bit mask. */
+	uint8_t busy;
 };
 
 static struct remote_data remotes[REMOTE_COUNT];
@@ -209,6 +211,10 @@ static int remote_tx(const struct device *dev, uint8_t channel, enum zwave_radio
 	};
 	int ret;
 
+	if ((flags & ZWAVE_RADIO_TX_CCA) != 0 && (data->busy & BIT(channel)) != 0) {
+		return -EBUSY;
+	}
+
 	/* The driver at the other end refuses such a length; do not overrun the message. */
 	memcpy(msg.psdu, psdu, MIN(len, sizeof(msg.psdu)));
 
@@ -253,6 +259,13 @@ static int remote_tx_beam(const struct device *dev, const struct zwave_radio_bea
 	k_mutex_unlock(&data->lock);
 
 	return ret;
+}
+
+void zwave_radio_remote_set_busy(const struct device *dev, uint8_t channels)
+{
+	struct remote_data *data = dev->data;
+
+	data->busy = channels;
 }
 
 void zwave_radio_remote_block(const struct device *a, const struct device *b, bool blocked)
