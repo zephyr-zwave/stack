@@ -13,6 +13,7 @@
 #include <stdbool.h>
 #include <stdint.h>
 #include <zephyr/drivers/zwave_radio.h>
+#include <zephyr/zwave/mac.h>
 
 /**
  * @brief Size of the FCS the radio appends at @p rate (G.9959 clauses 8.1.3.8, 8.1.3.9).
@@ -30,5 +31,15 @@ uint8_t zwave_mac_fcs_size(enum zwave_radio_rate rate);
  * @return Largest MSDU in bytes.
  */
 uint8_t zwave_mac_max_msdu(enum zwave_radio_rate rate, bool multicast);
+
+/**
+ * @brief The node a frame came from over the air: its source, or the repeater that passed it on.
+ *
+ * In the network layer, whose headers tell.
+ *
+ * @param f The received MPDU.
+ * @return NodeID.
+ */
+uint8_t zwave_nwk_transmitter(const struct zwave_mac_frame *f);
 
 #endif /* ZEPHYR_SUBSYS_ZWAVE_MAC_MAC_INTERNAL_H_ */

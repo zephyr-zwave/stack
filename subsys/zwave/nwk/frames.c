@@ -13,6 +13,7 @@
 #include <string.h>
 #include <zephyr/sys/util.h>
 
+#include "../mac/mac_internal.h"
 #include "nwk_internal.h"
 
 /** Routing header octet 1: Failed Hop (5006 Table 4.5). */
@@ -56,6 +57,9 @@
 #define EH_REPEATER   4
 /** The only Version (5006 clause 4.2.3.1.1). */
 #define EH_VERSION    1
+
+/** Repeater Count Result, in its octet of a Search Result (5006 Table 4.21). */
+#define RESULT_REPEATERS GENMASK(3, 0)
 
 /** NIF octet 1: Listening (5006 Table 4.25). */
 #define NIF0_LISTENING        BIT(7)
@@ -291,4 +295,33 @@ void zwave_nwk_ehdr_encode(const struct zwave_nwk_ehdr *h, uint8_t buf[ZWAVE_NWK
 	buf[EH_INTERVAL] = h->interval_ms;
 	buf[EH_TTL] = FIELD_PREP(EH3_TTL, h->ttl) | FIELD_PREP(EH3_REPEATERS, h->repeaters);
 	memcpy(&buf[EH_REPEATER], h->repeater, sizeof(h->repeater));
+}
+
+uint8_t zwave_nwk_transmitter(const struct zwave_mac_frame *f)
+{
+	struct zwave_nwk_rhdr r;
+	struct zwave_nwk_ehdr e;
+	uint8_t passed;
+
+	if (f->routed && zwave_nwk_rhdr_decode(f->payload, f->payload_len, &r) >= 0) {
+		if (!r.reply) {
+			return r.hops == 0 || r.hops > r.repeaters ? f->src
+								    : r.repeater[r.hops - 1];
+		}
+		/* Hops counts down in a reply, and wraps when it is back at the source. */
+		passed = r.hops == ZWAVE_NWK_HOPS_AT_SOURCE ? 0 : r.hops + 1;
+		return passed >= r.repeaters ? f->src : r.repeater[passed];
+	}
+	if (f->header_type == ZWAVE_MAC_HDR_EXPLORE &&
+	    zwave_nwk_ehdr_decode(f->payload, f->payload_len, &e) == 0) {
+		if (!e.result) {
+			return e.repeaters == 0 ? f->src : e.repeater[e.repeaters - 1];
+		}
+		passed = f->payload[ZWAVE_NWK_EHDR_LEN + ZWAVE_NWK_RESULT_COUNT] & RESULT_REPEATERS;
+		return e.repeaters >= MIN(passed, ZWAVE_NWK_MAX_REPEATERS)
+			       ? f->src
+			       : e.repeater[e.repeaters];
+	}
+
+	return f->src;
 }

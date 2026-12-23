@@ -223,7 +223,8 @@ static void send_ack(struct zwave_mac *mac, const struct zwave_mac_frame *rx)
 	const struct zwave_mac_frame ack = {
 		.home_id = mac->home_id,
 		.src = mac->node_id,
-		.dst = rx->src,
+		/* A routed frame came from a repeater, which is the one that waits. */
+		.dst = IS_ENABLED(CONFIG_ZWAVE_NWK) ? zwave_nwk_transmitter(rx) : rx->src,
 		.header_type = ZWAVE_MAC_HDR_ACK,
 		.low_power = rx->low_power,
 		.beam_info = beam_info(mac),
@@ -235,7 +236,7 @@ static void send_ack(struct zwave_mac *mac, const struct zwave_mac_frame *rx)
 
 	ret = radio_tx(mac, rx->channel, rx->rate, buf, len, rx->low_power, ack_damping(rx), 0);
 	if (ret != 0) {
-		LOG_WRN("ACK to %u failed: %d", rx->src, ret);
+		LOG_WRN("ACK to %u failed: %d", ack.dst, ret);
 	}
 }
 
@@ -610,7 +611,8 @@ int zwave_mac_send(struct zwave_mac *mac, const struct zwave_mac_tx *tx)
 	wait = tx->ack_req ? ack_wait(tx->rate) : silent_ack_wait(tx->rate, len);
 	if (wait_ack) {
 		mac->ack_src = tx->ack_req ? tx->dst : tx->next_hop;
-		mac->ack_dst = f.src;
+		/* Also when it repeats another node's frame. */
+		mac->ack_dst = mac->node_id;
 		mac->ack_seq = tx->seq;
 		mac->ack_home_id[0] = f.home_id;
 		mac->ack_home_id[1] = tx->ack_home_id != 0 ? tx->ack_home_id : f.home_id;

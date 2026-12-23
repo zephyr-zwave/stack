@@ -682,6 +682,7 @@ ZTEST(zwave_nwk, test_return_route)
 	const struct logged *l = NULL;
 	struct zwave_nwk_rhdr h;
 	int hlen = 0;
+	int acks = 0;
 
 	include_b();
 	zassert_ok(ctl_send(NODE_C, arr, sizeof(arr), true));
@@ -709,9 +710,23 @@ ZTEST(zwave_nwk, test_return_route)
 	zassert_equal(h.hops, h.repeaters, "not from the last repeater");
 	zassert_mem_equal(&l->f.payload[hlen], route_report, sizeof(route_report));
 
+	/* Listen in on C, which acknowledges the Routed Acknowledgement to the repeater, once. */
+	zwave_radio_remote_block(radio_a, radio_c, false);
+	zwave_mac_set_promiscuous(&ctl, true);
+	ctl_log_len = 0;
 	ctl_send_routed(NODE_C, &ack, NULL, 0);
 	zassert_ok(k_thread_join(&send_thread, K_SECONDS(2)));
+	k_sleep(SETTLE);
+	zwave_mac_set_promiscuous(&ctl, false);
 	zassert_ok(send_result);
+	for (size_t j = 0; j < ctl_log_len; j++) {
+		if (ctl_log[j].f.header_type == ZWAVE_MAC_HDR_ACK) {
+			zassert_equal(ctl_log[j].f.src, NODE_C);
+			zassert_equal(ctl_log[j].f.dst, NODE_B);
+			acks++;
+		}
+	}
+	zassert_equal(acks, 1);
 }
 
 /** The first frame at the controller from node C since @ref ctl_log_len was reset, or NULL. */
