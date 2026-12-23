@@ -1390,24 +1390,69 @@ ZTEST(zwave_app, test_fw_update_v1)
 	expect_reboot();
 }
 
+/** Activation Set for @ref fw_img, its checksum changed by @p crc_error; expect @p status. */
+static void fw_activate(uint16_t crc_error, uint8_t status)
+{
+	uint16_t crc = crc16_itu_t(TS_FCS_INIT, (const uint8_t *)&fw_img, sizeof(fw_img));
+
+	crc ^= crc_error;
+	CTL_SEND(FW_CC, 0x08, 0x12, 0x34, 0x56, 0x78, crc >> 8, crc & 0xFF, 0, 3);
+	EXPECT(&ctl, FW_CC, 0x09, 0x12, 0x34, 0x56, 0x78, crc >> 8, crc & 0xFF, 0, status, 3);
+}
+
 /** Delayed activation: only the right Activation Set boots the image. */
 ZTEST(zwave_app, test_fw_activation)
 {
-	uint16_t crc;
-
 	fw_img_init();
-	crc = crc16_itu_t(TS_FCS_INIT, (const uint8_t *)&fw_img, sizeof(fw_img));
 	fw_request(13, true, 0xFF);
 	fw_transfer(0xFD);
 	zassert_equal(mcuboot_swap_type(), BOOT_SWAP_TYPE_NONE);
 
-	CTL_SEND(FW_CC, 0x08, 0x12, 0x34, 0x56, 0x78, crc >> 8, (crc & 0xFF) ^ 1, 0, 3);
-	EXPECT(&ctl, FW_CC, 0x09, 0x12, 0x34, 0x56, 0x78, crc >> 8, (crc & 0xFF) ^ 1, 0, 0x00, 3);
+	fw_activate(1, 0x00);
 	zassert_equal(mcuboot_swap_type(), BOOT_SWAP_TYPE_NONE);
-	CTL_SEND(FW_CC, 0x08, 0x12, 0x34, 0x56, 0x78, crc >> 8, crc & 0xFF, 0, 3);
-	EXPECT(&ctl, FW_CC, 0x09, 0x12, 0x34, 0x56, 0x78, crc >> 8, crc & 0xFF, 0, 0xFF, 3);
+	fw_activate(0, 0xFF);
 	zassert_equal(mcuboot_swap_type(), BOOT_SWAP_TYPE_TEST);
 	expect_reboot();
+}
+
+/** Reboot, back in the network: the tests start it without storing that. */
+static void fw_reboot(void)
+{
+	reboot();
+	zassert_ok(zwave_app_start(HOME_ID, DUT));
+}
+
+/** An image waits for its activation over a reboot, but only while it may be activated. */
+ZTEST(zwave_app, test_fw_activation_after_reboot)
+{
+	fw_img_init();
+	fw_request(13, true, 0xFF);
+	fw_transfer(0xFD);
+	fw_reboot();
+	fw_activate(1, 0x00);
+	fw_activate(0, 0xFF);
+	zassert_equal(mcuboot_swap_type(), BOOT_SWAP_TYPE_TEST);
+	expect_reboot();
+	/* Activated once, it is not offered again. */
+	fw_reboot();
+	fw_activate(0, 0x00);
+
+	/* A new transfer overwrites it. */
+	fw_img_init();
+	fw_request(13, true, 0xFF);
+	fw_transfer(0xFD);
+	fw_request(13, true, 0xFF);
+	fw_reboot();
+	fw_activate(0, 0x00);
+
+	/* Leaving the network forgets it. */
+	fw_img_init();
+	fw_request(13, true, 0xFF);
+	fw_transfer(0xFD);
+	zassert_ok(zwave_app_reset_locally());
+	fw_reboot();
+	fw_activate(0, 0x00);
+	zassert_equal(mcuboot_swap_type(), BOOT_SWAP_TYPE_NONE);
 }
 
 /** Requests the node must reject. */

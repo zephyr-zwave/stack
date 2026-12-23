@@ -4,8 +4,8 @@
 
 /**
  * @file
- * @brief Keeps the HomeID, NodeID, return routes and Lifeline across reboots, in settings
- *	  under "zwave/".
+ * @brief Keeps the HomeID, NodeID, return routes, Lifeline and a firmware waiting for activation
+ *	  across reboots, in settings under "zwave/".
  */
 
 #include <errno.h>
@@ -34,6 +34,9 @@ static int load(const char *key, size_t len, settings_read_cb read_cb, void *cb_
 	void *dst;
 	size_t size = len;
 	ssize_t ret;
+#if defined(CONFIG_ZWAVE_APP_FIRMWARE_UPDATE)
+	uint16_t fw_checksum;
+#endif
 
 	if (settings_name_steq(key, "id", NULL)) {
 		dst = &id;
@@ -53,6 +56,11 @@ static int load(const char *key, size_t len, settings_read_cb read_cb, void *cb_
 	} else if (settings_name_steq(key, "s0", NULL)) {
 		dst = zwave_s0_stored();
 		size = sizeof(struct zwave_s0_stored);
+#endif
+#if defined(CONFIG_ZWAVE_APP_FIRMWARE_UPDATE)
+	} else if (settings_name_steq(key, "fw", NULL)) {
+		dst = &fw_checksum;
+		size = sizeof(fw_checksum);
 #endif
 	} else if (settings_name_steq(key, "lifeline", NULL)) {
 		dst = lifeline;
@@ -74,6 +82,11 @@ static int load(const char *key, size_t len, settings_read_cb read_cb, void *cb_
 	if (dst == lifeline) {
 		lifeline_len = len / sizeof(lifeline[0]);
 	}
+#if defined(CONFIG_ZWAVE_APP_FIRMWARE_UPDATE)
+	if (dst == &fw_checksum) {
+		zwave_fw_restore(fw_checksum);
+	}
+#endif
 
 	return 0;
 }
@@ -111,6 +124,20 @@ void zwave_store_lifeline(void)
 
 	memcpy(lifeline, d, lifeline_len * sizeof(*d));
 	save("zwave/lifeline", lifeline, lifeline_len * sizeof(*d));
+}
+
+void zwave_store_fw(const uint16_t *checksum)
+{
+	int ret;
+
+	if (checksum != NULL) {
+		save("zwave/fw", checksum, sizeof(*checksum));
+		return;
+	}
+	ret = settings_delete("zwave/fw");
+	if (ret != 0) {
+		LOG_ERR("deleting zwave/fw failed: %d", ret);
+	}
 }
 
 #if defined(CONFIG_ZWAVE_APP_S2)

@@ -13,6 +13,8 @@
  *
  * MCUboot checks the image's signature only when it swaps the images: an image with a bad
  * signature is reported as stored, and the running firmware stays.
+ *
+ * Activation may be delayed for any time: that an image waits for it is kept in settings.
  */
 
 #include <string.h>
@@ -227,7 +229,11 @@ static void fw_run(struct k_work *work)
 			fw.state = FW_REBOOT;
 			schedule(REBOOT_DELAY);
 		} else {
-			fw.state = status == STATUS_WAIT_ACTIVATION ? FW_WAIT_ACTIVATION : FW_IDLE;
+			fw.state = FW_IDLE;
+			if (status == STATUS_WAIT_ACTIVATION) {
+				fw.state = FW_WAIT_ACTIVATION;
+				zwave_store_fw(&fw.checksum);
+			}
 		}
 		k_mutex_unlock(&fw_lock);
 		send_status(&ctx, status);
@@ -460,6 +466,8 @@ static enum zwave_cc_status request_get(const struct zwave_cc_ctx *ctx, const ui
 	report[2] = check_request(ctx, data, len);
 	if (report[2] == REQUEST_OK) {
 		memset(&fw, 0, sizeof(fw));
+		/* The transfer overwrites an image that waits. */
+		zwave_store_fw(NULL);
 		ret = flash_img_init(&fw.flash);
 		if (ret != 0) {
 			LOG_ERR("upload slot not usable: %d", ret);
@@ -512,15 +520,17 @@ static enum zwave_cc_status activation_set(const struct zwave_cc_ctx *ctx, const
 	memcpy(&report[2], &data[2], ACTIVATION_LEN_V4 - 2);
 
 	k_mutex_lock(&fw_lock, K_FOREVER);
-	/* shortcut: a stored image is forgotten at a reboot, keep it in settings if that hurts. */
 	if (fw.state == FW_WAIT_ACTIVATION && sys_get_be16(&data[2]) == info->manufacturer_id &&
 	    sys_get_be16(&data[4]) == info->firmware_id && sys_get_be16(&data[6]) == fw.checksum &&
 	    data[8] == 0 && (len == ACTIVATION_LEN_V4 || data[9] == info->hw_version)) {
+		/* Forgotten first: after the swap, the slot holds the firmware that runs now. */
+		zwave_store_fw(NULL);
 		if (activate() == 0) {
 			report[9] = ACTIVATION_OK;
 			fw.state = FW_REBOOT;
 		} else {
 			report[9] = ACTIVATION_ERROR;
+			fw.state = FW_IDLE;
 		}
 	}
 	k_mutex_unlock(&fw_lock);
@@ -585,6 +595,15 @@ static enum zwave_cc_status handle(const struct zwave_cc_ctx *ctx, const uint8_t
 	}
 	default:
 		return ZWAVE_CC_NO_SUPPORT;
+	}
+}
+
+void zwave_fw_restore(uint16_t checksum)
+{
+	/* No lock: settings are loaded before the network starts. */
+	if (fw.state == FW_IDLE) {
+		fw.checksum = checksum;
+		fw.state = FW_WAIT_ACTIVATION;
 	}
 }
 

@@ -74,9 +74,10 @@ config ZWAVE_APP_SETTINGS
 	default y
 	depends on SETTINGS
 	help
-	  Store the HomeID, NodeID, return routes and Lifeline destinations
-	  with the settings subsystem. Call settings_load() after
-	  zwave_app_init(), then zwave_app_resume().
+	  Store the HomeID, NodeID, return routes, Lifeline destinations and
+	  whether a firmware waits for its activation with the settings
+	  subsystem. Call settings_load() after zwave_app_init(), then
+	  zwave_app_resume().
 
 config ZWAVE_APP_S2
 	bool "Security 2 (S2)"

@@ -441,6 +441,12 @@ int zwave_store_init(void);
 void zwave_store_nwk(void);
 /** Store the Lifeline destinations. */
 void zwave_store_lifeline(void);
+/**
+ * @brief Store that a firmware waits for its activation.
+ *
+ * @param checksum Its checksum, or NULL if none waits.
+ */
+void zwave_store_fw(const uint16_t *checksum);
 #else
 static inline int zwave_store_init(void)
 {
@@ -452,6 +458,17 @@ static inline void zwave_store_nwk(void)
 static inline void zwave_store_lifeline(void)
 {
 }
+static inline void zwave_store_fw(const uint16_t *checksum)
+{
+	ARG_UNUSED(checksum);
+}
 #endif
+
+/**
+ * @brief A firmware stored before the reboot waits for its activation.
+ *
+ * @param checksum Its checksum.
+ */
+void zwave_fw_restore(uint16_t checksum);
 
 #endif /* ZEPHYR_SUBSYS_ZWAVE_APP_APP_INTERNAL_H_ */

@@ -451,6 +451,7 @@ static void on_event(struct zwave_nwk *n, enum zwave_nwk_event event)
 		reset_ccs();
 		zwave_app_security_changed();
 		zwave_store_lifeline();
+		zwave_store_fw(NULL);
 		zwave_store_s2();
 	} else if (event == ZWAVE_NWK_EVT_INCLUDED) {
 		if (!zwave_ss_included()) {
@@ -558,6 +559,7 @@ void zwave_app_leave(void)
 	zwave_app_security_changed();
 	(void)zwave_nwk_start(&nwk, 0, 0);
 	zwave_store_lifeline();
+	zwave_store_fw(NULL);
 	zwave_store_nwk();
 	zwave_store_s2();
 	if (app_cb->event != NULL) {
@@ -594,6 +596,7 @@ static int reset_locally(void)
 	zwave_app_security_changed();
 	ret = zwave_nwk_start(&nwk, 0, 0);
 	zwave_store_lifeline();
+	zwave_store_fw(NULL);
 	zwave_store_nwk();
 	zwave_store_s2();
 
