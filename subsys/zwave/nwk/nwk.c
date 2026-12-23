@@ -470,14 +470,27 @@ static void find_nodes_in_range(struct zwave_nwk *nwk, uint8_t src, const uint8_
 	uint8_t complete[] = {ZWAVE_CC_PROTOCOL, ZWAVE_CMD_COMMAND_COMPLETE, 0};
 	enum zwave_radio_rate rate = ZWAVE_RADIO_RATE_R1;
 	uint16_t wake_up_ms = 0;
+	bool speed_present;
 	uint8_t mask_len;
 	uint8_t speed_byte;
+	uint8_t asked = 0;
+	int opt_len;
 
 	if (len < DL_PARAM + 1) {
 		return;
 	}
+	speed_present = (p[DL_PARAM] & FIND_SPEED_PRESENT) != 0;
 	mask_len = FIELD_GET(FIND_MASK_LEN, p[DL_PARAM]);
-	if (len < DL_PARAM + 1 + mask_len) {
+	opt_len = len - (DL_PARAM + 1 + mask_len);
+	if (opt_len < 0 || opt_len > FIND_OPT_LEN || (speed_present && opt_len != FIND_OPT_LEN)) {
+		/* The Bitmask Length does not match the frame. */
+		return;
+	}
+	for (int i = 0; i < mask_len; i++) {
+		asked |= p[DL_PARAM + 1 + i];
+	}
+	if (asked == 0) {
+		/* Asks for no node (5006 clause 4.3.2.4). */
 		return;
 	}
 	/* Wake Up Time, then the Data rate, follow the mask when present. */
@@ -489,11 +502,14 @@ static void find_nodes_in_range(struct zwave_nwk *nwk, uint8_t src, const uint8_
 			wake_up_ms = ZWAVE_MAC_FL_250MS;
 		}
 	}
-	if ((p[DL_PARAM] & FIND_SPEED_PRESENT) && len > speed_byte) {
+	if (speed_present) {
 		uint8_t code = FIELD_GET(FIND_DATA_RATE, p[speed_byte]);
 
-		/* 5006 Table 4.34: 1 = 9.6, 2 = 40, 3 = 100 kbit/s. */
-		if (code >= 1 && code <= ZWAVE_RADIO_RATE_COUNT) {
+		/* 5006 Table 4.34: 1 = 9.6, 2 = 40, 3 = 100 kbit/s, above that reserved. */
+		if (code > ZWAVE_RADIO_RATE_COUNT) {
+			return;
+		}
+		if (code >= 1) {
 			rate = code - 1;
 		}
 	}
@@ -706,7 +722,8 @@ static void handle_dlpdu(struct zwave_nwk *nwk, const struct zwave_mac_frame *f,
 	/* Network commands sent singlecast only are ignored when received otherwise. */
 	switch (p[DL_CMD]) {
 	case ZWAVE_CMD_TRANSFER_PRESENTATION:
-		if (nwk->learning && !nwk->smart_start && !nwk->learn_answered && len > DL_PARAM &&
+		if (nwk->learning && !nwk->smart_start && !nwk->learn_answered &&
+		    !nwk->learn_included && len > DL_PARAM &&
 		    (p[DL_PARAM] & (nwk->node_id ? TP_OPT_EXCLUDE : TP_OPT_INCLUDE))) {
 			/* A joining node asks for no MAC ACK (5006 clause 4.5.4.1). */
 			nwk->learn_answered = true;
@@ -722,8 +739,12 @@ static void handle_dlpdu(struct zwave_nwk *nwk, const struct zwave_mac_frame *f,
 			uint32_t home = sys_get_be32(&p[ASSIGN_ID_HOME]);
 			uint8_t node = p[ASSIGN_ID_NODE];
 
-			if (node == ZWAVE_NODE_ID_UNINIT && home == 0) {
+			if (node == ZWAVE_NODE_ID_UNINIT || home == 0) {
+				/* Either one alone is an exclusion too (5012 clause 3.20). */
 				leave_network(nwk);
+				if (home != 0) {
+					set_address(nwk, home, ZWAVE_NODE_ID_UNINIT);
+				}
 				learn_end(nwk, ZWAVE_NWK_EVT_EXCLUDED);
 			} else {
 				/* A SmartStart inclusion ends the requests. */

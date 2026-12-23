@@ -494,6 +494,85 @@ ZTEST(zwave_nwk, test_assign_id_ignored)
 	zassert_equal(zwave_nwk_home_id(&nwk_c), HOME_ID);
 }
 
+/** 5012 3.20: a HomeID of 0 or a NodeID of 0 alone excludes too; a HomeID given is taken. */
+ZTEST(zwave_nwk, test_half_exclusion)
+{
+	const uint8_t no_node[] = {
+		ZWAVE_CC_PROTOCOL, ZWAVE_CMD_ASSIGN_ID, 0, 0xC0, 0xFF, 0xEE, 0x02};
+	const uint8_t no_home[] = {ZWAVE_CC_PROTOCOL, ZWAVE_CMD_ASSIGN_ID, NODE_B, 0, 0, 0, 0};
+
+	zassert_ok(zwave_nwk_learn_mode(&nwk_c, true));
+	k_sleep(SETTLE);
+	zassert_ok(ctl_send(NODE_C, no_node, sizeof(no_node), true));
+	k_sleep(SETTLE);
+	zassert_equal(last_event_c, ZWAVE_NWK_EVT_EXCLUDED);
+	zassert_equal(zwave_nwk_node_id(&nwk_c), 0);
+	zassert_equal(zwave_nwk_home_id(&nwk_c), FOREIGN_HOME_ID);
+
+	zassert_ok(zwave_nwk_learn_mode(&nwk_b, true));
+	k_sleep(SETTLE);
+	zassert_ok(zwave_mac_set_address(&ctl, zwave_nwk_home_id(&nwk_b), CTL));
+	zassert_ok(ctl_send(0, no_home, sizeof(no_home), true));
+	k_sleep(SETTLE);
+	zassert_equal(last_event_b, ZWAVE_NWK_EVT_EXCLUDED);
+	zassert_equal(zwave_nwk_node_id(&nwk_b), 0);
+	zassert_not_equal(zwave_nwk_home_id(&nwk_b), 0);
+}
+
+/** 5012 3.25: Transfer Presentation is not answered once Assign IDs was taken. */
+ZTEST(zwave_nwk, test_presentation_included)
+{
+	const uint8_t assign[] = {
+		ZWAVE_CC_PROTOCOL, ZWAVE_CMD_ASSIGN_ID, NODE_B, 0xC0, 0xFF, 0xEE, 0x01};
+	const uint8_t tp_out[] = {ZWAVE_CC_PROTOCOL, ZWAVE_CMD_TRANSFER_PRESENTATION, TP_EXCLUDE};
+
+	/* No Transfer Presentation before it, as in a network wide inclusion. */
+	zassert_ok(zwave_nwk_learn_mode(&nwk_b, true));
+	k_sleep(SETTLE);
+	zassert_ok(zwave_mac_set_address(&ctl, zwave_nwk_home_id(&nwk_b), CTL));
+	zassert_ok(ctl_send(0, assign, sizeof(assign), true));
+	zassert_ok(zwave_mac_set_address(&ctl, HOME_ID, CTL));
+	k_sleep(SETTLE);
+	zassert_equal(zwave_nwk_node_id(&nwk_b), NODE_B);
+	ctl_log_len = 0;
+	zassert_ok(ctl_send(ZWAVE_NODE_ID_BROADCAST, tp_out, sizeof(tp_out), false));
+	k_sleep(SETTLE);
+	zassert_equal(ctl_count(ZWAVE_CMD_NODE_INFO), 0, "answered in the middle of an inclusion");
+}
+
+/** 5012 3.56: a malformed Find Nodes in Range is ignored. */
+ZTEST(zwave_nwk, test_find_nodes_invalid)
+{
+	/* What follows the command: Speed Present and Bitmask Length, bitmask, Wake Up, rate. */
+	static const struct {
+		uint8_t param[5];
+		uint8_t len;
+		bool valid;
+	} cases[] = {
+		{{0x81, 0x01, 0x00, 0x02}, 4, true},
+		/* Neither Wake Up Time nor Data rate. */
+		{{0x01, 0x01}, 2, true},
+		/* Data rate reserved. */
+		{{0x81, 0x01, 0x00, 0x04}, 4, false},
+		/* No bitmask, then an empty one. */
+		{{0x80, 0x00, 0x02}, 3, false},
+		{{0x81, 0x00, 0x00, 0x02}, 4, false},
+		/* Bitmask Length too long, then too short. */
+		{{0x82, 0x01, 0x00, 0x02}, 4, false},
+		{{0x81, 0x01, 0x01, 0x00, 0x02}, 5, false},
+	};
+	uint8_t cmd[DL_PARAM + sizeof(cases[0].param)] = {ZWAVE_CC_PROTOCOL,
+							  ZWAVE_CMD_FIND_NODES_IN_RANGE};
+
+	for (size_t i = 0; i < ARRAY_SIZE(cases); i++) {
+		memcpy(&cmd[DL_PARAM], cases[i].param, cases[i].len);
+		ctl_log_len = 0;
+		zassert_ok(ctl_send(NODE_C, cmd, DL_PARAM + cases[i].len, true), "case %zu", i);
+		k_sleep(SETTLE);
+		zassert_equal(ctl_count(ZWAVE_CMD_COMMAND_COMPLETE), cases[i].valid, "case %zu", i);
+	}
+}
+
 /** Learn mode ends on its own after CONFIG_ZWAVE_NWK_LEARN_TIMEOUT_MS. */
 ZTEST(zwave_nwk, test_learn_timeout)
 {
@@ -1119,6 +1198,8 @@ static void after(void *fixture)
 	ARG_UNUSED(fixture);
 
 	/* before() clears the nodes, which must not be in the kernel's timeout list then. */
+	(void)zwave_nwk_learn_mode(&nwk_b, false);
+	(void)zwave_nwk_learn_mode(&nwk_c, false);
 	k_work_cancel_delayable(&nwk_b.nwi_timeout);
 	k_work_cancel_delayable(&nwk_c.nwi_timeout);
 

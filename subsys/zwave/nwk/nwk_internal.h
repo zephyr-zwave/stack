@@ -54,6 +54,8 @@
 #define FIND_MASK_LEN      GENMASK(4, 0)
 /** Find Nodes in Range: Data rate (5006 Table 4.34). */
 #define FIND_DATA_RATE     GENMASK(2, 0)
+/** Find Nodes in Range: bytes after the bitmask, Wake Up Time and Data rate. */
+#define FIND_OPT_LEN       2
 /** Wake Up Time of an AL node (5006 Table 4.33). */
 #define WAKE_UP_NONE       0x00
 /** Wake Up Time of a 1000 ms FL node. */
