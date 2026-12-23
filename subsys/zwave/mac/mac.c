@@ -35,6 +35,11 @@ LOG_MODULE_REGISTER(zwave_mac, CONFIG_ZWAVE_MAC_LOG_LEVEL);
 
 /** macCCARetryDuration default, in ms (G.9959 Table 8-20). */
 #define CCA_RETRY_DURATION_MS 1100
+/**
+ * How long a channel is busy before a frame takes another one, in ms: longer than a frame and its
+ * ACK, as a node that receives those hears no other channel. Not from the specifications.
+ */
+#define CHANNEL_BUSY_MS 100
 
 /** Sequence numbers in channel configurations 1 and 2: 0x1..0xF (G.9959 clause 8.1.3.3.7). */
 #define SEQ_MIN        0x1
@@ -550,6 +555,9 @@ int zwave_mac_stop(struct zwave_mac *mac)
  * @brief Transmit after a clear CCA, trying again until macCCARetryDuration has passed
  *	  (G.9959 clause 8.1.5.1.1).
  *
+ * In channel configuration 3 a frame takes any free channel once its own was busy for
+ * @ref CHANNEL_BUSY_MS: all have the same rate and receivers listen on all (5011 clause 3.11).
+ *
  * @param mac The MAC.
  * @param tx The request.
  * @param psdu The encoded MPDU, or NULL to send the beam.
@@ -560,13 +568,19 @@ int zwave_mac_stop(struct zwave_mac *mac)
 static int tx_with_cca(struct zwave_mac *mac, const struct zwave_mac_tx *tx, const uint8_t *psdu,
 		       uint8_t len, const struct zwave_radio_beam *beam)
 {
-	int64_t deadline = k_uptime_get() + CCA_RETRY_DURATION_MS;
+	const int64_t start = k_uptime_get();
+	const int64_t deadline = start + CCA_RETRY_DURATION_MS;
+	uint8_t channels = 1;
 	int ret;
 
 	while (true) {
 		if (psdu != NULL) {
-			ret = radio_tx(mac, tx->channel, tx->rate, psdu, len, tx->low_power,
-				       tx->damping_db, ZWAVE_RADIO_TX_CCA);
+			ret = -EBUSY;
+			for (uint8_t i = 0; i < channels && ret == -EBUSY; i++) {
+				ret = radio_tx(mac, (tx->channel + i) % ZWAVE_RADIO_MAX_CHANNELS,
+					       tx->rate, psdu, len, tx->low_power, tx->damping_db,
+					       ZWAVE_RADIO_TX_CCA);
+			}
 		} else {
 			set_power(mac, tx->low_power, tx->damping_db);
 			ret = zwave_radio_tx_beam(mac->radio, beam,
@@ -578,6 +592,9 @@ static int tx_with_cca(struct zwave_mac *mac, const struct zwave_mac_tx *tx, con
 			return ret;
 		}
 		k_sleep(backoff());
+		if (zwave_mac_ch3(mac) && k_uptime_get() - start >= CHANNEL_BUSY_MS) {
+			channels = ZWAVE_RADIO_MAX_CHANNELS;
+		}
 	}
 }
 

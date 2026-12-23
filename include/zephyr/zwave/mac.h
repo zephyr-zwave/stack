@@ -146,7 +146,7 @@ struct zwave_mac_tx {
 	 * its own (5006 Figure 4.30).
 	 */
 	uint32_t ack_home_id;
-	/** Channel to use. */
+	/** Channel index; in configuration 3 another is taken if it stays busy. */
 	uint8_t channel;
 	/** Data rate to use. */
 	enum zwave_radio_rate rate;

@@ -59,6 +59,8 @@
 #define GENERIC_SWITCH   0x10
 /** Specific Device Class: Power Switch. */
 #define SPECIFIC_POWER   0x01
+/** How long 5011 3.11 keeps all channels busy, in ms. */
+#define NOISE_MS         1000
 
 static const struct device *const radio_a = DEVICE_DT_GET(DT_NODELABEL(radio_a));
 static const struct device *const radio_b = DEVICE_DT_GET(DT_NODELABEL(radio_b));
@@ -668,6 +670,44 @@ ZTEST(zwave_nwk, test_repeat)
 	zassert_true(zwave_nwk_rhdr_decode(l->f.payload, l->f.payload_len, false, &ack) > 0);
 	zassert_true(ack.r_ack && ack.reply);
 	zassert_equal(ack.hops, ZWAVE_NWK_HOPS_AT_SOURCE);
+}
+
+/** Channels the radio of node C finds busy once @ref free_timer expires, as a bit mask. */
+static uint8_t still_busy;
+
+/** The noise on one channel ends. */
+static void free_fn(struct k_timer *timer)
+{
+	ARG_UNUSED(timer);
+
+	zwave_radio_remote_set_busy(radio_c, still_busy);
+}
+
+/** Ends the noise on one channel. */
+static K_TIMER_DEFINE(free_timer, free_fn, NULL);
+
+/** 5011 3.11: with every channel busy, a broadcast goes out on the first to become free. */
+ZTEST(zwave_nwk, test_ch3_cca)
+{
+	const uint8_t all = BIT_MASK(ZWAVE_RADIO_MAX_CHANNELS);
+	const uint8_t nop[] = {0x00, 0x00};
+
+	after(NULL);
+	start_nodes(ZWAVE_RADIO_REGION_JP);
+	for (uint8_t ch = 0; ch < ZWAVE_RADIO_MAX_CHANNELS; ch++) {
+		int64_t start = k_uptime_get();
+
+		still_busy = all & ~BIT(ch);
+		ctl_log_len = 0;
+		zwave_radio_remote_set_busy(radio_c, all);
+		k_timer_start(&free_timer, K_MSEC(NOISE_MS), K_NO_WAIT);
+		zassert_ok(zwave_nwk_send(&nwk_c, ZWAVE_NODE_ID_BROADCAST, nop, sizeof(nop)),
+			   "channel %u", ch);
+		zassert_true(k_uptime_get() - start >= NOISE_MS);
+		k_sleep(SETTLE);
+		zassert_equal(ctl_log_len, 1);
+		zassert_equal(ctl_log[0].f.channel, ch);
+	}
 }
 
 /** Channel configuration 3: classic inclusion, a routed frame and its acknowledgement. */
