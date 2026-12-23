@@ -326,7 +326,8 @@ static int find_neighbours(struct zwave_ctl *ctl, bool fl)
 	cmd[DL_PARAM] = FIELD_PREP(FIND_MASK_LEN, mask_len);
 	/* 250 ms nodes may be asked for with the longer beam (5006 clause 4.3.2.4). */
 	mask[mask_len] = fl ? WAKE_UP_1000MS : WAKE_UP_NONE;
-	mask[mask_len + 1] = FIELD_PREP(FIND_DATA_RATE, RATE_CODE(DEFAULT_RATE));
+	mask[mask_len + 1] =
+		FIELD_PREP(FIND_DATA_RATE, RATE_CODE(zwave_nwk_default_rate(ctl->nwk)));
 
 	ctl->fl_round = fl;
 	enter_step(ctl, STEP_FIND,
@@ -407,7 +408,7 @@ static void work_fn(struct k_work *work)
 	k_mutex_unlock(&ctl->lock);
 
 	ret = zwave_nwk_send_direct(ctl->nwk, 0, 0, ZWAVE_NODE_ID_BROADCAST, tp, sizeof(tp), false,
-				    DEFAULT_RATE, 0);
+				    zwave_nwk_default_rate(ctl->nwk), 0);
 	if (ret != 0) {
 		LOG_WRN("Transfer Presentation failed: %d", ret);
 	}
@@ -721,7 +722,7 @@ static int assign_route(struct zwave_ctl *ctl, uint8_t node_id, uint8_t dst, uin
 	}
 	cmd[ARR_ROUTE] = FIELD_PREP(ARR_ROUTE_NUMBER, number) | FIELD_PREP(ARR_HOPS, route->hops);
 	memcpy(&cmd[ARR_REPEATERS], route->repeaters, route->hops);
-	cmd[ARR_DST_INFO] = FIELD_PREP(ARR_DST_SPEED, RATE_CODE(DEFAULT_RATE)) |
+	cmd[ARR_DST_INFO] = FIELD_PREP(ARR_DST_SPEED, RATE_CODE(zwave_nwk_default_rate(ctl->nwk))) |
 			    FIELD_PREP(ARR_DST_WAKE_UP, wake_up);
 
 	return zwave_nwk_send(ctl->nwk, node_id, cmd, sizeof(cmd));
@@ -783,8 +784,6 @@ int zwave_ctl_init(struct zwave_ctl *ctl, struct zwave_nwk *nwk, const struct de
 		   const struct zwave_nwk_node_info *info, const struct zwave_nwk_cb *nwk_cb,
 		   const struct zwave_ctl_cb *cb)
 {
-	uint8_t buf[ZWAVE_RADIO_MAX_FRAME_SIZE];
-	struct zwave_ctl_nif nif;
 	int ret;
 
 	if (info->basic == ZWAVE_NWK_BASIC_END_NODE || info->fl_interval_ms != 0) {
@@ -802,22 +801,26 @@ int zwave_ctl_init(struct zwave_ctl *ctl, struct zwave_nwk *nwk, const struct de
 	k_work_init_delayable(&ctl->work, work_fn);
 	nwk->ctl = ctl;
 
-	/* The controller's own entry is not stored: it follows the firmware. */
-	ret = zwave_nwk_nif_encode(info, buf, sizeof(buf));
-	if (ret >= 0) {
-		ret = zwave_nwk_nif_decode(buf, ret, &nif);
-	}
-	if (ret == 0) {
-		*entry(ctl, ZWAVE_CTL_NODE_ID) = nif.node;
-	}
-
-	return ret;
+	return 0;
 }
 
 int zwave_ctl_start(struct zwave_ctl *ctl)
 {
-	int ret = settings_subsys_init();
+	uint8_t buf[ZWAVE_RADIO_MAX_FRAME_SIZE];
+	struct zwave_ctl_nif nif;
+	int ret;
 
+	/* The own entry is not stored: it follows the firmware and the frequency plan. */
+	ret = zwave_nwk_nif_encode(ctl->nwk->info, zwave_mac_ch3(&ctl->nwk->mac), buf, sizeof(buf));
+	if (ret >= 0) {
+		ret = zwave_nwk_nif_decode(buf, ret, &nif);
+	}
+	if (ret != 0) {
+		return ret;
+	}
+	*entry(ctl, ZWAVE_CTL_NODE_ID) = nif.node;
+
+	ret = settings_subsys_init();
 	if (ret == 0) {
 		ret = settings_load_subtree_direct(STORE, load, ctl);
 	}

@@ -16,6 +16,8 @@
 #include <zephyr/zwave/controller.h>
 #include <zephyr/zwave/nwk.h>
 
+#include "../mac/mac_internal.h"
+
 /** No Operation Command Class (5006 Table 4.22). */
 #define ZWAVE_CC_NO_OPERATION 0x00
 /** Z-Wave Protocol Command Class (5006 Table 4.22). */
@@ -104,8 +106,11 @@
 /** nwkNWIModeDefaultTimeout, in minutes; Timeout 0 asks for it. */
 #define NWI_DEFAULT_TIMEOUT_MIN 5
 
-/** Data rate used before a node's own rate is known: R2 is in every classic plan. */
-#define DEFAULT_RATE ZWAVE_RADIO_RATE_R2
+/** Data rate used before a node's own is known: R2, or the only one of channel configuration 3. */
+static inline enum zwave_radio_rate zwave_nwk_default_rate(const struct zwave_nwk *nwk)
+{
+	return zwave_mac_ch3(&nwk->mac) ? ZWAVE_RADIO_RATE_R3 : ZWAVE_RADIO_RATE_R2;
+}
 
 /** Z-Wave Protocol Command Class commands (5006 Table 4.24). */
 enum zwave_protocol_cmd {
@@ -151,9 +156,16 @@ enum zwave_protocol_cmd {
 	ZWAVE_CMD_SMART_START_INCLUDE = 0x28,
 };
 
-/** A routing header (5006 Table 4.5, channel configurations 1 and 2). */
+/** Destination Wake Up of an FL node: fragmented beam (5006 clause 4.2.2.1.12). */
+#define ZWAVE_NWK_DST_WAKE_UP_FRAGMENTED 0x02
+
+/** A routing header (5006 Tables 4.5 and 4.6). */
 struct zwave_nwk_rhdr {
-	/** Routed Speed Modified (R-Err 0). */
+	/** The header has the format of channel configuration 3. */
+	bool ch3;
+	/** Destination Wake Up, in channel configuration 3 only; 0 for an AL node. */
+	uint8_t dst_wake_up;
+	/** Routed Speed Modified (R-Err 0); not in channel configuration 3. */
 	bool speed_modified;
 	/** Failed Hop (R-Err 1). */
 	uint8_t failed_hop;
@@ -185,10 +197,11 @@ struct zwave_nwk_rhdr {
  *
  * @param p The payload.
  * @param len Its length.
+ * @param ch3 Whether the MPDU has the format of channel configuration 3.
  * @param h Filled in; @c ext_body points into @p p.
  * @return Length of the header, or -EBADMSG.
  */
-int zwave_nwk_rhdr_decode(const uint8_t *p, uint8_t len, struct zwave_nwk_rhdr *h);
+int zwave_nwk_rhdr_decode(const uint8_t *p, uint8_t len, bool ch3, struct zwave_nwk_rhdr *h);
 
 /**
  * @brief Encode a routing header.
@@ -272,11 +285,13 @@ void zwave_nwk_ehdr_encode(const struct zwave_nwk_ehdr *h, uint8_t buf[ZWAVE_NWK
  * @brief Encode a Node Information Frame Command (5006 clause 4.3.2.1).
  *
  * @param info What the node advertises.
+ * @param ch3 Whether the frequency plan has channel configuration 3: 100 kbit/s and no beam.
  * @param buf Output.
  * @param size Size of @p buf.
  * @return Its length, or -ENOMEM.
  */
-int zwave_nwk_nif_encode(const struct zwave_nwk_node_info *info, uint8_t *buf, size_t size);
+int zwave_nwk_nif_encode(const struct zwave_nwk_node_info *info, bool ch3, uint8_t *buf,
+			 size_t size);
 
 /**
  * @brief Decode a Node Information Frame Command.

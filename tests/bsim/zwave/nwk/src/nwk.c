@@ -99,6 +99,11 @@ struct logged {
 	uint8_t data[ZWAVE_RADIO_MAX_FRAME_SIZE];
 };
 
+/** Channel the controller sends on. */
+static uint8_t ctl_channel;
+/** Data rate the controller sends at. */
+static enum zwave_radio_rate ctl_rate;
+
 /** Frames the controller received. */
 static struct logged ctl_log[MAX_LOG];
 /** Entries in @ref ctl_log. */
@@ -146,7 +151,7 @@ static void event(struct zwave_nwk *nwk, enum zwave_nwk_event evt)
 static const struct zwave_nwk_cb cb = {.rx = app_rx, .event = event};
 
 /**
- * @brief Send from the controller at R2.
+ * @brief Send from the controller, by default at R2.
  *
  * @param dst Destination NodeID.
  * @param data Payload.
@@ -161,8 +166,8 @@ static int ctl_send(uint8_t dst, const uint8_t *data, uint8_t len, bool ack)
 		.dst = dst,
 		.seq = (seq++ % 0xF) + 1,
 		.ack_req = ack,
-		.channel = EU_CH_R1_R2,
-		.rate = ZWAVE_RADIO_RATE_R2,
+		.channel = ctl_channel,
+		.rate = ctl_rate,
 		.payload = data,
 		.payload_len = len,
 	};
@@ -185,10 +190,11 @@ static void ctl_send_routed(uint8_t dst, const struct zwave_nwk_rhdr *h, const u
 	int hlen = zwave_nwk_rhdr_encode(h, buf, sizeof(buf));
 	const struct zwave_mac_tx tx = {
 		.dst = dst,
-		.seq = 1,
+		/* A number that only channel configuration 3 allows, there. */
+		.seq = h->ch3 ? 0 : 1,
 		.routed = true,
-		.channel = EU_CH_R1_R2,
-		.rate = ZWAVE_RADIO_RATE_R2,
+		.channel = ctl_channel,
+		.rate = ctl_rate,
 		.payload = buf,
 		.payload_len = hlen + len,
 	};
@@ -249,8 +255,8 @@ static void ctl_send_explore(uint8_t dst, uint8_t seq, const struct zwave_nwk_eh
 		.dst = dst,
 		.seq = seq,
 		.explore = true,
-		.channel = EU_CH_R1_R2,
-		.rate = ZWAVE_RADIO_RATE_R2,
+		.channel = ctl_channel,
+		.rate = ctl_rate,
 		.payload = buf,
 		.payload_len = ZWAVE_NWK_EHDR_LEN + len,
 	};
@@ -309,10 +315,8 @@ static const struct logged *ctl_find_routed(uint8_t src)
 }
 
 /** Fresh controller and end nodes: B new to any network, C included as NodeID 3. */
-static void before(void *fixture)
+static void start_nodes(enum zwave_radio_region region)
 {
-	ARG_UNUSED(fixture);
-
 	zwave_radio_stop(radio_a);
 	zwave_radio_stop(radio_b);
 	zwave_radio_stop(radio_c);
@@ -321,11 +325,14 @@ static void before(void *fixture)
 	zwave_radio_remote_set_busy(radio_c, 0);
 
 	zassert_ok(zwave_mac_init(&ctl, radio_a, ctl_rx, NULL));
+	zassert_ok(zwave_mac_set_region(&ctl, region));
 	zassert_ok(zwave_mac_set_address(&ctl, HOME_ID, CTL));
 	zassert_ok(zwave_mac_start(&ctl));
 	zassert_ok(zwave_nwk_init(&nwk_b, radio_b, &info, &cb));
+	zassert_ok(zwave_mac_set_region(&nwk_b.mac, region));
 	zassert_ok(zwave_nwk_start(&nwk_b, 0, 0));
 	zassert_ok(zwave_nwk_init(&nwk_c, radio_c, &info, &cb));
+	zassert_ok(zwave_mac_set_region(&nwk_c.mac, region));
 	zassert_ok(zwave_nwk_start(&nwk_c, HOME_ID, NODE_C));
 
 	ctl_log_len = 0;
@@ -333,6 +340,31 @@ static void before(void *fixture)
 	last_event_c = -1;
 	app_b_count = 0;
 	app_c_count = 0;
+	ctl_channel = EU_CH_R1_R2;
+	ctl_rate = ZWAVE_RADIO_RATE_R2;
+}
+
+/** The nodes start in the EU. */
+static void before(void *fixture)
+{
+	ARG_UNUSED(fixture);
+
+	start_nodes(ZWAVE_RADIO_REGION_EU);
+}
+
+/** Stop the end nodes, whose work must not outlive a test. */
+static void after(void *fixture)
+{
+	ARG_UNUSED(fixture);
+
+	/* before() clears the nodes, which must not be in the kernel's timeout list then. */
+	(void)zwave_nwk_learn_mode(&nwk_b, false);
+	(void)zwave_nwk_learn_mode(&nwk_c, false);
+	k_work_cancel_delayable(&nwk_b.nwi_timeout);
+	k_work_cancel_delayable(&nwk_c.nwi_timeout);
+
+	(void)zwave_mac_stop(&nwk_b.mac);
+	(void)zwave_mac_stop(&nwk_c.mac);
 }
 
 /** Include node B as NodeID 2 with the classic procedure of 5006 Figures 4.21 and 4.45. */
@@ -341,9 +373,10 @@ static void include_b(void)
 	const uint8_t tp[] = {ZWAVE_CC_PROTOCOL, ZWAVE_CMD_TRANSFER_PRESENTATION, TP_INCLUDE};
 	uint8_t assign[] = {ZWAVE_CC_PROTOCOL, ZWAVE_CMD_ASSIGN_ID, NODE_B, 0, 0, 0, 0};
 	const uint8_t nop[] = {ZWAVE_CC_NO_OPERATION};
-	/* Find Nodes in Range: Speed Present, 2 mask bytes for NodeIDs 1 and 9, AL, R2. */
+	/* Find Nodes in Range: Speed Present, 2 mask bytes for NodeIDs 1 and 9, AL, the rate. */
 	const uint8_t find[] = {
-		ZWAVE_CC_PROTOCOL, ZWAVE_CMD_FIND_NODES_IN_RANGE, 0x82, 0x01, 0x01, 0x00, 0x02};
+		ZWAVE_CC_PROTOCOL, ZWAVE_CMD_FIND_NODES_IN_RANGE, 0x82, 0x01, 0x01, 0x00,
+		ctl_rate + 1};
 	const uint8_t get[] = {ZWAVE_CC_PROTOCOL, ZWAVE_CMD_GET_NODES_IN_RANGE, 0x00};
 	uint32_t random_home = zwave_nwk_home_id(&nwk_b);
 	const struct logged *l;
@@ -462,8 +495,8 @@ ZTEST(zwave_nwk, test_foreign_exclusion)
 		.seq = 1,
 		.ack_req = true,
 		.ack_home_id = HOME_ID,
-		.channel = EU_CH_R1_R2,
-		.rate = ZWAVE_RADIO_RATE_R2,
+		.channel = ctl_channel,
+		.rate = ctl_rate,
 		.payload = assign,
 		.payload_len = sizeof(assign),
 	};
@@ -632,9 +665,47 @@ ZTEST(zwave_nwk, test_repeat)
 	}
 	zassert_not_null(l, "no Routed Acknowledgement back at the controller");
 	zassert_equal(l->f.dst, CTL);
-	zassert_true(zwave_nwk_rhdr_decode(l->f.payload, l->f.payload_len, &ack) > 0);
+	zassert_true(zwave_nwk_rhdr_decode(l->f.payload, l->f.payload_len, false, &ack) > 0);
 	zassert_true(ack.r_ack && ack.reply);
 	zassert_equal(ack.hops, ZWAVE_NWK_HOPS_AT_SOURCE);
+}
+
+/** Channel configuration 3: classic inclusion, a routed frame and its acknowledgement. */
+ZTEST(zwave_nwk, test_ch3)
+{
+	struct zwave_nwk_rhdr h = {.ch3 = true, .repeaters = 1, .repeater = {NODE_B}};
+	const uint8_t basic_set[] = {0x20, 0x01, 0x00};
+	struct zwave_nwk_rhdr reply;
+	const struct logged *l;
+
+	after(NULL);
+	start_nodes(ZWAVE_RADIO_REGION_JP);
+	ctl_channel = 0;
+	ctl_rate = ZWAVE_RADIO_RATE_R3;
+	include_b();
+
+	zwave_radio_remote_block(radio_a, radio_c, true);
+	ctl_log_len = 0;
+	ctl_send_routed(NODE_C, &h, basic_set, sizeof(basic_set));
+	k_sleep(SETTLE);
+	zassert_equal(app_c_count, 1, "C did not get the routed frame");
+	zassert_mem_equal(app_c.data, basic_set, sizeof(basic_set));
+	l = ctl_find_routed(NODE_C);
+	zassert_not_null(l, "no Routed Acknowledgement back at the controller");
+	zassert_equal(l->f.seq, 0);
+	zassert_true(zwave_nwk_rhdr_decode(l->f.payload, l->f.payload_len, true, &reply) > 0);
+	zassert_true(reply.r_ack && reply.reply);
+
+	/* No fragmented beam yet: the repeater says so rather than send without. */
+	h.dst_wake_up = ZWAVE_NWK_DST_WAKE_UP_FRAGMENTED;
+	ctl_log_len = 0;
+	ctl_send_routed(NODE_C, &h, basic_set, sizeof(basic_set));
+	k_sleep(SETTLE);
+	zassert_equal(app_c_count, 1);
+	l = ctl_find_routed(NODE_C);
+	zassert_not_null(l, "no Routed Error");
+	zassert_true(zwave_nwk_rhdr_decode(l->f.payload, l->f.payload_len, true, &reply) > 0);
+	zassert_true(reply.r_err);
 }
 
 /** Payload node C sends over its return route. */
@@ -705,7 +776,7 @@ ZTEST(zwave_nwk, test_return_route)
 		}
 	}
 	zassert_not_null(l, "no routed frame from C");
-	hlen = zwave_nwk_rhdr_decode(l->f.payload, l->f.payload_len, &h);
+	hlen = zwave_nwk_rhdr_decode(l->f.payload, l->f.payload_len, false, &h);
 	zassert_true(hlen > 0);
 	zassert_equal(h.hops, h.repeaters, "not from the last repeater");
 	zassert_mem_equal(&l->f.payload[hlen], route_report, sizeof(route_report));
@@ -1210,7 +1281,7 @@ ZTEST(zwave_nwk, test_network_wide)
 	zassert_not_null(l, "Assign IDs not acknowledged");
 	zassert_equal(l->f.home_id, HOME_ID);
 	zassert_equal(l->f.dst, CTL);
-	zassert_true(zwave_nwk_rhdr_decode(l->f.payload, l->f.payload_len, &ack) > 0);
+	zassert_true(zwave_nwk_rhdr_decode(l->f.payload, l->f.payload_len, false, &ack) > 0);
 	zassert_true(ack.r_ack && ack.reply);
 	ctl_log_len = 0;
 	ctl_send_routed(NODE_C, &via_b, nop, sizeof(nop));
@@ -1296,21 +1367,6 @@ ZTEST(zwave_nwk, test_fl_node)
 	k_msleep(FL_AWAKE_MS);
 	zassert_true(b_answers(), "asleep in learn mode");
 	zassert_ok(zwave_nwk_learn_mode(&nwk_b, false));
-}
-
-/** Stop the end nodes, whose work must not outlive a test. */
-static void after(void *fixture)
-{
-	ARG_UNUSED(fixture);
-
-	/* before() clears the nodes, which must not be in the kernel's timeout list then. */
-	(void)zwave_nwk_learn_mode(&nwk_b, false);
-	(void)zwave_nwk_learn_mode(&nwk_c, false);
-	k_work_cancel_delayable(&nwk_b.nwi_timeout);
-	k_work_cancel_delayable(&nwk_c.nwi_timeout);
-
-	(void)zwave_mac_stop(&nwk_b.mac);
-	(void)zwave_mac_stop(&nwk_c.mac);
 }
 
 ZTEST_SUITE(zwave_nwk, NULL, NULL, before, after, NULL);

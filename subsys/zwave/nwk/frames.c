@@ -13,7 +13,6 @@
 #include <string.h>
 #include <zephyr/sys/util.h>
 
-#include "../mac/mac_internal.h"
 #include "nwk_internal.h"
 
 /** Routing header octet 1: Failed Hop (5006 Table 4.5). */
@@ -94,7 +93,7 @@
 /** NIF octets before the Command Classes of an end node; a controller has one more. */
 #define NIF_HDR_LEN           (NIF_CAPABILITY_LEN + 2)
 
-int zwave_nwk_rhdr_decode(const uint8_t *p, uint8_t len, struct zwave_nwk_rhdr *h)
+int zwave_nwk_rhdr_decode(const uint8_t *p, uint8_t len, bool ch3, struct zwave_nwk_rhdr *h)
 {
 	size_t n = RH_FIXED_LEN;
 
@@ -103,12 +102,13 @@ int zwave_nwk_rhdr_decode(const uint8_t *p, uint8_t len, struct zwave_nwk_rhdr *
 	}
 
 	memset(h, 0, sizeof(*h));
+	h->ch3 = ch3;
 	h->r_err = (p[0] & RH0_R_ERR) != 0;
 	h->r_ack = (p[0] & RH0_R_ACK) != 0;
 	h->reply = (p[0] & RH0_DIRECTION) != 0;
 	if (h->r_err) {
 		h->failed_hop = FIELD_GET(RH0_FAILED_HOP, p[0]);
-	} else {
+	} else if (!ch3) {
 		h->speed_modified = (p[0] & RH0_SPEED_MODIFIED) != 0;
 	}
 	h->repeaters = FIELD_GET(RH1_REPEATERS, p[1]);
@@ -118,6 +118,12 @@ int zwave_nwk_rhdr_decode(const uint8_t *p, uint8_t len, struct zwave_nwk_rhdr *
 	}
 	memcpy(h->repeater, &p[n], h->repeaters);
 	n += h->repeaters;
+	if (ch3) {
+		if (len < n + 1) {
+			return -EBADMSG;
+		}
+		h->dst_wake_up = p[n++];
+	}
 
 	if (p[0] & RH0_EXT) {
 		if (len < n + 1) {
@@ -138,7 +144,8 @@ int zwave_nwk_rhdr_decode(const uint8_t *p, uint8_t len, struct zwave_nwk_rhdr *
 
 int zwave_nwk_rhdr_encode(const struct zwave_nwk_rhdr *h, uint8_t *buf, size_t size)
 {
-	size_t n = RH_FIXED_LEN + h->repeaters + (h->ext_len ? 1 + h->ext_len : 0);
+	size_t e = RH_FIXED_LEN + h->repeaters + (h->ch3 ? 1 : 0);
+	size_t n = e + (h->ext_len ? 1 + h->ext_len : 0);
 
 	if (h->repeaters == 0 || h->repeaters > ZWAVE_NWK_MAX_REPEATERS) {
 		return -EINVAL;
@@ -151,14 +158,15 @@ int zwave_nwk_rhdr_encode(const struct zwave_nwk_rhdr *h, uint8_t *buf, size_t s
 		 (h->r_ack ? RH0_R_ACK : 0) | (h->reply ? RH0_DIRECTION : 0);
 	if (h->r_err) {
 		buf[0] |= FIELD_PREP(RH0_FAILED_HOP, h->failed_hop);
-	} else if (h->speed_modified) {
+	} else if (h->speed_modified && !h->ch3) {
 		buf[0] |= RH0_SPEED_MODIFIED;
 	}
 	buf[1] = FIELD_PREP(RH1_REPEATERS, h->repeaters) | FIELD_PREP(RH1_HOPS, h->hops);
 	memcpy(&buf[RH_FIXED_LEN], h->repeater, h->repeaters);
+	if (h->ch3) {
+		buf[e - 1] = h->dst_wake_up;
+	}
 	if (h->ext_len) {
-		size_t e = RH_FIXED_LEN + h->repeaters;
-
 		buf[e] = FIELD_PREP(EXT_LEN, h->ext_len) | FIELD_PREP(EXT_TYPE, h->ext_type);
 		memcpy(&buf[e + 1], h->ext_body, h->ext_len);
 	}
@@ -166,7 +174,8 @@ int zwave_nwk_rhdr_encode(const struct zwave_nwk_rhdr *h, uint8_t *buf, size_t s
 	return n;
 }
 
-int zwave_nwk_nif_encode(const struct zwave_nwk_node_info *info, uint8_t *buf, size_t size)
+int zwave_nwk_nif_encode(const struct zwave_nwk_node_info *info, bool ch3, uint8_t *buf,
+			 size_t size)
 {
 	bool controller = info->basic != ZWAVE_NWK_BASIC_END_NODE;
 	size_t n = DL_PARAM + NIF_HDR_LEN + controller + info->cmd_classes_len;
@@ -178,10 +187,11 @@ int zwave_nwk_nif_encode(const struct zwave_nwk_node_info *info, uint8_t *buf, s
 
 	buf[0] = ZWAVE_CC_PROTOCOL;
 	buf[1] = ZWAVE_CMD_NODE_INFO;
-	/* Every classic data rate is supported; only an AL node repeats. */
-	buf[2] = (info->fl_interval_ms == 0 ? NIF0_LISTENING | NIF0_ROUTING : 0) | NIF0_SPEED_9K6 |
-		 NIF0_SPEED_40K | FIELD_PREP(NIF0_PROTOCOL_VERSION, NIF_PROTOCOL_VERSION);
-	buf[3] = NIF1_OPTIONAL | NIF1_BEAM | NIF1_SPECIFIC_DEVICE |
+	/* Every data rate of the channel configuration is supported; only an AL node repeats. */
+	buf[2] = (info->fl_interval_ms == 0 ? NIF0_LISTENING | NIF0_ROUTING : 0) |
+		 (ch3 ? 0 : NIF0_SPEED_9K6 | NIF0_SPEED_40K) |
+		 FIELD_PREP(NIF0_PROTOCOL_VERSION, NIF_PROTOCOL_VERSION);
+	buf[3] = NIF1_OPTIONAL | (ch3 ? 0 : NIF1_BEAM) | NIF1_SPECIFIC_DEVICE |
 		 (controller ? NIF1_CONTROLLER : NIF1_ROUTING_END_NODE);
 	if (info->fl_interval_ms == ZWAVE_MAC_FL_1000MS) {
 		buf[3] |= NIF1_SENSOR_1000MS;
@@ -303,7 +313,7 @@ uint8_t zwave_nwk_transmitter(const struct zwave_mac_frame *f)
 	struct zwave_nwk_ehdr e;
 	uint8_t passed;
 
-	if (f->routed && zwave_nwk_rhdr_decode(f->payload, f->payload_len, &r) >= 0) {
+	if (f->routed && zwave_nwk_rhdr_decode(f->payload, f->payload_len, f->ch3, &r) >= 0) {
 		if (!r.reply) {
 			return r.hops == 0 || r.hops > r.repeaters ? f->src
 								    : r.repeater[r.hops - 1];
