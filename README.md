@@ -40,7 +40,8 @@ Twister needs it in the environment instead: `ZEPHYR_EXTRA_MODULES=<path>/zwave 
 What the stack implements against the 2026A specification package and ITU-T G.9959. Status:
 **Yes** done, **Partial** done with the gaps listed, **No** not started, **N/A** does not
 apply. Hardware tests ran on two BRD4205B boards in the EU region, one of them running Silicon
-Labs' Serial API controller driven by zwave-js 15.34.1.
+Labs' Serial API controller driven by zwave-js 15.34.1, and for routes on a third board with
+Silicon Labs' end device demo.
 
 ### By specification
 
@@ -55,13 +56,14 @@ Labs' Serial API controller driven by zwave-js 15.34.1.
 | 5046 chapter 7 | Z-Wave Plus v2 device types | Partial | Binary Switch, always listening (`samples/zwave/light`) or battery powered (`samples/zwave/siren`), and Door Lock (`samples/zwave/door_lock`), with S2 Access Control or S0. Every command class Z-Wave Plus v2 requires is there, some in part. |
 | 5046 clauses 4.2.5 to 4.2.7 | Security | Partial | S2 version 2 and S0 for a joining node; see the security table. |
 | 5044, 5043 | SmartStart QR code, provisioning information | Partial | QR code version 1 with the ProductType and ProductID TLVs; none of the other 5043 types. |
-| 5023 | Host API (Serial API) | Partial | What zwave-js needs to start, add, use and remove nodes, their neighbours and return routes (`samples/zwave/serial_api`). No SUC/SIS, priority routes, SmartStart, NVM backup, RF region commands, Send Data abort or Tx Status Report. Tested on hardware with the door lock, routes in simulation only. |
+| 5023 | Host API (Serial API) | Partial | What zwave-js needs to start, add, use and remove nodes, their neighbours and return routes (`samples/zwave/serial_api`). No SUC/SIS, priority routes, SmartStart, NVM backup, RF region commands, Send Data abort or Tx Status Report. Tested on hardware with the door lock, and with the light over a route. |
 | 5032, 5037, 5042 | Registries | Yes | Lifeline commands, icon types and indicator IDs come from them. |
 
 ### Network layer (5006 chapter 4)
 
 The controller (`CONFIG_ZWAVE_NWK_CONTROLLER`) is tested in simulation, and on hardware for inclusion,
-exclusion and waking a sleeping node; routing is tested in simulation only.
+exclusion, waking a sleeping node, neighbour discovery, and routes with one repeater: over our light to
+Silicon Labs' node and back, and over that node to our light.
 
 | Feature | End node | Controller |
 |---------|----------|------------|
