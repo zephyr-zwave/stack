@@ -187,4 +187,21 @@ ZTEST(zwave_mpdu, test_multicast_mask)
 	zassert_equal(n, ARRAY_SIZE(members));
 }
 
+/** Reserved header types are dropped (5011 clauses 3.31 and 3.33). */
+ZTEST(zwave_mpdu, test_reserved_header_type)
+{
+	/* With 1 as the byte after Length, valid both as a DstNodeID and as a multicast control. */
+	uint8_t hdr[] = {0xc0, 0xff, 0xee, 0x01, 0x01, 0x00, 0x01, 0x0b, 0x01, 0x01};
+	struct zwave_mac_frame f;
+
+	for (uint8_t type = 0; type <= 0xf; type++) {
+		bool known = type == ZWAVE_MAC_HDR_SINGLECAST || type == ZWAVE_MAC_HDR_MULTICAST ||
+			     type == ZWAVE_MAC_HDR_ACK || type == ZWAVE_MAC_HDR_EXPLORE;
+
+		hdr[5] = type;
+		zassert_equal(zwave_mac_decode(hdr, sizeof(hdr), ZWAVE_RADIO_RATE_R2, &f),
+			      known ? 0 : -EBADMSG, "type %u", type);
+	}
+}
+
 ZTEST_SUITE(zwave_mpdu, NULL, NULL, NULL, NULL, NULL);

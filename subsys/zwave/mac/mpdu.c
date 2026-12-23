@@ -134,6 +134,17 @@ int zwave_mac_decode(const uint8_t *psdu, uint8_t len, enum zwave_radio_rate rat
 	frame->seq = FIELD_GET(FC1_SEQ, psdu[OFF_FC1]);
 	frame->rate = rate;
 
+	switch (frame->header_type) {
+	case ZWAVE_MAC_HDR_SINGLECAST:
+	case ZWAVE_MAC_HDR_MULTICAST:
+	case ZWAVE_MAC_HDR_ACK:
+	case ZWAVE_MAC_HDR_EXPLORE:
+		break;
+	default:
+		/* Reserved (G.9959 Table 8-14). */
+		return -EBADMSG;
+	}
+
 	if (frame->header_type == ZWAVE_MAC_HDR_MULTICAST) {
 		frame->mcast_mask_len = FIELD_GET(MCAST_CTRL_MASK_BYTES, psdu[OFF_DST]);
 		frame->mcast_offset =
