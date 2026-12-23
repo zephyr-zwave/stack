@@ -69,15 +69,17 @@ struct zwave_mac_frame {
 	uint8_t dst;
 	/** Header type, @ref zwave_mac_header_type or a value higher layers interpret. */
 	uint8_t header_type;
-	/** Routed subfield. */
+	/** The MPDU has the format of channel configuration 3 (G.9959 clause 8.1.3). */
+	bool ch3;
+	/** Routed subfield; in channel configuration 3 the routed header type. */
 	bool routed;
 	/** ACK Req subfield. */
 	bool ack_req;
 	/** Low power subfield. */
 	bool low_power;
-	/** Speed modified subfield. */
+	/** Speed modified subfield; not in channel configuration 3. */
 	bool speed_modified;
-	/** Beaming information subfield (G.9959 Table 8-14a). */
+	/** Beaming information subfield (G.9959 Tables 8-14a and 8-14b). */
 	uint8_t beam_info;
 	/** Sequence number. */
 	uint8_t seq;
@@ -105,7 +107,10 @@ struct zwave_mac_tx {
 	uint8_t dst;
 	/** Multicast bit mask of @ref ZWAVE_MAC_MCAST_MASK_SIZE bytes, or NULL for singlecast. */
 	const uint8_t *mcast_mask;
-	/** Sequence number, given by higher layers (G.9959 clause 8.1.3.3.7): 0x1..0xF. */
+	/**
+	 * Sequence number, given by higher layers (G.9959 clause 8.1.3.3.7): 0x1..0xF, or
+	 * any value in channel configuration 3.
+	 */
 	uint8_t seq;
 	/** Ask for an ACK; singlecast to a NodeID, 0 and 0xEF of joining nodes included. */
 	bool ack_req;
@@ -211,12 +216,12 @@ int zwave_mac_init(struct zwave_mac *mac, const struct device *radio, zwave_mac_
 		   void *user_data);
 
 /**
- * @brief Select the frequency plan; the MAC must be stopped.
+ * @brief Select another frequency plan than CONFIG_ZWAVE_MAC_REGION; the MAC must be stopped.
  *
  * @param mac The MAC.
  * @param region The plan.
  * @retval 0 Done.
- * @retval -ENOTSUP A plan with channel configuration 3 (JP, KR).
+ * @retval -ENOTSUP A plan with channel configuration 3 (JP, KR) on an FL node.
  * @retval -EBUSY Started.
  */
 int zwave_mac_set_region(struct zwave_mac *mac, enum zwave_radio_region region);
@@ -261,6 +266,7 @@ void zwave_mac_set_ack_any_home(struct zwave_mac *mac, bool on);
  *		      listening node.
  * @retval 0 Done.
  * @retval -EINVAL Another interval.
+ * @retval -ENOTSUP An FL node on a plan with channel configuration 3 (JP, KR).
  * @retval -EBUSY Started.
  */
 int zwave_mac_set_fl(struct zwave_mac *mac, uint16_t interval_ms);
@@ -328,7 +334,7 @@ void zwave_mac_silent_ack(struct zwave_mac *mac);
 void zwave_mac_ack(struct zwave_mac *mac, const struct zwave_mac_frame *frame);
 
 /**
- * @brief Encode an MPDU, without FCS, for channel configurations 1 and 2.
+ * @brief Encode an MPDU, without FCS, in the format its @c ch3 tells.
  *
  * The Length field counts the FCS the radio appends at @p rate.
  *
@@ -344,18 +350,19 @@ int zwave_mac_encode(const struct zwave_mac_frame *frame, enum zwave_radio_rate 
 		     size_t size);
 
 /**
- * @brief Decode an MPDU received without FCS, for channel configurations 1 and 2.
+ * @brief Decode an MPDU received without FCS.
  *
  * Applies the length checks of G.9959 clause 8.1.5.1.3.1.
  *
  * @param psdu The PSDU without FCS.
  * @param len Its length.
  * @param rate Data rate it came at.
+ * @param ch3 Whether the frequency plan has channel configuration 3.
  * @param frame Filled in; its pointers point into @p psdu.
  * @retval 0 Done.
  * @retval -EBADMSG Malformed or bad length.
  */
-int zwave_mac_decode(const uint8_t *psdu, uint8_t len, enum zwave_radio_rate rate,
+int zwave_mac_decode(const uint8_t *psdu, uint8_t len, enum zwave_radio_rate rate, bool ch3,
 		     struct zwave_mac_frame *frame);
 
 /**

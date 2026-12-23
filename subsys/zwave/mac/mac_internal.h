@@ -15,6 +15,18 @@
 #include <zephyr/drivers/zwave_radio.h>
 #include <zephyr/zwave/mac.h>
 
+/** Whether a frequency plan has channel configuration 3 (G.9959 Table 7-3). */
+static inline bool zwave_mac_region_ch3(enum zwave_radio_region region)
+{
+	return region == ZWAVE_RADIO_REGION_JP || region == ZWAVE_RADIO_REGION_KR;
+}
+
+/** Whether a MAC's frequency plan has channel configuration 3. */
+static inline bool zwave_mac_ch3(const struct zwave_mac *mac)
+{
+	return zwave_mac_region_ch3(mac->region);
+}
+
 /**
  * @brief Size of the FCS the radio appends at @p rate (G.9959 clauses 8.1.3.8, 8.1.3.9).
  *

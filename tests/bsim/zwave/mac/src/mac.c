@@ -110,6 +110,9 @@ struct logged {
 	int8_t rssi_dbm;
 };
 
+/** Whether radio C is on a plan with channel configuration 3. */
+static bool c_ch3;
+
 /** Frames seen by radio C, in order. */
 static struct logged c_log[MAX_LOG];
 /** Entries in @ref c_log. */
@@ -147,6 +150,7 @@ static void c_rx(const struct device *dev, const struct zwave_radio_rx_frame *rx
 		.src = NODE_NONE,
 		.dst = NODE_A,
 		.header_type = ZWAVE_MAC_HDR_ACK,
+		.ch3 = c_ch3,
 	};
 	uint8_t psdu[ZWAVE_RADIO_MAX_FRAME_SIZE];
 	int len;
@@ -154,7 +158,7 @@ static void c_rx(const struct device *dev, const struct zwave_radio_rx_frame *rx
 	ARG_UNUSED(dev);
 	ARG_UNUSED(user);
 
-	zassert_ok(zwave_mac_decode(rx->psdu, rx->len, rx->rate, &f));
+	zassert_ok(zwave_mac_decode(rx->psdu, rx->len, rx->rate, c_ch3, &f));
 	if (c_log_len < MAX_LOG) {
 		c_log[c_log_len++] = (struct logged){
 			.time_ms = k_uptime_get(), .f = f, .rssi_dbm = rx->rssi_dbm};
@@ -228,7 +232,9 @@ static void before(void *fixture)
 	zassert_ok(zwave_mac_set_address(&mac_b, HOME_ID, NODE_B));
 	zassert_ok(zwave_mac_start(&mac_a));
 	zassert_ok(zwave_mac_start(&mac_b));
+	zassert_ok(zwave_radio_set_region(radio_c, ZWAVE_RADIO_REGION_EU));
 	zassert_ok(zwave_radio_start(radio_c, c_rx, NULL));
+	c_ch3 = false;
 	k_work_init_delayable(&late_ack, late_ack_fn);
 	c_mode = C_SILENT;
 	c_log_len = 0;
@@ -251,6 +257,61 @@ ZTEST(zwave_mac, test_ack)
 	zassert_equal(c_log[1].f.dst, NODE_A);
 	zassert_equal(c_log[1].f.seq, SEQ);
 	zassert_false(c_log[1].f.ack_req);
+}
+
+/** G.9959 Table 7-3: ACKs on the three channels of configuration 3, whatever the number. */
+ZTEST(zwave_mac, test_ack_ch3)
+{
+	static const enum zwave_radio_region regions[] = {ZWAVE_RADIO_REGION_JP,
+							  ZWAVE_RADIO_REGION_KR};
+	static const uint8_t seqs[] = {0x00, 0x10, 0xFF};
+	static const uint8_t nop[] = {0x00};
+
+	c_ch3 = true;
+	ARRAY_FOR_EACH(regions, r) {
+		zassert_ok(zwave_mac_stop(&mac_a));
+		zassert_ok(zwave_mac_stop(&mac_b));
+		zassert_ok(zwave_radio_stop(radio_c));
+		zassert_ok(zwave_mac_set_region(&mac_a, regions[r]));
+		zassert_ok(zwave_mac_set_region(&mac_b, regions[r]));
+		zassert_ok(zwave_radio_set_region(radio_c, regions[r]));
+		zassert_ok(zwave_mac_start(&mac_a));
+		zassert_ok(zwave_mac_start(&mac_b));
+		zassert_ok(zwave_radio_start(radio_c, c_rx, NULL));
+
+		for (uint8_t ch = 0; ch < ZWAVE_RADIO_MAX_CHANNELS; ch++) {
+			const struct zwave_mac_tx tx = {
+				.dst = NODE_B,
+				.seq = seqs[ch],
+				.ack_req = true,
+				.channel = ch,
+				.rate = ZWAVE_RADIO_RATE_R3,
+				.payload = nop,
+				.payload_len = sizeof(nop),
+			};
+
+			b_rx_len = 0;
+			c_log_len = 0;
+			zassert_ok(zwave_mac_send(&mac_a, &tx), "region %zu channel %u", r, ch);
+			k_sleep(SETTLE);
+			zassert_equal(b_rx_len, 1);
+			zassert_true(b_rx[0].ch3);
+			zassert_equal(b_rx[0].seq, seqs[ch]);
+			zassert_equal(c_log_len, 2, "data and ACK, got %zu frames", c_log_len);
+			zassert_equal(c_log[1].f.header_type, ZWAVE_MAC_HDR_ACK);
+			zassert_equal(c_log[1].f.seq, seqs[ch]);
+		}
+	}
+
+	/* 0 is a number like any other here, not the one of a legacy node. */
+	b_rx_len = 0;
+	c_log_len = 0;
+	c_mode = C_ACK_SEQ0;
+	zassert_equal(zwave_mac_send(&mac_a, &(struct zwave_mac_tx){.dst = NODE_NONE,
+								    .seq = SEQ,
+								    .ack_req = true,
+								    .rate = ZWAVE_RADIO_RATE_R3}),
+		      -ETIMEDOUT, "sequence number 0 taken for %u", SEQ);
 }
 
 /** Result of @ref send_work_fn. */
@@ -461,7 +522,13 @@ ZTEST(zwave_mac, test_bad_requests)
 
 	zassert_ok(zwave_mac_stop(&mac_a));
 	zassert_equal(send_a((struct zwave_mac_tx){.dst = NODE_B}), -ENETDOWN);
+
+	/* No fragmented beams, so no FL node on a plan with channel configuration 3. */
+	zassert_ok(zwave_mac_set_fl(&mac_a, ZWAVE_MAC_FL_1000MS));
 	zassert_equal(zwave_mac_set_region(&mac_a, ZWAVE_RADIO_REGION_JP), -ENOTSUP);
+	zassert_ok(zwave_mac_set_fl(&mac_a, 0));
+	zassert_ok(zwave_mac_set_region(&mac_a, ZWAVE_RADIO_REGION_JP));
+	zassert_equal(zwave_mac_set_fl(&mac_a, ZWAVE_MAC_FL_1000MS), -ENOTSUP);
 }
 
 /** 5006 Figure 4.21: a node with NodeID 0 acknowledges a frame to NodeID 0, also promiscuous. */

@@ -11,6 +11,50 @@ config ZWAVE_MAC
 
 if ZWAVE_MAC
 
+choice ZWAVE_MAC_REGION
+	prompt "Frequency plan"
+	default ZWAVE_MAC_REGION_EU
+	help
+	  The frequency plan a MAC starts with (Z-Wave Alliance document
+	  5005, Table 3.1). Transmit only on the plan of the country the
+	  device is in.
+
+config ZWAVE_MAC_REGION_ANZ
+	bool "Australia and New Zealand"
+
+config ZWAVE_MAC_REGION_CN
+	bool "China"
+
+config ZWAVE_MAC_REGION_EU
+	bool "Europe"
+
+config ZWAVE_MAC_REGION_HK
+	bool "Hong Kong"
+
+config ZWAVE_MAC_REGION_IL
+	bool "Israel"
+
+config ZWAVE_MAC_REGION_IN
+	bool "India"
+
+config ZWAVE_MAC_REGION_JP
+	bool "Japan"
+	help
+	  Without support for frequently listening (FL) nodes.
+
+config ZWAVE_MAC_REGION_KR
+	bool "Korea"
+	help
+	  Without support for frequently listening (FL) nodes.
+
+config ZWAVE_MAC_REGION_RU
+	bool "Russia"
+
+config ZWAVE_MAC_REGION_US
+	bool "United States"
+
+endchoice
+
 config ZWAVE_MAC_ACK_WAIT_MARGIN_US
 	int "Extra time to wait for an ACK, in microseconds"
 	default 10000

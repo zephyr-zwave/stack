@@ -4,7 +4,7 @@
 
 /**
  * @file
- * @brief Z-Wave MPDU encoding and decoding, channel configurations 1 and 2 (G.9959 8.1.3).
+ * @brief Z-Wave MPDU encoding and decoding (G.9959 clause 8.1.3).
  */
 
 #include <errno.h>
@@ -29,6 +29,10 @@
 #define OFF_DST        8
 /** Offset of the multicast bit mask (G.9959 Figure 8-14). */
 #define OFF_MCAST_MASK 9
+/** Channel configuration 3: offset of the sequence number (G.9959 Figure 8-6)... */
+#define OFF_CH3_SEQ    8
+/** ...which moves everything after the Length field by one byte. */
+#define CH3_SEQ_SIZE   1
 
 /** Frame control byte 0: Routed. */
 #define FC0_ROUTED         BIT(7)
@@ -44,6 +48,15 @@
 #define FC1_BEAM_INFO      GENMASK(6, 5)
 /** Frame control byte 1: Sequence number. */
 #define FC1_SEQ            GENMASK(3, 0)
+
+/** Channel configuration 3, frame control byte 0: ACK Req (G.9959 Figure 8-12). */
+#define CH3_FC0_ACK_REQ     BIT(7)
+/** Channel configuration 3, frame control byte 0: Low power. */
+#define CH3_FC0_LOW_POWER   BIT(6)
+/** Channel configuration 3, frame control byte 1: Beaming information. */
+#define CH3_FC1_BEAM_INFO   GENMASK(6, 4)
+/** Channel configuration 3: header type of a routed singlecast MPDU (5006 Table 4.3). */
+#define CH3_HDR_TYPE_ROUTED 0x8
 
 /** Multicast control: Address offset code (G.9959 Figure 8-14). */
 #define MCAST_CTRL_OFFSET     GENMASK(7, 5)
@@ -84,7 +97,9 @@ int zwave_mac_encode(const struct zwave_mac_frame *frame, enum zwave_radio_rate 
 		     size_t size)
 {
 	bool multicast = frame->mcast_mask != NULL;
-	size_t mhr = multicast ? OFF_MCAST_MASK + ZWAVE_MAC_MCAST_MASK_SIZE : MHR_LEN_SINGLECAST;
+	size_t shift = frame->ch3 ? CH3_SEQ_SIZE : 0;
+	size_t mhr = shift + (multicast ? OFF_MCAST_MASK + ZWAVE_MAC_MCAST_MASK_SIZE
+					: MHR_LEN_SINGLECAST);
 	size_t len = mhr + frame->payload_len;
 
 	if (frame->payload_len > zwave_mac_max_msdu(rate, multicast) || len > size) {
@@ -93,31 +108,43 @@ int zwave_mac_encode(const struct zwave_mac_frame *frame, enum zwave_radio_rate 
 
 	sys_put_be32(frame->home_id, &buf[OFF_HOME_ID]);
 	buf[OFF_SRC] = frame->src;
-	buf[OFF_FC0] = (frame->routed ? FC0_ROUTED : 0) | (frame->ack_req ? FC0_ACK_REQ : 0) |
-		       (frame->low_power ? FC0_LOW_POWER : 0) |
-		       (frame->speed_modified ? FC0_SPEED_MODIFIED : 0) |
-		       FIELD_PREP(FC0_HDR_TYPE, frame->header_type);
-	buf[OFF_FC1] =
-		FIELD_PREP(FC1_BEAM_INFO, frame->beam_info) | FIELD_PREP(FC1_SEQ, frame->seq);
+	if (frame->ch3) {
+		buf[OFF_FC0] = (frame->ack_req ? CH3_FC0_ACK_REQ : 0) |
+			       (frame->low_power ? CH3_FC0_LOW_POWER : 0) |
+			       FIELD_PREP(FC0_HDR_TYPE, frame->routed ? CH3_HDR_TYPE_ROUTED
+								      : frame->header_type);
+		buf[OFF_FC1] = FIELD_PREP(CH3_FC1_BEAM_INFO, frame->beam_info);
+		buf[OFF_CH3_SEQ] = frame->seq;
+	} else {
+		buf[OFF_FC0] = (frame->routed ? FC0_ROUTED : 0) |
+			       (frame->ack_req ? FC0_ACK_REQ : 0) |
+			       (frame->low_power ? FC0_LOW_POWER : 0) |
+			       (frame->speed_modified ? FC0_SPEED_MODIFIED : 0) |
+			       FIELD_PREP(FC0_HDR_TYPE, frame->header_type);
+		buf[OFF_FC1] = FIELD_PREP(FC1_BEAM_INFO, frame->beam_info) |
+			       FIELD_PREP(FC1_SEQ, frame->seq);
+	}
 	buf[OFF_LEN] = len + zwave_mac_fcs_size(rate);
 	if (multicast) {
 		/* A sender uses offset 0 and all 29 mask bytes (G.9959 clause 8.1.3.6.1). */
-		buf[OFF_DST] = FIELD_PREP(MCAST_CTRL_MASK_BYTES, ZWAVE_MAC_MCAST_MASK_SIZE);
-		memcpy(&buf[OFF_MCAST_MASK], frame->mcast_mask, ZWAVE_MAC_MCAST_MASK_SIZE);
+		buf[shift + OFF_DST] =
+			FIELD_PREP(MCAST_CTRL_MASK_BYTES, ZWAVE_MAC_MCAST_MASK_SIZE);
+		memcpy(&buf[shift + OFF_MCAST_MASK], frame->mcast_mask, ZWAVE_MAC_MCAST_MASK_SIZE);
 	} else {
-		buf[OFF_DST] = frame->dst;
+		buf[shift + OFF_DST] = frame->dst;
 	}
 	memcpy(&buf[mhr], frame->payload, frame->payload_len);
 
 	return len;
 }
 
-int zwave_mac_decode(const uint8_t *psdu, uint8_t len, enum zwave_radio_rate rate,
+int zwave_mac_decode(const uint8_t *psdu, uint8_t len, enum zwave_radio_rate rate, bool ch3,
 		     struct zwave_mac_frame *frame)
 {
-	size_t mhr = MHR_LEN_SINGLECAST;
+	size_t shift = ch3 ? CH3_SEQ_SIZE : 0;
+	size_t mhr = shift + MHR_LEN_SINGLECAST;
 
-	if (len < MHR_LEN_SINGLECAST || psdu[OFF_LEN] < MIN_LENGTH_FIELD ||
+	if (len < mhr || psdu[OFF_LEN] < MIN_LENGTH_FIELD ||
 	    psdu[OFF_LEN] != len + zwave_mac_fcs_size(rate)) {
 		return -EBADMSG;
 	}
@@ -125,13 +152,25 @@ int zwave_mac_decode(const uint8_t *psdu, uint8_t len, enum zwave_radio_rate rat
 	memset(frame, 0, sizeof(*frame));
 	frame->home_id = sys_get_be32(&psdu[OFF_HOME_ID]);
 	frame->src = psdu[OFF_SRC];
-	frame->routed = (psdu[OFF_FC0] & FC0_ROUTED) != 0;
-	frame->ack_req = (psdu[OFF_FC0] & FC0_ACK_REQ) != 0;
-	frame->low_power = (psdu[OFF_FC0] & FC0_LOW_POWER) != 0;
-	frame->speed_modified = (psdu[OFF_FC0] & FC0_SPEED_MODIFIED) != 0;
 	frame->header_type = FIELD_GET(FC0_HDR_TYPE, psdu[OFF_FC0]);
-	frame->beam_info = FIELD_GET(FC1_BEAM_INFO, psdu[OFF_FC1]);
-	frame->seq = FIELD_GET(FC1_SEQ, psdu[OFF_FC1]);
+	if (ch3) {
+		frame->routed = frame->header_type == CH3_HDR_TYPE_ROUTED;
+		if (frame->routed) {
+			frame->header_type = ZWAVE_MAC_HDR_SINGLECAST;
+		}
+		frame->ack_req = (psdu[OFF_FC0] & CH3_FC0_ACK_REQ) != 0;
+		frame->low_power = (psdu[OFF_FC0] & CH3_FC0_LOW_POWER) != 0;
+		frame->beam_info = FIELD_GET(CH3_FC1_BEAM_INFO, psdu[OFF_FC1]);
+		frame->seq = psdu[OFF_CH3_SEQ];
+	} else {
+		frame->routed = (psdu[OFF_FC0] & FC0_ROUTED) != 0;
+		frame->ack_req = (psdu[OFF_FC0] & FC0_ACK_REQ) != 0;
+		frame->low_power = (psdu[OFF_FC0] & FC0_LOW_POWER) != 0;
+		frame->speed_modified = (psdu[OFF_FC0] & FC0_SPEED_MODIFIED) != 0;
+		frame->beam_info = FIELD_GET(FC1_BEAM_INFO, psdu[OFF_FC1]);
+		frame->seq = FIELD_GET(FC1_SEQ, psdu[OFF_FC1]);
+	}
+	frame->ch3 = ch3;
 	frame->rate = rate;
 
 	switch (frame->header_type) {
@@ -146,17 +185,17 @@ int zwave_mac_decode(const uint8_t *psdu, uint8_t len, enum zwave_radio_rate rat
 	}
 
 	if (frame->header_type == ZWAVE_MAC_HDR_MULTICAST) {
-		frame->mcast_mask_len = FIELD_GET(MCAST_CTRL_MASK_BYTES, psdu[OFF_DST]);
+		frame->mcast_mask_len = FIELD_GET(MCAST_CTRL_MASK_BYTES, psdu[shift + OFF_DST]);
 		frame->mcast_offset =
-			FIELD_GET(MCAST_CTRL_OFFSET, psdu[OFF_DST]) * MCAST_OFFSET_STEP;
-		mhr = OFF_MCAST_MASK + frame->mcast_mask_len;
+			FIELD_GET(MCAST_CTRL_OFFSET, psdu[shift + OFF_DST]) * MCAST_OFFSET_STEP;
+		mhr = shift + OFF_MCAST_MASK + frame->mcast_mask_len;
 		if (frame->mcast_mask_len == 0 ||
 		    frame->mcast_mask_len > ZWAVE_MAC_MCAST_MASK_SIZE || len < mhr) {
 			return -EBADMSG;
 		}
-		frame->mcast_mask = &psdu[OFF_MCAST_MASK];
+		frame->mcast_mask = &psdu[shift + OFF_MCAST_MASK];
 	} else {
-		frame->dst = psdu[OFF_DST];
+		frame->dst = psdu[shift + OFF_DST];
 	}
 
 	frame->payload = &psdu[mhr];

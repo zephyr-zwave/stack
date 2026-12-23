@@ -36,12 +36,25 @@ LOG_MODULE_REGISTER(zwave_mac, CONFIG_ZWAVE_MAC_LOG_LEVEL);
 /** macCCARetryDuration default, in ms (G.9959 Table 8-20). */
 #define CCA_RETRY_DURATION_MS 1100
 
-/** Sequence numbers a sender uses: 0x1..0xF (G.9959 clause 8.1.3.3.7). */
+/** Sequence numbers in channel configurations 1 and 2: 0x1..0xF (G.9959 clause 8.1.3.3.7). */
 #define SEQ_MIN        0x1
-/** Highest sequence number a sender uses. */
+/** Highest sequence number in channel configurations 1 and 2; 3 has a whole octet. */
 #define SEQ_MAX        0xF
 /** Sequence number a legacy node may put in any ACK (G.9959 clause 8.1.3.3.7). */
 #define SEQ_LEGACY_ACK 0x0
+
+/** The frequency plan until @ref zwave_mac_set_region. */
+#define DEFAULT_REGION                                                                             \
+	(IS_ENABLED(CONFIG_ZWAVE_MAC_REGION_ANZ) ? ZWAVE_RADIO_REGION_ANZ :                        \
+	(IS_ENABLED(CONFIG_ZWAVE_MAC_REGION_CN) ? ZWAVE_RADIO_REGION_CN :                          \
+	(IS_ENABLED(CONFIG_ZWAVE_MAC_REGION_HK) ? ZWAVE_RADIO_REGION_HK :                          \
+	(IS_ENABLED(CONFIG_ZWAVE_MAC_REGION_IL) ? ZWAVE_RADIO_REGION_IL :                          \
+	(IS_ENABLED(CONFIG_ZWAVE_MAC_REGION_IN) ? ZWAVE_RADIO_REGION_IN :                          \
+	(IS_ENABLED(CONFIG_ZWAVE_MAC_REGION_JP) ? ZWAVE_RADIO_REGION_JP :                          \
+	(IS_ENABLED(CONFIG_ZWAVE_MAC_REGION_KR) ? ZWAVE_RADIO_REGION_KR :                          \
+	(IS_ENABLED(CONFIG_ZWAVE_MAC_REGION_RU) ? ZWAVE_RADIO_REGION_RU :                          \
+	(IS_ENABLED(CONFIG_ZWAVE_MAC_REGION_US) ? ZWAVE_RADIO_REGION_US :                          \
+	 ZWAVE_RADIO_REGION_EU)))))))))
 
 /** NOP Power, which the MAC looks for to choose the power of the ACK: command class... */
 #define PROTOCOL_CC       0x01
@@ -87,6 +100,9 @@ static const uint16_t ack_bits[ZWAVE_RADIO_RATE_COUNT] = {
 	[ZWAVE_RADIO_RATE_R3] = 416,
 };
 
+/** aMacTransferAckTimeTX for channel configuration 3, in bits (G.9959 Table 8-19). */
+#define CH3_ACK_BITS 296
+
 /** Bit rate of each data rate, in bit/s (G.9959 Table 7-2). */
 static const uint32_t bit_rates[ZWAVE_RADIO_RATE_COUNT] = {
 	[ZWAVE_RADIO_RATE_R1] = 9600,
@@ -98,12 +114,15 @@ static const uint32_t bit_rates[ZWAVE_RADIO_RATE_COUNT] = {
  * @brief How long to wait for an ACK: aMacMinAckWaitDuration (G.9959 Table 8-18) plus the
  *	  margin for the peer's software ACK path.
  *
+ * @param mac The MAC.
  * @param rate Data rate of the MPDU.
  * @return Wait time.
  */
-static k_timeout_t ack_wait(enum zwave_radio_rate rate)
+static k_timeout_t ack_wait(const struct zwave_mac *mac, enum zwave_radio_rate rate)
 {
-	return K_USEC(TURNAROUND_US + (uint32_t)ack_bits[rate] * USEC_PER_SEC / bit_rates[rate] +
+	const uint32_t bits = zwave_mac_ch3(mac) ? CH3_ACK_BITS : ack_bits[rate];
+
+	return K_USEC(TURNAROUND_US + bits * USEC_PER_SEC / bit_rates[rate] +
 		      CONFIG_ZWAVE_MAC_ACK_WAIT_MARGIN_US);
 }
 
@@ -221,6 +240,7 @@ static uint8_t ack_damping(const struct zwave_mac_frame *rx)
 static void send_ack(struct zwave_mac *mac, const struct zwave_mac_frame *rx)
 {
 	const struct zwave_mac_frame ack = {
+		.ch3 = rx->ch3,
 		.home_id = mac->home_id,
 		.src = mac->node_id,
 		/* A routed frame came from a repeater, which is the one that waits. */
@@ -252,7 +272,7 @@ static bool ack_matches(struct zwave_mac *mac, const struct zwave_mac_frame *f)
 {
 	return (f->home_id == mac->ack_home_id[0] || f->home_id == mac->ack_home_id[1]) &&
 	       f->src == mac->ack_src && f->dst == mac->ack_dst &&
-	       (f->seq == mac->ack_seq || f->seq == SEQ_LEGACY_ACK);
+	       (f->seq == mac->ack_seq || (f->seq == SEQ_LEGACY_ACK && !f->ch3));
 }
 
 void zwave_mac_ack(struct zwave_mac *mac, const struct zwave_mac_frame *frame)
@@ -277,7 +297,7 @@ static void radio_rx(const struct device *dev, const struct zwave_radio_rx_frame
 
 	ARG_UNUSED(dev);
 
-	if (zwave_mac_decode(rx->psdu, rx->len, rx->rate, &f) != 0) {
+	if (zwave_mac_decode(rx->psdu, rx->len, rx->rate, zwave_mac_ch3(mac), &f) != 0) {
 		return;
 	}
 	f.channel = rx->channel;
@@ -413,7 +433,7 @@ int zwave_mac_init(struct zwave_mac *mac, const struct device *radio, zwave_mac_
 		.radio = radio,
 		.cb = cb,
 		.user_data = user_data,
-		.region = ZWAVE_RADIO_REGION_EU,
+		.region = DEFAULT_REGION,
 		/* Unknown until the first transmission sets it. */
 		.tx_power_dbm = INT8_MIN,
 	};
@@ -428,12 +448,11 @@ int zwave_mac_set_region(struct zwave_mac *mac, enum zwave_radio_region region)
 {
 	int ret;
 
-	/* shortcut: channel configuration 3 has its own MPDU format; add it with JP/KR support. */
-	if (region == ZWAVE_RADIO_REGION_JP || region == ZWAVE_RADIO_REGION_KR) {
-		return -ENOTSUP;
-	}
 	if (mac->started) {
 		return -EBUSY;
+	}
+	if (mac->fl_interval_ms != 0 && zwave_mac_region_ch3(region)) {
+		return -ENOTSUP;
 	}
 
 	ret = zwave_radio_set_region(mac->radio, region);
@@ -473,6 +492,13 @@ int zwave_mac_set_fl(struct zwave_mac *mac, uint16_t interval_ms)
 	}
 	if (mac->started) {
 		return -EBUSY;
+	}
+	/*
+	 * shortcut: no fragmented beam (G.9959 clause 8.1.3.14), so no FL nodes in channel
+	 * configuration 3; needed for battery devices in JP and KR.
+	 */
+	if (interval_ms != 0 && zwave_mac_ch3(mac)) {
+		return -ENOTSUP;
 	}
 	mac->fl_interval_ms = interval_ms;
 
@@ -558,6 +584,7 @@ static int tx_with_cca(struct zwave_mac *mac, const struct zwave_mac_tx *tx, con
 int zwave_mac_send(struct zwave_mac *mac, const struct zwave_mac_tx *tx)
 {
 	const struct zwave_mac_frame f = {
+		.ch3 = zwave_mac_ch3(mac),
 		.home_id = tx->home_id != 0 ? tx->home_id : mac->home_id,
 		.src = tx->keep_src ? tx->src : mac->node_id,
 		.dst = tx->dst,
@@ -591,7 +618,8 @@ int zwave_mac_send(struct zwave_mac *mac, const struct zwave_mac_tx *tx)
 	if (!mac->started) {
 		return -ENETDOWN;
 	}
-	if (tx->seq < SEQ_MIN || tx->seq > SEQ_MAX || tx->rate >= ZWAVE_RADIO_RATE_COUNT ||
+	if ((!f.ch3 && (tx->seq < SEQ_MIN || tx->seq > SEQ_MAX)) ||
+	    tx->rate >= ZWAVE_RADIO_RATE_COUNT ||
 	    (wait_ack && !to_node) ||
 	    (tx->mcast_mask == NULL && !to_node && tx->dst != ZWAVE_NODE_ID_BROADCAST)) {
 		return -EINVAL;
@@ -612,7 +640,7 @@ int zwave_mac_send(struct zwave_mac *mac, const struct zwave_mac_tx *tx)
 			goto out;
 		}
 	}
-	wait = tx->ack_req ? ack_wait(tx->rate) : silent_ack_wait(tx->rate, len);
+	wait = tx->ack_req ? ack_wait(mac, tx->rate) : silent_ack_wait(tx->rate, len);
 	if (wait_ack) {
 		mac->ack_src = tx->ack_req ? tx->dst : tx->next_hop;
 		/* Also when it repeats another node's frame. */
