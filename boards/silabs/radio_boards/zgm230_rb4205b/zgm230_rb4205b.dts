@@ -126,25 +126,28 @@
 		#address-cells = <1>;
 		#size-cells = <1>;
 
-		/* Reserve 48 kB for the bootloader */
+		/* Reserve 24 kB for the bootloader: it needs link-time optimization to fit */
 		boot_partition: partition@0 {
 			compatible = "zephyr,mapped-partition";
-			reg = <0x0 DT_SIZE_K(48)>;
+			reg = <0x0 DT_SIZE_K(24)>;
 			label = "mcuboot";
 			read-only;
 		};
 
-		/* Reserve 216 kB for the application in slot 0 */
-		slot0_partition: partition@c000 {
+		/* Reserve 224 kB for the application in slot 0 */
+		slot0_partition: partition@6000 {
 			compatible = "zephyr,mapped-partition";
-			reg = <0x0000c000 DT_SIZE_K(216)>;
+			reg = <0x00006000 DT_SIZE_K(224)>;
 			label = "image-0";
 		};
 
-		/* Reserve 216 kB for the application in slot 1 */
-		slot1_partition: partition@42000 {
+		/*
+		 * Reserve 232 kB for the application in slot 1: MCUboot's swap using offset needs
+		 * one 8 kB page more than in slot 0
+		 */
+		slot1_partition: partition@3e000 {
 			compatible = "zephyr,mapped-partition";
-			reg = <0x00042000 DT_SIZE_K(216)>;
+			reg = <0x0003e000 DT_SIZE_K(232)>;
 			label = "image-1";
 		};
 

@@ -140,6 +140,11 @@ The release is the reference for size, in bytes on `zgm230_rb4205b`, without the
 | Door lock | 157,104 | 38,560 | 200,652 | 45,448 |
 | Serial API controller | 126,688 | 38,138 | 140,548 | 41,850 |
 
+With MCUboot an application can have up to 221,034 bytes. The bootloader has 24 kB of the flash and
+uses 23,952 bytes, thanks to link-time optimization and the options in the samples'
+`sysbuild/mcuboot.conf`: a sample that adds MCUboot needs these too. MCUboot and the partitions
+cannot be changed by a firmware update over Z-Wave, only by programming the chip.
+
 ### Command classes (5046, versions from the `zwave_5030_1.xml` registry)
 
 "Spec" is the latest version defined, "Supported" the version the stack implements.
