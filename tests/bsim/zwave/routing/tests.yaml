@@ -16,3 +16,12 @@ tests:
       bsim_exe_name: tests_bsim_zwave_routing_prj_conf
       tests_scripts:
         - tests_scripts/routing.sh
+  # The same with a fragmented beam and channel configuration 3
+  bsim.zwave.routing.jp:
+    extra_configs:
+      - CONFIG_ZWAVE_MAC_REGION_JP=y
+    harness_config:
+      fixture: bsim_multi_test
+      bsim_exe_name: tests_bsim_zwave_routing_jp
+      tests_scripts:
+        - tests_scripts/routing_jp.sh

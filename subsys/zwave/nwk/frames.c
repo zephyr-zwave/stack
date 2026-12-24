@@ -191,7 +191,7 @@ int zwave_nwk_nif_encode(const struct zwave_nwk_node_info *info, bool ch3, uint8
 	buf[2] = (info->fl_interval_ms == 0 ? NIF0_LISTENING | NIF0_ROUTING : 0) |
 		 (ch3 ? 0 : NIF0_SPEED_9K6 | NIF0_SPEED_40K) |
 		 FIELD_PREP(NIF0_PROTOCOL_VERSION, NIF_PROTOCOL_VERSION);
-	buf[3] = NIF1_OPTIONAL | (ch3 ? 0 : NIF1_BEAM) | NIF1_SPECIFIC_DEVICE |
+	buf[3] = NIF1_OPTIONAL | NIF1_BEAM | NIF1_SPECIFIC_DEVICE |
 		 (controller ? NIF1_CONTROLLER : NIF1_ROUTING_END_NODE);
 	if (info->fl_interval_ms == ZWAVE_MAC_FL_1000MS) {
 		buf[3] |= NIF1_SENSOR_1000MS;

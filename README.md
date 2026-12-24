@@ -47,8 +47,8 @@ Silicon Labs' end device demo.
 
 | Specification | Area | Status | Notes |
 |---------------|------|--------|-------|
-| ITU-T G.9959 clause 7, 5005, 5013 | PHY and frequency plans | Partial | Radio driver API and EFR32 (RAIL) driver, which also runs in simulation, on models of RAIL; R1, R2 and R3; all 10 frequency plans pass frames in simulation. On hardware EU, IN and RU are tested over the air; for the other seven only selecting the plan and starting the receiver. The 5013 test cases need RF equipment and were not run. |
-| ITU-T G.9959 clause 8, 5004, 5011 | MAC | Partial | Singlecast, multicast, broadcast, ACK, retransmission, LBT and random backoff, HomeID filtering, Explore MPDUs, channel configurations 1, 2 and 3 (3, for JP and KR, in simulation only); `CONFIG_ZWAVE_MAC_REGION_*` chooses the plan. Beams, 1000 ms and 250 ms: receiving (FLiRS nodes), and sending (1000 ms on hardware, 250 ms in simulation only). Missing: fragmented beams in channel configuration 3, so no FLiRS nodes in JP and KR, and the listen before talk rules of those countries. A busy channel is tested in simulation; in channel configuration 3 a frame then takes another channel. The 5011 test cases were checked against the code by reading; sim tests follow them. |
+| ITU-T G.9959 clause 7, 5005, 5013 | PHY and frequency plans | Partial | Radio driver API and EFR32 (RAIL) driver, which also runs in simulation, on models of RAIL; R1, R2 and R3; all 10 frequency plans pass frames in simulation. On hardware EU, IN, RU and JP are tested over the air; for the other six only selecting the plan and starting the receiver. The 5013 test cases need RF equipment and were not run. |
+| ITU-T G.9959 clause 8, 5004, 5011 | MAC | Partial | Singlecast, multicast, broadcast, ACK, retransmission, LBT and random backoff, HomeID filtering, Explore MPDUs, channel configurations 1, 2 and 3 (3, for JP and KR: JP on hardware, KR in simulation only); `CONFIG_ZWAVE_MAC_REGION_*` chooses the plan. Beams, 1000 ms and 250 ms: receiving (FLiRS nodes), and sending (1000 ms on hardware, 250 ms in simulation only); fragmented beams in channel configuration 3, both ways (JP on hardware). Missing: the listen before talk rules of JP and KR. A busy channel is tested in simulation; in channel configuration 3 a frame then takes another channel. The 5011 test cases were checked against the code by reading; sim tests follow them. |
 | ITU-T G.9959 clause 10 | SAR (Transport Service) | Yes | As the Transport Service Command Class, below. |
 | 5006 chapter 4, 5012 | Classic network layer | Partial | End nodes, and a controller that adds nodes and routes to them; see the network layer table. The 5012 test cases were checked against the code by reading, not run as such. |
 | 5006 chapter 6, 5009, 5007, 5008, 5010 | Z-Wave Long Range | No | |
@@ -323,7 +323,8 @@ BabbleSim side channel (`tests/bsim/zwave/common`). `tests_scripts` has the scri
 the devices and the phy.
 
 In `routing` the controller loses direct range to a sleeping (FLiRS) node, as the channel's
-attenuation changes, and reaches it through a light, which sends the beam.
+attenuation changes, and reaches it through a light, which sends the beam. It runs on the EU plan
+and on the Japanese one, where the beam is fragmented.
 
 In `serial_api` the controller has a host outside the simulation: a script that checks single
 frames, and zwave-js, which adds the light with S2, switches it and removes it. An extra device

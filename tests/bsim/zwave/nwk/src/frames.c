@@ -131,12 +131,10 @@ ZTEST(zwave_nwk_frames, test_nif)
 	zassert_equal(zwave_nwk_nif_encode(&info, false, buf, sizeof(buf)), sizeof(expected));
 	zassert_mem_equal(buf, expected, sizeof(expected));
 
-	/* Channel configuration 3 has 100 kbit/s only, and there are no beams yet. */
+	/* Channel configuration 3 has 100 kbit/s only. */
 	expected[2] = 0xc3;
-	expected[3] = 0x8c;
 	zassert_equal(zwave_nwk_nif_encode(&info, true, buf, sizeof(buf)), sizeof(expected));
 	zassert_mem_equal(buf, expected, sizeof(expected));
-	expected[3] = 0x9c;
 
 	/* An FL node neither listens nor repeats, and says how often it wakes up. */
 	fl.fl_interval_ms = ZWAVE_MAC_FL_1000MS;

@@ -39,13 +39,9 @@ config ZWAVE_MAC_REGION_IN
 
 config ZWAVE_MAC_REGION_JP
 	bool "Japan"
-	help
-	  Without support for frequently listening (FL) nodes.
 
 config ZWAVE_MAC_REGION_KR
 	bool "Korea"
-	help
-	  Without support for frequently listening (FL) nodes.
 
 config ZWAVE_MAC_REGION_RU
 	bool "Russia"

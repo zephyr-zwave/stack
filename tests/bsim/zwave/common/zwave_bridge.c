@@ -108,7 +108,7 @@ static int bridge_handle(const struct bridge_msg *msg, struct zwave_radio_beam *
 	case BRIDGE_RECEIVE_BEAM:
 		return zwave_radio_receive_beam(radio, msg->arg, beam);
 	case BRIDGE_BEAM:
-		return zwave_radio_tx_beam(radio, &msg->beam, msg->arg);
+		return zwave_radio_tx_beam(radio, msg->channel, &msg->beam, msg->arg);
 	default:
 		return -ENOTSUP;
 	}

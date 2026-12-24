@@ -755,13 +755,19 @@ ZTEST(zwave_nwk, test_ch3)
 	zassert_true(reply.r_ack && reply.reply);
 	check_routed_rssi(&reply);
 
-	/* No fragmented beam yet: the repeater says so rather than send without. */
+	/* The repeater sends the whole beam to a node that does not answer it, then the frame. */
 	h.dst_wake_up = ZWAVE_NWK_DST_WAKE_UP_FRAGMENTED;
-	ctl_log_len = 0;
 	ctl_send_routed(NODE_C, &h, basic_set, sizeof(basic_set));
 	k_sleep(SETTLE);
-	zassert_equal(app_c_count, 1);
-	l = ctl_find_routed(NODE_C);
+	zassert_equal(app_c_count, 1, "no beam before the frame");
+	k_msleep(ZWAVE_MAC_FRAGMENTED_BEAM_MS);
+	zassert_equal(app_c_count, 2);
+
+	/* And a Routed Error if that one does not take it either. */
+	ctl_log_len = 0;
+	ctl_send_routed(NODE_NONE, &h, basic_set, sizeof(basic_set));
+	k_msleep(ZWAVE_MAC_FRAGMENTED_BEAM_MS + MSEC_PER_SEC);
+	l = ctl_find_routed(NODE_NONE);
 	zassert_not_null(l, "no Routed Error");
 	zassert_true(zwave_nwk_rhdr_decode(l->f.payload, l->f.payload_len, true, &reply) > 0);
 	zassert_true(reply.r_err);
@@ -1411,7 +1417,7 @@ ZTEST(zwave_nwk, test_fl_node)
 	k_msleep(FL_AWAKE_MS);
 	zassert_false(b_answers(), "awake");
 	zassert_ok(zwave_radio_tx_beam(
-		radio_c,
+		radio_c, 0,
 		&(struct zwave_radio_beam){.node_id = NODE_B, .home_id_hash = HOME_ID_HASH},
 		BEAM_LONG_MS));
 	zassert_true(b_answers());

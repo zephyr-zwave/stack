@@ -52,20 +52,24 @@ LOG_MODULE_REGISTER(zwave_radio_efr32, CONFIG_ZWAVE_RADIO_LOG_LEVEL);
 /** Longest a frame can take to be sent before it is deemed lost, in ms. */
 #define TX_TIMEOUT_MS 200
 
-/** Beam tag, first byte of a beam fragment (G.9959 clause 8.1.3.10). */
+/** Beam tag, first byte of a beam frame (G.9959 clause 8.1.3.10). */
 #define BEAM_TAG 0x55
 
-/** Bytes of a beam fragment after its start of frame: tag, NodeID and HomeID hash. */
-#define BEAM_FRAGMENT_LEN 3
+/** Bytes of a beam frame after its start of frame: tag, NodeID and HomeID hash. */
+#define BEAM_FRAME_LEN 3
 
-/** Preamble of a beam fragment, in bits: 20 bytes. */
-#define BEAM_PREAMBLE_BITS 160
+/** Preamble of a beam frame at R2, in bits: 20 bytes (G.9959 Table 7-10)... */
+#define BEAM_PREAMBLE_BITS_R2 160
+/** ...and at R3: 8 bytes. */
+#define BEAM_PREAMBLE_BITS_R3 64
 
 /**
- * Time of a beam fragment at R2, in µs: 4800 of preamble, start of frame and 3 bytes, and the
- * gap RAIL leaves between them (measured: 229 fragments in 1166 ms).
+ * Time of a beam frame at R2, in µs: 4800 of preamble, start of frame and 3 bytes, and the
+ * gap RAIL leaves between them (measured: 229 frames in 1166 ms)...
  */
-#define BEAM_FRAGMENT_US 5090
+#define BEAM_FRAME_US_R2 5090
+/** ...and at R3: 960 and the gap (measured: 8 frames more take 9.1 ms more). */
+#define BEAM_FRAME_US_R3 1140
 
 /** Longest a beam check can take before it is deemed failed. */
 #define BEAM_TIMEOUT K_MSEC(200)
@@ -520,46 +524,51 @@ static int efr32_receive_beam(const struct device *dev, uint8_t node_id,
 }
 
 /** @copydoc zwave_radio_tx_beam */
-static int efr32_tx_beam(const struct device *dev, const struct zwave_radio_beam *beam,
-			 uint32_t duration_ms)
+static int efr32_tx_beam(const struct device *dev, uint8_t channel,
+			 const struct zwave_radio_beam *beam, uint32_t duration_ms)
 {
 	struct efr32_data *data = dev->data;
-	const uint8_t fragment[BEAM_FRAGMENT_LEN] = {BEAM_TAG, beam->node_id, beam->home_id_hash};
-	const uint32_t count = duration_ms * USEC_PER_MSEC / BEAM_FRAGMENT_US;
-	const sl_rail_tx_repeat_config_t repeat = {.iterations = count - 1};
+	const uint8_t frame[BEAM_FRAME_LEN] = {BEAM_TAG, beam->node_id, beam->home_id_hash};
+	uint16_t preamble_bits = BEAM_PREAMBLE_BITS_R2;
+	uint32_t frame_us = BEAM_FRAME_US_R2;
+	sl_rail_tx_repeat_config_t repeat = {0};
 	uint8_t rail_channel = NO_RAIL_CHANNEL;
+	uint32_t count;
 	int ret;
-
-	if (count == 0 || count > UINT16_MAX) {
-		return -EINVAL;
-	}
 
 	k_mutex_lock(&data->lock, K_FOREVER);
 	for (uint8_t ch = 0; ch < ZWAVE_RADIO_MAX_CHANNELS && rail_channel == NO_RAIL_CHANNEL;
 	     ch++) {
 		rail_channel = data->rail_channel[ch][ZWAVE_RADIO_RATE_R2];
 	}
+	if (rail_channel == NO_RAIL_CHANNEL && channel < ZWAVE_RADIO_MAX_CHANNELS) {
+		/* Channel configuration 3 (G.9959 clause 8.1.3.14). */
+		rail_channel = data->rail_channel[channel][ZWAVE_RADIO_RATE_R3];
+		preamble_bits = BEAM_PREAMBLE_BITS_R3;
+		frame_us = BEAM_FRAME_US_R3;
+	}
+	count = duration_ms * USEC_PER_MSEC / frame_us;
 	if (!data->started) {
 		ret = -ENETDOWN;
 		goto out;
 	}
-	if (rail_channel == NO_RAIL_CHANNEL) {
-		ret = -ENOTSUP;
+	if (rail_channel == NO_RAIL_CHANNEL || count == 0 || count > UINT16_MAX) {
+		ret = -EINVAL;
 		goto out;
 	}
+	repeat.iterations = count - 1;
 
 	/*
-	 * RAIL takes the length of a frame from its 8th byte, which a fragment does not have. The
+	 * RAIL takes the length of a frame from its 8th byte, which a beam frame lacks. The
 	 * fixed length applies to the receiver too, so stop it first.
 	 */
 	(void)sl_rail_idle(data->handle, SL_RAIL_IDLE_ABORT, true);
-	(void)sl_rail_set_fixed_length(data->handle, sizeof(fragment));
-	/* The same fragment, back to back, with RAIL's repeated transmissions. */
+	(void)sl_rail_set_fixed_length(data->handle, sizeof(frame));
+	/* The same frame, back to back, with RAIL's repeated transmissions. */
 	k_sem_reset(&data->tx_sem);
 	data->tx_left = count;
-	if (sl_rail_write_tx_fifo(data->handle, fragment, sizeof(fragment), true) !=
-		    sizeof(fragment) ||
-	    sl_rail_set_tx_alt_preamble_length(data->handle, BEAM_PREAMBLE_BITS) !=
+	if (sl_rail_write_tx_fifo(data->handle, frame, sizeof(frame), true) != sizeof(frame) ||
+	    sl_rail_set_tx_alt_preamble_length(data->handle, preamble_bits) !=
 		    SL_RAIL_STATUS_NO_ERROR ||
 	    sl_rail_set_next_tx_repeat(data->handle, &repeat) != SL_RAIL_STATUS_NO_ERROR ||
 	    sl_rail_start_cca_lbt_tx(data->handle, rail_channel,

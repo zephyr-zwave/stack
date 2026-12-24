@@ -57,6 +57,22 @@
 #define BEAM_LONG_MS            1100
 /** Beaming information of a 1000 ms FL node (G.9959 Table 8-14a). */
 #define BEAM_INFO_LONG          2
+/** Beaming information of an FL node in channel configuration 3 (G.9959 Table 8-14b). */
+#define BEAM_INFO_FRAGMENTED    4
+/** Length of a beam fragment, in ms (G.9959 8.1.3.11)... */
+#define FRAGMENT_MIN_MS         110
+#define FRAGMENT_MAX_MS         115
+/** ...and the time from the start of one to that of the next. */
+#define PERIOD_MIN_MS           190
+#define PERIOD_MAX_MS           200
+/** How much shorter a fragment looks to beam checks: the first needs a whole beam frame. */
+#define CHECK_MS                3
+/** Fragments in a whole beam, of 3000 ms. */
+#define FRAGMENTS               16
+/** Fragments that reach a node that checks every 900 ms, wherever its checks fall. */
+#define FRAGMENTS_ENOUGH        10
+/** Longest time to wake an FL node with them, in ms: two of its checks and a period. */
+#define FRAGMENTED_WAKE_MS      2000
 /** How long an FL node stays awake after communicating, in ms (5046 8.4.8). */
 #define FL_AWAKE_MS             2000
 /** EU channel F1, the R3 channel (5005 Table 3.1). */
@@ -206,8 +222,8 @@ static int send_a(struct zwave_mac_tx tx)
 	int ret;
 
 	if (tx.channel == 0 && tx.rate == 0) {
-		tx.channel = EU_CH_R1_R2;
-		tx.rate = ZWAVE_RADIO_RATE_R2;
+		tx.channel = c_ch3 ? 0 : EU_CH_R1_R2;
+		tx.rate = c_ch3 ? ZWAVE_RADIO_RATE_R3 : ZWAVE_RADIO_RATE_R2;
 	}
 	if (tx.seq == 0) {
 		tx.seq = SEQ;
@@ -241,6 +257,21 @@ static void before(void *fixture)
 	b_rx_len = 0;
 }
 
+/** Move all three to a plan with channel configuration 3. */
+static void use_ch3(enum zwave_radio_region region)
+{
+	c_ch3 = true;
+	zassert_ok(zwave_mac_stop(&mac_a));
+	zassert_ok(zwave_mac_stop(&mac_b));
+	zassert_ok(zwave_radio_stop(radio_c));
+	zassert_ok(zwave_mac_set_region(&mac_a, region));
+	zassert_ok(zwave_mac_set_region(&mac_b, region));
+	zassert_ok(zwave_radio_set_region(radio_c, region));
+	zassert_ok(zwave_mac_start(&mac_a));
+	zassert_ok(zwave_mac_start(&mac_b));
+	zassert_ok(zwave_radio_start(radio_c, c_rx, NULL));
+}
+
 /** 5011 3.12: a singlecast with ACK Req is acknowledged with its sequence number. */
 ZTEST(zwave_mac, test_ack)
 {
@@ -267,18 +298,8 @@ ZTEST(zwave_mac, test_ack_ch3)
 	static const uint8_t seqs[] = {0x00, 0x10, 0xFF};
 	static const uint8_t nop[] = {0x00};
 
-	c_ch3 = true;
 	ARRAY_FOR_EACH(regions, r) {
-		zassert_ok(zwave_mac_stop(&mac_a));
-		zassert_ok(zwave_mac_stop(&mac_b));
-		zassert_ok(zwave_radio_stop(radio_c));
-		zassert_ok(zwave_mac_set_region(&mac_a, regions[r]));
-		zassert_ok(zwave_mac_set_region(&mac_b, regions[r]));
-		zassert_ok(zwave_radio_set_region(radio_c, regions[r]));
-		zassert_ok(zwave_mac_start(&mac_a));
-		zassert_ok(zwave_mac_start(&mac_b));
-		zassert_ok(zwave_radio_start(radio_c, c_rx, NULL));
-
+		use_ch3(regions[r]);
 		for (uint8_t ch = 0; ch < ZWAVE_RADIO_MAX_CHANNELS; ch++) {
 			const struct zwave_mac_tx tx = {
 				.dst = NODE_B,
@@ -522,13 +543,6 @@ ZTEST(zwave_mac, test_bad_requests)
 
 	zassert_ok(zwave_mac_stop(&mac_a));
 	zassert_equal(send_a((struct zwave_mac_tx){.dst = NODE_B}), -ENETDOWN);
-
-	/* No fragmented beams, so no FL node on a plan with channel configuration 3. */
-	zassert_ok(zwave_mac_set_fl(&mac_a, ZWAVE_MAC_FL_1000MS));
-	zassert_equal(zwave_mac_set_region(&mac_a, ZWAVE_RADIO_REGION_JP), -ENOTSUP);
-	zassert_ok(zwave_mac_set_fl(&mac_a, 0));
-	zassert_ok(zwave_mac_set_region(&mac_a, ZWAVE_RADIO_REGION_JP));
-	zassert_equal(zwave_mac_set_fl(&mac_a, ZWAVE_MAC_FL_1000MS), -ENOTSUP);
 }
 
 /** 5006 Figure 4.21: a node with NodeID 0 acknowledges a frame to NodeID 0, also promiscuous. */
@@ -555,14 +569,20 @@ ZTEST(zwave_mac, test_routed_up)
 	zassert_equal(b_rx_len, 1, "B took a routed frame of another domain");
 }
 
-/** Make B an FL node and let it fall asleep. */
-static void b_sleeps(void)
+/** Make B an FL node with this Wake Up Interval and let it fall asleep. */
+static void b_sleeps_for(uint16_t interval_ms)
 {
 	zassert_ok(zwave_mac_stop(&mac_b));
-	zassert_ok(zwave_mac_set_fl(&mac_b, ZWAVE_MAC_FL_1000MS));
+	zassert_ok(zwave_mac_set_fl(&mac_b, interval_ms));
 	zassert_ok(zwave_mac_start(&mac_b));
 	zwave_mac_allow_sleep(&mac_b, true);
 	k_msleep(FL_AWAKE_MS + SLACK_MS);
+}
+
+/** The same with an interval of 1000 ms. */
+static void b_sleeps(void)
+{
+	b_sleeps_for(ZWAVE_MAC_FL_1000MS);
 }
 
 /** Send a frame to B; whether B acknowledged it. */
@@ -575,7 +595,7 @@ static bool b_answers(void)
 static bool b_answers_beam(uint8_t node_id, uint8_t hash)
 {
 	zassert_ok(zwave_radio_tx_beam(
-		radio_c, &(struct zwave_radio_beam){.node_id = node_id, .home_id_hash = hash},
+		radio_c, 0, &(struct zwave_radio_beam){.node_id = node_id, .home_id_hash = hash},
 		BEAM_LONG_MS));
 
 	return b_answers();
@@ -625,6 +645,168 @@ ZTEST(zwave_mac, test_fl_send)
 	zassert_true(b_answers(), "asleep though not allowed");
 }
 
+/** ACKs of B that C heard. */
+static size_t b_acks(void)
+{
+	size_t n = 0;
+
+	for (size_t i = 0; i < c_log_len; i++) {
+		n += c_log[i].f.src == NODE_B && c_log[i].f.header_type == ZWAVE_MAC_HDR_ACK;
+	}
+
+	return n;
+}
+
+/** Send @ref FRAGMENTS_ENOUGH beam fragments from C to sleeping node B; how many ACKs came. */
+static size_t c_fragments(uint8_t node_id, uint8_t hash)
+{
+	const struct zwave_radio_beam beam = {.node_id = node_id, .home_id_hash = hash};
+
+	c_log_len = 0;
+	for (uint8_t i = 0; i < FRAGMENTS_ENOUGH; i++) {
+		const k_timepoint_t next = sys_timepoint_calc(K_MSEC(PERIOD_MIN_MS));
+
+		zassert_ok(zwave_radio_tx_beam(radio_c, i % ZWAVE_RADIO_MAX_CHANNELS, &beam,
+					       FRAGMENT_MIN_MS));
+		k_sleep(sys_timepoint_timeout(next));
+	}
+
+	return b_acks();
+}
+
+/** 5011 3.49 and 3.61: which fragmented beams an FL node takes, and which it acknowledges. */
+ZTEST(zwave_mac, test_fl_beam_ch3)
+{
+	static const uint8_t no_hash[] = {0x0A, 0x4A, 0x55};
+
+	use_ch3(ZWAVE_RADIO_REGION_JP);
+	b_sleeps();
+	zassert_false(b_answers(), "B is awake");
+	zassert_equal(c_fragments(NODE_NONE, HOME_ID_HASH), 0);
+	zassert_false(b_answers(), "woken by another node's beam");
+	zassert_equal(c_fragments(NODE_B, HOME_ID_HASH ^ 1), 0);
+	zassert_false(b_answers(), "woken by another domain's beam");
+
+	zassert_equal(c_fragments(NODE_B, HOME_ID_HASH), 1);
+	zassert_equal(c_log[0].f.beam_info, BEAM_INFO_FRAGMENTED);
+	zassert_true(b_answers());
+
+	ARRAY_FOR_EACH(no_hash, i) {
+		k_msleep(FL_AWAKE_MS + SLACK_MS);
+		zassert_false(b_answers(), "B did not go back to sleep");
+		zassert_equal(c_fragments(NODE_B, no_hash[i]), 1);
+		zassert_true(b_answers());
+	}
+
+	k_msleep(FL_AWAKE_MS + SLACK_MS);
+	zassert_equal(c_fragments(ZWAVE_NODE_ID_BROADCAST, HOME_ID_HASH), 0);
+	zassert_true(b_answers());
+}
+
+/** 5011 3.50: the node's ACK ends a fragmented beam, and the frame follows. */
+ZTEST(zwave_mac, test_beam_ch3)
+{
+	static const uint16_t intervals[] = {ZWAVE_MAC_FL_250MS, ZWAVE_MAC_FL_1000MS};
+
+	use_ch3(ZWAVE_RADIO_REGION_KR);
+	ARRAY_FOR_EACH(intervals, i) {
+		int64_t start;
+
+		b_sleeps_for(intervals[i]);
+		c_log_len = 0;
+		start = k_uptime_get();
+		zassert_ok(send_a((struct zwave_mac_tx){
+			.dst = NODE_B, .ack_req = true, .wake_up_ms = intervals[i]}));
+		zassert_true(k_uptime_get() - start < FRAGMENTED_WAKE_MS, "took %lld ms",
+			     k_uptime_get() - start);
+		zassert_equal(c_log_len, 3, "ACK, data and ACK, got %zu frames", c_log_len);
+		zassert_equal(c_log[0].f.src, NODE_B);
+		zassert_equal(c_log[0].f.header_type, ZWAVE_MAC_HDR_ACK);
+		zassert_equal(c_log[1].f.src, NODE_A);
+		zassert_equal(c_log[2].f.src, NODE_B);
+	}
+}
+
+/** Channels @ref beam_none_fn finds free, as a bit mask. */
+static uint8_t free_channels;
+/** Its result. */
+static int beam_none_ret;
+
+/** Send from A to a sleeping node that is not there. */
+static void beam_none_fn(struct k_work *work)
+{
+	const struct zwave_mac_tx tx = {
+		.dst = NODE_NONE,
+		.seq = SEQ,
+		.wake_up_ms = ZWAVE_MAC_FL_1000MS,
+		.rate = ZWAVE_RADIO_RATE_R3,
+	};
+
+	ARG_UNUSED(work);
+
+	zwave_radio_remote_set_busy(radio_a, ~free_channels);
+	beam_none_ret = zwave_mac_send(&mac_a, &tx);
+	zwave_radio_remote_set_busy(radio_a, 0);
+}
+
+/** Runs @ref beam_none_fn. */
+static K_WORK_DEFINE(beam_none_work, beam_none_fn);
+
+/** 5011 3.50: length, spacing and channels of the fragments of a beam nobody answers. */
+ZTEST(zwave_mac, test_beam_ch3_timing)
+{
+	static const uint8_t frees[] = {BIT_MASK(ZWAVE_RADIO_MAX_CHANNELS), BIT(0), BIT(2)};
+	struct zwave_radio_beam beam;
+	struct k_work_sync sync;
+
+	use_ch3(ZWAVE_RADIO_REGION_JP);
+	zassert_ok(zwave_radio_stop(radio_c));
+	/* On all channels, then on one: a beam that did not change channels would be whole. */
+	ARRAY_FOR_EACH_PTR(frees, free) {
+		int64_t first = 0;
+		int64_t last = 0;
+		int64_t on_air = 0;
+		bool on = false;
+		uint8_t n = 0;
+
+		free_channels = *free;
+		k_work_submit(&beam_none_work);
+		do {
+			bool heard = zwave_radio_receive_beam(radio_c, NODE_NONE, &beam) == 0;
+			int64_t now = k_uptime_get();
+
+			if (heard && !on) {
+				zassert_equal(beam.home_id_hash, HOME_ID_HASH);
+				first = n++ == 0 ? now : first;
+				last = now;
+			} else if (!heard && on) {
+				on_air += now - last;
+			}
+			on = heard;
+		} while (k_work_busy_get(&beam_none_work) != 0);
+		k_work_cancel_sync(&beam_none_work, &sync);
+
+		TC_PRINT("free %x: %u fragments, %lld ms on air, %lld ms apart\n", *free, n,
+			 on_air / n, (last - first) / (n - 1));
+		zassert_true(IN_RANGE(on_air / n, FRAGMENT_MIN_MS - CHECK_MS, FRAGMENT_MAX_MS));
+		if (*free == BIT_MASK(ZWAVE_RADIO_MAX_CHANNELS)) {
+			zassert_equal(n, FRAGMENTS);
+			zassert_true(IN_RANGE((last - first) / (n - 1), PERIOD_MIN_MS,
+					      PERIOD_MAX_MS));
+			/* Only the frame, sent at the first channel. */
+			zassert_ok(beam_none_ret);
+		} else {
+			zassert_true(IN_RANGE(n, FRAGMENTS / ZWAVE_RADIO_MAX_CHANNELS,
+					      FRAGMENTS / ZWAVE_RADIO_MAX_CHANNELS + 1));
+		}
+	}
+
+	free_channels = 0;
+	k_work_submit(&beam_none_work);
+	k_work_flush(&beam_none_work, &sync);
+	zassert_equal(beam_none_ret, -EBUSY);
+}
+
 /** Length of the noise @ref noise_fn makes, in ms. */
 static uint32_t noise_ms;
 /** When the noise ended. */
@@ -636,7 +818,7 @@ static void noise_fn(struct k_work *work)
 	ARG_UNUSED(work);
 
 	zassert_ok(zwave_radio_tx_beam(
-		radio_c,
+		radio_c, 0,
 		&(struct zwave_radio_beam){.node_id = NODE_NONE, .home_id_hash = NO_HOME_ID_HASH},
 		noise_ms));
 	noise_end = k_uptime_get();

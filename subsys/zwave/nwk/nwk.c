@@ -1551,6 +1551,9 @@ static int send_routed(struct zwave_nwk *nwk, uint8_t dst, const struct zwave_nw
 		.ext_len = wake_up_ms != 0 && !ch3 ? sizeof(ext_body) : 0,
 		.ext_body = &ext_body,
 	};
+	/* A continuous beam is a little longer than the interval; twice that covers it. */
+	const uint32_t beam_ms = ch3 && wake_up_ms != 0 ? ZWAVE_MAC_FRAGMENTED_BEAM_MS
+							: 2 * wake_up_ms;
 	uint8_t buf[ZWAVE_RADIO_MAX_FRAME_SIZE];
 	enum zwave_radio_rate rate = rate_to(nwk, route->repeaters[0]);
 	struct zwave_mac_tx tx = {
@@ -1579,10 +1582,9 @@ static int send_routed(struct zwave_nwk *nwk, uint8_t dst, const struct zwave_nw
 	k_sem_reset(&nwk->routed_ack_sem);
 	atomic_set(&nwk->routed_ack_wanted, true);
 	ret = send_hop(nwk, &tx, &h);
-	/* A beam is a little longer than the interval; twice that covers it. */
 	if (ret == 0 &&
 	    (k_sem_take(&nwk->routed_ack_sem,
-			K_MSEC(CONFIG_ZWAVE_NWK_ROUTED_ACK_TIMEOUT_MS + 2 * wake_up_ms)) != 0 ||
+			K_MSEC(CONFIG_ZWAVE_NWK_ROUTED_ACK_TIMEOUT_MS + beam_ms)) != 0 ||
 	     nwk->routed_error)) {
 		ret = -ETIMEDOUT;
 	}

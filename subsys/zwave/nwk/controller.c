@@ -36,8 +36,8 @@ LOG_MODULE_DECLARE(zwave_nwk, CONFIG_ZWAVE_NWK_LOG_LEVEL);
 #define DISCOVERY_MS         10000
 /** ...and one for each node to probe, which may be gone: all the MAC's retransmissions. */
 #define DISCOVERY_NODE_MS    200
-/** The same for an FL node: the long beam too. */
-#define DISCOVERY_FL_NODE_MS 1400
+/** The same for an FL node: the longest beam too, that of channel configuration 3. */
+#define DISCOVERY_FL_NODE_MS (DISCOVERY_NODE_MS + ZWAVE_MAC_FRAGMENTED_BEAM_MS)
 /** Data rate code of an enum zwave_radio_rate (5006 Table 4.34). */
 #define RATE_CODE(rate)      ((rate) + 1)
 /** Return routes given to a node (nwkRecommendedNumberOfReturnRoutes, 5006 Table 4.73). */

@@ -285,7 +285,7 @@ void zwave_nwk_ehdr_encode(const struct zwave_nwk_ehdr *h, uint8_t buf[ZWAVE_NWK
  * @brief Encode a Node Information Frame Command (5006 clause 4.3.2.1).
  *
  * @param info What the node advertises.
- * @param ch3 Whether the frequency plan has channel configuration 3: 100 kbit/s and no beam.
+ * @param ch3 Whether the frequency plan has channel configuration 3: 100 kbit/s only.
  * @param buf Output.
  * @param size Size of @p buf.
  * @return Its length, or -ENOMEM.

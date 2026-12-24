@@ -270,7 +270,8 @@ ZTEST(zwave_app, test_listening_sleeping)
 	zassert_not_ok(zwave_mac_send(&ctl.mac, &tx), "awake");
 
 	zassert_ok(zwave_radio_tx_beam(
-		radio_c, &(struct zwave_radio_beam){.node_id = DUT, .home_id_hash = HOME_ID_HASH},
+		radio_c, 0,
+		&(struct zwave_radio_beam){.node_id = DUT, .home_id_hash = HOME_ID_HASH},
 		BEAM_LONG_MS));
 	zassert_ok(zwave_mac_send(&ctl.mac, &tx));
 	k_sleep(SETTLE);

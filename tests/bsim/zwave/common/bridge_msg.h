@@ -44,7 +44,7 @@ enum bridge_msg_type {
 	BRIDGE_TX,
 	/** zwave_radio_receive_beam(); NodeID in @c arg. */
 	BRIDGE_RECEIVE_BEAM,
-	/** zwave_radio_tx_beam(); @c beam, and milliseconds in @c arg. */
+	/** zwave_radio_tx_beam(); @c beam, @c channel, and milliseconds in @c arg. */
 	BRIDGE_BEAM,
 	/** From the bridge: a request is done; its return value in @c arg. */
 	BRIDGE_RESULT,
@@ -60,7 +60,7 @@ struct bridge_msg {
 	uint32_t type;
 	/** Argument or return value. */
 	int32_t arg;
-	/** Channel of the frame. */
+	/** Channel of the frame or beam. */
 	uint8_t channel;
 	/** Data rate of the frame. */
 	uint8_t rate;

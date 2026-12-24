@@ -38,8 +38,11 @@
 #define EVENT_WAIT                K_SECONDS(22)
 /** Longest wait for a report. */
 #define REPORT_WAIT               K_SECONDS(3)
-/** Longest time for a frame over a known route: a beam, two hops and their acknowledgements. */
-#define ROUTED_MAX_MS             1500
+/**
+ * Longest time for a frame over a known route: a beam, two hops and their acknowledgements. The
+ * FL node may miss a fragmented beam, of JP, at its first check.
+ */
+#define ROUTED_MAX_MS             (IS_ENABLED(CONFIG_ZWAVE_MAC_REGION_JP) ? 2200 : 1500)
 /** Time after which an FL node sleeps again (5046 clause 8.4.8), with a margin. */
 #define FL_SLEEP                  K_MSEC(3000)
 /** Generic Device Class: Static Controller (5046 clause 7.3.5). */

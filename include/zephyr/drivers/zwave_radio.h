@@ -115,7 +115,7 @@ struct zwave_radio_rx_frame {
 	int8_t rssi_dbm;
 };
 
-/** A received beam fragment (G.9959 clause 8.1.3.10). */
+/** A received beam frame (G.9959 clause 8.1.3.10). */
 struct zwave_radio_beam {
 	/** NodeID the beam wakes, 0xFF for all. */
 	uint8_t node_id;
@@ -143,8 +143,8 @@ __subsystem struct zwave_radio_driver_api {
 		  const uint8_t *psdu, uint8_t len, uint32_t flags);
 	int (*receive_beam)(const struct device *dev, uint8_t node_id,
 			    struct zwave_radio_beam *beam);
-	int (*tx_beam)(const struct device *dev, const struct zwave_radio_beam *beam,
-		       uint32_t duration_ms);
+	int (*tx_beam)(const struct device *dev, uint8_t channel,
+		       const struct zwave_radio_beam *beam, uint32_t duration_ms);
 };
 /** @endcond */
 
@@ -260,24 +260,26 @@ static inline int zwave_radio_receive_beam(const struct device *dev, uint8_t nod
 }
 
 /**
- * @brief Send a continuous beam (G.9959 clause 8.1.3.10) after a clear CCA and wait for its end.
+ * @brief Send beam frames back to back (G.9959 clause 8.1.3.10) after a clear CCA and wait for
+ *	  their end: a continuous beam, or one fragment of a fragmented beam.
  *
  * The receiver is back on afterwards. The radio must be started.
  *
  * @param dev The radio.
+ * @param channel Channel index in a plan with channel configuration 3, where beams go at R3 on
+ *		  any channel. Other plans have one channel for beams, at R2, and this is ignored.
  * @param beam Whom to wake.
- * @param duration_ms How long it lasts, at most; it ends within one beam fragment of that.
+ * @param duration_ms How long it lasts, at most; it ends within one beam frame of that.
  * @retval 0 Sent.
- * @retval -EINVAL Too short for one fragment.
- * @retval -ENOTSUP The frequency plan has no R2, the data rate of beams.
+ * @retval -EINVAL Too short for one beam frame, or no such channel.
  * @retval -ENETDOWN The radio is stopped.
  * @retval -EBUSY The CCA found the channel busy; nothing was sent.
  * @retval -EIO The radio failed.
  */
-static inline int zwave_radio_tx_beam(const struct device *dev, const struct zwave_radio_beam *beam,
-				      uint32_t duration_ms)
+static inline int zwave_radio_tx_beam(const struct device *dev, uint8_t channel,
+				      const struct zwave_radio_beam *beam, uint32_t duration_ms)
 {
-	return DEVICE_API_GET(zwave_radio, dev)->tx_beam(dev, beam, duration_ms);
+	return DEVICE_API_GET(zwave_radio, dev)->tx_beam(dev, channel, beam, duration_ms);
 }
 
 /**

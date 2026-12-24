@@ -243,16 +243,21 @@ static int remote_receive_beam(const struct device *dev, uint8_t node_id,
 }
 
 /** @copydoc zwave_radio_tx_beam */
-static int remote_tx_beam(const struct device *dev, const struct zwave_radio_beam *beam,
-			  uint32_t duration_ms)
+static int remote_tx_beam(const struct device *dev, uint8_t channel,
+			  const struct zwave_radio_beam *beam, uint32_t duration_ms)
 {
 	struct remote_data *data = dev->data;
 	struct bridge_msg msg = {
 		.type = BRIDGE_BEAM,
 		.arg = duration_ms,
+		.channel = channel,
 		.beam = *beam,
 	};
 	int ret;
+
+	if ((data->busy & BIT(channel)) != 0) {
+		return -EBUSY;
+	}
 
 	k_mutex_lock(&data->lock, K_FOREVER);
 	ret = remote_request(data, &msg);

@@ -78,6 +78,24 @@ LOG_MODULE_REGISTER(zwave_mac, CONFIG_ZWAVE_MAC_LOG_LEVEL);
 /** ...and a 250 ms one (G.9959 clause 8.1.3.10). */
 #define BEAM_SHORT_MS 275
 
+/** Length of a fragment of a fragmented beam, in ms: 110 to 115 (G.9959 clause 8.1.3.11). */
+#define FRAGMENT_MS        113
+/** Time from the start of a fragment to that of the next, in ms: 190 to 200. */
+#define FRAGMENT_PERIOD_MS 195
+/** Fragments in a beam. */
+#define FRAGMENT_COUNT     (ZWAVE_MAC_FRAGMENTED_BEAM_MS / FRAGMENT_PERIOD_MS)
+BUILD_ASSERT(ZWAVE_MAC_FRAGMENTED_BEAM_MS % FRAGMENT_PERIOD_MS == 0);
+
+/**
+ * Longest time between the beam checks of an FL node in channel configuration 3, in ms. At
+ * 1000 ms, about five periods, one check after the other could fall between two fragments. The
+ * longest interval G.9959 clause 8.1.3.11 names.
+ */
+#define FRAGMENTED_CHECK_MS 900
+
+/** Longest delay of the ACK to a fragment without this network's HomeID hash, in ms. */
+#define NO_HASH_ACK_DELAY_MS 50
+
 /**
  * How long the next repeater may take to repeat a frame, in ms, besides the air time: its network
  * layer's thread and its CCA. No clause gives a value.
@@ -91,6 +109,8 @@ LOG_MODULE_REGISTER(zwave_mac, CONFIG_ZWAVE_MAC_LOG_LEVEL);
 #define BEAM_INFO_SHORT 0x1
 /** Beaming information of a 1000 ms FL node: long continuous beam. */
 #define BEAM_INFO_LONG  0x2
+/** Beaming information of an FL node in channel configuration 3 (G.9959 Table 8-14b). */
+#define BEAM_INFO_FRAGMENTED 0x4
 
 /** Values in place of the HomeID hash that mark a beam without one (G.9959 8.1.3.10). */
 static const uint8_t no_hash[] = {0x0A, 0x4A, 0x55};
@@ -179,9 +199,12 @@ static int radio_tx(struct zwave_mac *mac, uint8_t channel, enum zwave_radio_rat
 	return zwave_radio_tx(mac->radio, channel, rate, psdu, len, flags);
 }
 
-/** Beaming information of this node (G.9959 Table 8-14a). */
+/** Beaming information of this node (G.9959 Tables 8-14a and 8-14b). */
 static uint8_t beam_info(const struct zwave_mac *mac)
 {
+	if (zwave_mac_ch3(mac) && mac->fl_interval_ms != 0) {
+		return BEAM_INFO_FRAGMENTED;
+	}
 	switch (mac->fl_interval_ms) {
 	case ZWAVE_MAC_FL_250MS:
 		return BEAM_INFO_SHORT;
@@ -192,14 +215,20 @@ static uint8_t beam_info(const struct zwave_mac *mac)
 	}
 }
 
-/** Keep a started FL node awake for @ref FL_AWAKE_MS from now. */
-static void stay_awake(struct zwave_mac *mac)
+/** Keep a started FL node awake for @p ms from now. */
+static void stay_awake_for(struct zwave_mac *mac, uint32_t ms)
 {
 	/* Stopped, nothing may be scheduled: the MAC may be initialized again. */
 	if (mac->started && mac->fl_interval_ms != 0) {
-		atomic_set(&mac->awake_until, (atomic_val_t)(k_uptime_get_32() + FL_AWAKE_MS));
-		k_work_reschedule(&mac->fl_work, K_MSEC(FL_AWAKE_MS));
+		atomic_set(&mac->awake_until, (atomic_val_t)(k_uptime_get_32() + ms));
+		k_work_reschedule(&mac->fl_work, K_MSEC(ms));
 	}
+}
+
+/** Keep it awake for @ref FL_AWAKE_MS. */
+static void stay_awake(struct zwave_mac *mac)
+{
+	stay_awake_for(mac, FL_AWAKE_MS);
 }
 
 /**
@@ -267,7 +296,10 @@ static void send_ack(struct zwave_mac *mac, const struct zwave_mac_frame *rx)
 
 /**
  * @brief Whether an ACK is the one the pending transmission waits for (G.9959 clauses
- *	  8.1.3.3.7 and 8.1.5.1.4.3).
+ *	  8.1.3.3.7 and 8.1.5.1.4.3), or answers the beam being sent (8.1.3.11).
+ *
+ * A beam frame has neither its sender nor a sequence number, so the ACK to it tells nothing by
+ * them.
  *
  * @param mac The MAC.
  * @param f The received ACK MPDU.
@@ -276,8 +308,10 @@ static void send_ack(struct zwave_mac *mac, const struct zwave_mac_frame *rx)
 static bool ack_matches(struct zwave_mac *mac, const struct zwave_mac_frame *f)
 {
 	return (f->home_id == mac->ack_home_id[0] || f->home_id == mac->ack_home_id[1]) &&
-	       f->src == mac->ack_src && f->dst == mac->ack_dst &&
-	       (f->seq == mac->ack_seq || (f->seq == SEQ_LEGACY_ACK && !f->ch3));
+	       f->src == mac->ack_src &&
+	       (mac->ack_beam ||
+		(f->dst == mac->ack_dst &&
+		 (f->seq == mac->ack_seq || (f->seq == SEQ_LEGACY_ACK && !f->ch3))));
 }
 
 void zwave_mac_ack(struct zwave_mac *mac, const struct zwave_mac_frame *frame)
@@ -383,6 +417,54 @@ static int wake(struct zwave_mac *mac)
 	return ret;
 }
 
+/** How often an FL node checks for a beam, in ms. */
+static uint32_t check_interval_ms(const struct zwave_mac *mac)
+{
+	return zwave_mac_ch3(mac) ? MIN(mac->fl_interval_ms, FRAGMENTED_CHECK_MS)
+				  : mac->fl_interval_ms;
+}
+
+/**
+ * @brief Turn the radio of an FL node on for the frame that follows a beam.
+ *
+ * In channel configuration 3 also acknowledge a fragment to this NodeID, for the sender to end
+ * the beam (G.9959 clause 8.1.3.11). Not one to all nodes: errata 5004 clause 3.2 suggests to,
+ * but 5011 clause 3.61 expects none.
+ *
+ * @param mac The MAC, its radio off.
+ * @param beam The beam it heard.
+ */
+static void wake_by_beam(struct zwave_mac *mac, const struct zwave_radio_beam *beam)
+{
+	/* What to answer; the beam does not tell whom. Senders listen on every channel. */
+	const struct zwave_mac_frame fragment = {.ch3 = true, .rate = ZWAVE_RADIO_RATE_R3};
+	const bool ch3 = zwave_mac_ch3(mac);
+	const bool answer = ch3 && beam->node_id == mac->node_id;
+
+	if (answer) {
+		const k_timepoint_t end = sys_timepoint_calc(K_MSEC(FRAGMENT_MS));
+		struct zwave_radio_beam next;
+
+		/* The sender hears nothing before its fragment ends. */
+		while (!sys_timepoint_expired(end) &&
+		       zwave_radio_receive_beam(mac->radio, mac->node_id, &next) == 0) {
+		}
+		if (is_no_hash(beam->home_id_hash)) {
+			/* A node of another network may answer too. */
+			k_msleep(sys_rand32_get() % (NO_HASH_ACK_DELAY_MS + 1));
+		}
+	}
+	if (wake(mac) != 0) {
+		return;
+	}
+	LOG_DBG("woken by a beam");
+	/* If the ACK is lost, the frame comes only after the whole fragmented beam. */
+	stay_awake_for(mac, FL_AWAKE_MS + (ch3 ? ZWAVE_MAC_FRAGMENTED_BEAM_MS : 0));
+	if (answer) {
+		send_ack(mac, &fragment);
+	}
+}
+
 /**
  * @brief Put an FL node to sleep, or have it check for a beam.
  *
@@ -403,7 +485,7 @@ static void fl_work_fn(struct k_work *work)
 	}
 	if (!mac->sleep_allowed) {
 		if (wake(mac) != 0) {
-			k_work_reschedule(&mac->fl_work, K_MSEC(mac->fl_interval_ms));
+			k_work_reschedule(&mac->fl_work, K_MSEC(check_interval_ms(mac)));
 		}
 		goto out;
 	}
@@ -416,12 +498,10 @@ static void fl_work_fn(struct k_work *work)
 		mac->asleep = true;
 	}
 	/* Before the check, whose length would otherwise add to the interval. */
-	k_work_reschedule(&mac->fl_work, K_MSEC(mac->fl_interval_ms));
+	k_work_reschedule(&mac->fl_work, K_MSEC(check_interval_ms(mac)));
 	if (zwave_radio_receive_beam(mac->radio, mac->node_id, &beam) == 0 &&
-	    (is_no_hash(beam.home_id_hash) || beam.home_id_hash == home_id_hash(mac->home_id)) &&
-	    wake(mac) == 0) {
-		LOG_DBG("woken by a beam");
-		stay_awake(mac);
+	    (is_no_hash(beam.home_id_hash) || beam.home_id_hash == home_id_hash(mac->home_id))) {
+		wake_by_beam(mac, &beam);
 	}
 out:
 	k_mutex_unlock(&mac->tx_lock);
@@ -455,9 +535,6 @@ int zwave_mac_set_region(struct zwave_mac *mac, enum zwave_radio_region region)
 
 	if (mac->started) {
 		return -EBUSY;
-	}
-	if (mac->fl_interval_ms != 0 && zwave_mac_region_ch3(region)) {
-		return -ENOTSUP;
 	}
 
 	ret = zwave_radio_set_region(mac->radio, region);
@@ -497,13 +574,6 @@ int zwave_mac_set_fl(struct zwave_mac *mac, uint16_t interval_ms)
 	}
 	if (mac->started) {
 		return -EBUSY;
-	}
-	/*
-	 * shortcut: no fragmented beam (G.9959 clause 8.1.3.14), so no FL nodes in channel
-	 * configuration 3; needed for battery devices in JP and KR.
-	 */
-	if (interval_ms != 0 && zwave_mac_ch3(mac)) {
-		return -ENOTSUP;
 	}
 	mac->fl_interval_ms = interval_ms;
 
@@ -560,7 +630,7 @@ int zwave_mac_stop(struct zwave_mac *mac)
  *
  * @param mac The MAC.
  * @param tx The request.
- * @param psdu The encoded MPDU, or NULL to send the beam.
+ * @param psdu The encoded MPDU, or NULL to send the continuous beam.
  * @param len Its length.
  * @param beam The beam.
  * @return 0, -EBUSY (NO_CCA) or the radio's error.
@@ -583,7 +653,7 @@ static int tx_with_cca(struct zwave_mac *mac, const struct zwave_mac_tx *tx, con
 			}
 		} else {
 			set_power(mac, tx->low_power, tx->damping_db);
-			ret = zwave_radio_tx_beam(mac->radio, beam,
+			ret = zwave_radio_tx_beam(mac->radio, tx->channel, beam,
 						  tx->wake_up_ms == ZWAVE_MAC_FL_250MS
 							  ? BEAM_SHORT_MS
 							  : BEAM_LONG_MS);
@@ -596,6 +666,50 @@ static int tx_with_cca(struct zwave_mac *mac, const struct zwave_mac_tx *tx, con
 			channels = ZWAVE_RADIO_MAX_CHANNELS;
 		}
 	}
+}
+
+/**
+ * @brief Send a fragmented beam (G.9959 clause 8.1.3.11), until the node to wake answers it.
+ *
+ * Each fragment goes on the next channel. One whose channel is busy is left out: the node hears
+ * another.
+ *
+ * @param mac The MAC, with @c tx_lock held.
+ * @param tx The request that needs the beam.
+ * @param beam The beam.
+ * @param home_id HomeID the answer comes on.
+ * @return 0 if any fragment was sent, -EBUSY if none was, or the radio's error.
+ */
+static int tx_fragmented_beam(struct zwave_mac *mac, const struct zwave_mac_tx *tx,
+			      const struct zwave_radio_beam *beam, uint32_t home_id)
+{
+	int ret = -EBUSY;
+
+	set_power(mac, tx->low_power, tx->damping_db);
+	mac->ack_src = tx->dst;
+	mac->ack_home_id[0] = home_id;
+	mac->ack_home_id[1] = home_id;
+	mac->ack_beam = true;
+	k_sem_reset(&mac->ack_sem);
+	atomic_set(&mac->ack_wanted, true);
+	for (uint8_t i = 0; i < FRAGMENT_COUNT; i++) {
+		const k_timepoint_t next = sys_timepoint_calc(K_MSEC(FRAGMENT_PERIOD_MS));
+		int err = zwave_radio_tx_beam(mac->radio,
+					      (tx->channel + i) % ZWAVE_RADIO_MAX_CHANNELS, beam,
+					      FRAGMENT_MS);
+
+		if (err != -EBUSY) {
+			ret = err;
+		}
+		if ((err != 0 && err != -EBUSY) ||
+		    k_sem_take(&mac->ack_sem, sys_timepoint_timeout(next)) == 0) {
+			break;
+		}
+	}
+	atomic_set(&mac->ack_wanted, false);
+	mac->ack_beam = false;
+
+	return ret;
 }
 
 int zwave_mac_send(struct zwave_mac *mac, const struct zwave_mac_tx *tx)
@@ -652,7 +766,8 @@ int zwave_mac_send(struct zwave_mac *mac, const struct zwave_mac_tx *tx)
 		goto out;
 	}
 	if (tx->wake_up_ms != 0) {
-		ret = tx_with_cca(mac, tx, NULL, 0, &beam);
+		ret = f.ch3 ? tx_fragmented_beam(mac, tx, &beam, f.home_id)
+			    : tx_with_cca(mac, tx, NULL, 0, &beam);
 		if (ret != 0) {
 			goto out;
 		}

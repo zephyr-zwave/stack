@@ -134,7 +134,8 @@ struct zwave_mac_tx {
 	uint8_t next_hop;
 	/**
 	 * Wake Up Interval of an FL destination to wake with a beam first, @ref ZWAVE_MAC_FL_250MS
-	 * or @ref ZWAVE_MAC_FL_1000MS, or 0.
+	 * or @ref ZWAVE_MAC_FL_1000MS, or 0. In channel configuration 3 the beam is the same for
+	 * both and ends early if the destination answers.
 	 */
 	uint16_t wake_up_ms;
 	/** Send as an Explore MPDU: once, without waiting even if @c ack_req is set. */
@@ -161,6 +162,9 @@ struct zwave_mac_tx {
 
 /** Wake Up Interval of a 1000 ms FL node. */
 #define ZWAVE_MAC_FL_1000MS 1000
+
+/** Length of the beam in channel configuration 3, in ms, if no node answers it. */
+#define ZWAVE_MAC_FRAGMENTED_BEAM_MS 3120
 
 struct zwave_mac;
 
@@ -190,6 +194,7 @@ struct zwave_mac {
 	struct k_mutex tx_lock;
 	struct k_sem ack_sem;
 	atomic_t ack_wanted;
+	bool ack_beam;
 	uint8_t ack_src;
 	uint8_t ack_dst;
 	uint8_t ack_seq;
@@ -221,7 +226,6 @@ int zwave_mac_init(struct zwave_mac *mac, const struct device *radio, zwave_mac_
  * @param mac The MAC.
  * @param region The plan.
  * @retval 0 Done.
- * @retval -ENOTSUP A plan with channel configuration 3 (JP, KR) on an FL node.
  * @retval -EBUSY Started.
  */
 int zwave_mac_set_region(struct zwave_mac *mac, enum zwave_radio_region region);
@@ -259,14 +263,13 @@ void zwave_mac_set_ack_any_home(struct zwave_mac *mac, bool on);
 /**
  * @brief Make this a frequently listening (FL) node; the MAC must be stopped.
  *
- * Sent frames then tell which beam wakes this node (G.9959 Table 8-14a).
+ * Sent frames then tell which beam wakes this node (G.9959 Tables 8-14a and 8-14b).
  *
  * @param mac The MAC.
  * @param interval_ms @ref ZWAVE_MAC_FL_250MS, @ref ZWAVE_MAC_FL_1000MS or 0 for an always
  *		      listening node.
  * @retval 0 Done.
  * @retval -EINVAL Another interval.
- * @retval -ENOTSUP An FL node on a plan with channel configuration 3 (JP, KR).
  * @retval -EBUSY Started.
  */
 int zwave_mac_set_fl(struct zwave_mac *mac, uint16_t interval_ms);
@@ -312,7 +315,6 @@ int zwave_mac_stop(struct zwave_mac *mac);
  * @retval -EINVAL INVALID_PARAMETER.
  * @retval -ENETDOWN The MAC is stopped.
  * @retval -EIO The radio failed.
- * @retval -ENOTSUP The frequency plan has no beams.
  */
 int zwave_mac_send(struct zwave_mac *mac, const struct zwave_mac_tx *tx);
 
