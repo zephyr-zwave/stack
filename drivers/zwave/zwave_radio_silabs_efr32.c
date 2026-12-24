@@ -323,7 +323,6 @@ static int efr32_config_region(struct efr32_data *data, enum zwave_radio_region 
 			rail->baud_rate[i]);
 	}
 	data->region = region;
-	data->beam_setup = false;
 
 	return 0;
 }
