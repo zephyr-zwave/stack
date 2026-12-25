@@ -98,18 +98,25 @@ static bool same(const struct zwave_assoc_dest *a, const struct zwave_assoc_dest
 	return a->node == b->node && a->ep_dest == b->ep_dest && (!a->ep_dest || a->ep == b->ep);
 }
 
-/** Add a destination unless present or the group is full. */
-static void add(struct zwave_assoc_dest d)
+/**
+ * @brief Add a destination.
+ *
+ * @param d The destination.
+ * @return Whether it is in the group now: not if its NodeID is invalid or the group is full.
+ */
+static bool add(struct zwave_assoc_dest d)
 {
-	if (d.node == 0 || d.node > ZWAVE_NODE_ID_MAX || ndests == ARRAY_SIZE(dests)) {
-		return;
-	}
 	for (size_t i = 0; i < ndests; i++) {
 		if (same(&dests[i], &d)) {
-			return;
+			return true;
 		}
 	}
+	if (d.node == 0 || d.node > ZWAVE_NODE_ID_MAX || ndests == ARRAY_SIZE(dests)) {
+		return false;
+	}
 	dests[ndests++] = d;
+
+	return true;
 }
 
 /**
@@ -195,19 +202,23 @@ static enum zwave_cc_status assoc_handle(const struct zwave_cc_ctx *ctx, const u
 	uint8_t group = len > 2 ? data[2] : ALL_GROUPS;
 
 	switch (data[1]) {
-	case ASSOCIATION_SET:
+	case ASSOCIATION_SET: {
+		bool all = true;
+
 		if (group != LIFELINE_GROUP) {
 			return ZWAVE_CC_FAIL;
 		}
 		for (uint8_t i = 3; i < end; i++) {
-			add((struct zwave_assoc_dest){.node = data[i]});
+			all &= add((struct zwave_assoc_dest){.node = data[i]});
 		}
 		for (uint8_t i = end + 1; i + 1 < len; i += 2) {
-			add((struct zwave_assoc_dest){
+			all &= add((struct zwave_assoc_dest){
 				.node = data[i], .ep = data[i + 1], .ep_dest = true});
 		}
 		zwave_store_lifeline();
-		return ZWAVE_CC_SUCCESS;
+		/* Partly ignored is a failure (5046 clause 4.2.8.5.1). */
+		return all ? ZWAVE_CC_SUCCESS : ZWAVE_CC_FAIL;
+	}
 	case ASSOCIATION_GET: {
 		uint8_t buf[6 + 3 * CONFIG_ZWAVE_APP_LIFELINE_NODES];
 

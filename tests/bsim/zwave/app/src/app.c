@@ -52,6 +52,10 @@ static const struct zwave_app_info info = {
 static int switch_cb_state;
 /** Times the Identify indicator was turned on. */
 static int identify_ons;
+/** Whether it is on. */
+static bool identify_on;
+/** Uptime at which it was turned on last, and how long it was on last, in ms. */
+static int64_t identify_since, identify_ms;
 
 static void on_switch(bool on)
 {
@@ -61,6 +65,12 @@ static void on_switch(bool on)
 static void on_identify(bool on)
 {
 	identify_ons += on;
+	if (on) {
+		identify_since = k_uptime_get();
+	} else if (identify_on) {
+		identify_ms = k_uptime_get() - identify_since;
+	}
+	identify_on = on;
 }
 
 static const struct zwave_app_cb cb = {.switch_set = on_switch, .identify = on_identify};
@@ -89,6 +99,9 @@ ZTEST(zwave_app, test_nif)
 	zassert_equal(l->data[5], GENERIC_SWITCH);
 	zassert_equal(l->data[6], 0x00);
 	zassert_equal(l->data[7], 0x5E, "Z-Wave Plus Info not first");
+	/* The order legacy controllers need (5046 Table 2.4). */
+	zassert_equal(l->data[8], 0x25, "Binary Switch not second");
+	zassert_equal(l->data[9], 0x85, "Association not third");
 	zassert_is_null(memchr(&l->data[7], 0x20, l->len - 7), "Basic advertised");
 	for (size_t i = 0; i < sizeof(must); i++) {
 		zassert_not_null(memchr(&l->data[7], must[i], l->len - 7), "%02x missing", must[i]);
@@ -327,6 +340,31 @@ ZTEST(zwave_app, test_multi_channel_association)
 	EXPECT(&ctl, 0x85, 0x03, 0x01, CONFIG_ZWAVE_APP_LIFELINE_NODES, 0x00);
 }
 
+/** SUCCESS only if every destination was added (5046 clause 4.2.8.5.1). */
+ZTEST(zwave_app, test_association_set_status)
+{
+	/* Supervision Get of an Association Set for the Lifeline, one destination too many. */
+	uint8_t set[7 + CONFIG_ZWAVE_APP_LIFELINE_NODES + 1] = {
+		0x6C, 0x01, 0x01, sizeof(set) - 4, 0x85, 0x01, 0x01};
+
+	/* Not a NodeID; the valid one is added. */
+	CTL_SEND(0x6C, 0x01, 0x10, 0x05, 0x85, 0x01, 0x01, ZWAVE_NODE_ID_MAX + 1, CTL);
+	EXPECT(&ctl, 0x6C, 0x02, 0x10, 0x02, 0x00);
+	CTL_SEND(0x85, 0x02, 0x01);
+	EXPECT(&ctl, 0x85, 0x03, 0x01, CONFIG_ZWAVE_APP_LIFELINE_NODES, 0x00, CTL);
+
+	for (size_t i = 7; i < sizeof(set); i++) {
+		set[i] = CTL + i - 7;
+	}
+	send_from(&ctl, DUT, set, sizeof(set));
+	EXPECT(&ctl, 0x6C, 0x02, 0x01, 0x02, 0x00);
+	/* Full, but this one is there already. */
+	CTL_SEND(0x6C, 0x01, 0x11, 0x04, 0x85, 0x01, 0x01, CTL);
+	EXPECT(&ctl, 0x6C, 0x02, 0x11, 0xFF, 0x00);
+	CTL_SEND(0x6C, 0x01, 0x12, 0x06, 0x8E, 0x01, 0x01, 0x00, CTL, 0x00);
+	EXPECT(&ctl, 0x6C, 0x02, 0x12, 0x02, 0x00);
+}
+
 ZTEST(zwave_app, test_association_group_info)
 {
 	const struct logged *l;
@@ -372,6 +410,54 @@ ZTEST(zwave_app, test_supervision)
 	EXPECT(&ctl, 0x6C, 0x02, 0x07, 0x02, 0x00);
 }
 
+/** An encapsulation that may not be inside Supervision is refused (5046 clause 4.1.3.5). */
+ZTEST(zwave_app, test_supervision_nested)
+{
+	CTL_SEND(0x6C, 0x01, 0x05, 0x07, 0x6C, 0x01, 0x06, 0x03, 0x25, 0x01, 0xFF);
+	EXPECT(&ctl, 0x6C, 0x02, 0x05, 0x00, 0x00);
+	EXPECT_NONE(&ctl, 0x6C, 0x02, 0x06);
+	zassert_equal(switch_cb_state, -1);
+}
+
+/** What is not applied is not confirmed with SUCCESS (5046 clauses 3.2.26.3 and 4.2.8.5.1). */
+ZTEST(zwave_app, test_indicator_status)
+{
+	/* An unsupported indicator besides Identify: only Identify is set. */
+	CTL_SEND(0x6C, 0x01, 0x01, 0x0D, 0x87, 0x01, 0x00, 0x03, 0x30, 0x02, 0xFF, 0x50, 0x03, 0x0A,
+		 0x50, 0x04, 0x09);
+	EXPECT(&ctl, 0x6C, 0x02, 0x01, 0x02, 0x00);
+	zassert_true(identify_on);
+	/* Nothing that is supported. */
+	CTL_SEND(0x6C, 0x01, 0x02, 0x07, 0x87, 0x01, 0x00, 0x01, 0x30, 0x02, 0xFF);
+	EXPECT(&ctl, 0x6C, 0x02, 0x02, 0x02, 0x00);
+	CTL_SEND(0x87, 0x01, 0x00);
+	zassert_false(identify_on);
+	/* Reserved Indicator 0 value. */
+	CTL_SEND(0x6C, 0x01, 0x03, 0x03, 0x87, 0x01, 0x80);
+	EXPECT(&ctl, 0x6C, 0x02, 0x03, 0x02, 0x00);
+	zassert_false(identify_on);
+}
+
+/** The Lifeline hears that Identify ended by itself (5046 clause 7.2.6.3.2). */
+ZTEST(zwave_app, test_indicator_end)
+{
+	CTL_SEND(0x85, 0x01, 0x01, CTL);
+	/* One period of 0.1 s: on for half of it. */
+	CTL_SEND(0x87, 0x01, 0x00, 0x02, 0x50, 0x03, 0x01, 0x50, 0x04, 0x01);
+	k_sleep(SETTLE);
+	zassert_within(identify_ms, 50, 5, "on for %lld ms", identify_ms);
+	EXPECT(&ctl, 0x87, 0x03, 0x00, 0x03, 0x50, 0x03, 0x00, 0x50, 0x04, 0x00, 0x50, 0x05, 0x00);
+}
+
+/** A factory reset turns the indicator off. */
+ZTEST(zwave_app, test_indicator_reset)
+{
+	CTL_SEND(0x87, 0x01, 0xFF);
+	zassert_true(identify_on);
+	zassert_ok(zwave_app_reset_locally());
+	zassert_false(identify_on);
+}
+
 ZTEST(zwave_app, test_indicator_identify)
 {
 	CTL_SEND(0x87, 0x04, 0x00);
@@ -412,6 +498,34 @@ ZTEST(zwave_app, test_powerlevel)
 	EXPECT(&ctl, 0x73, 0x06, CTL, 0x01, 0x00, 0x03);
 	CTL_SEND(0x73, 0x05);
 	EXPECT(&ctl, 0x73, 0x06, CTL, 0x01, 0x00, 0x03);
+}
+
+/** A long power level test keeps nothing else waiting, and a reset ends it. */
+ZTEST(zwave_app, test_powerlevel_long)
+{
+	int64_t start;
+
+	CTL_SEND(0x85, 0x01, 0x01, CTL);
+	/* No such NodeID. */
+	CTL_SEND(0x6C, 0x01, 0x01, 0x06, 0x73, 0x04, ZWAVE_NODE_ID_MAX + 1, 0x00, 0x00, 0x01);
+	EXPECT(&ctl, 0x6C, 0x02, 0x01, 0x02, 0x00);
+
+	CTL_SEND(0x73, 0x04, OTHER, 0x00, 0x03, 0xE8);
+	ctl.log_len = 0;
+	zwave_app_switch_update(true);
+	k_sleep(SETTLE);
+	EXPECT(&ctl, 0x25, 0x03, 0xFF, 0xFF, 0x00);
+	CTL_SEND(0x73, 0x05);
+	zassert_not_null(find(&ctl, (const uint8_t[]){0x73, 0x06, OTHER, 0x02}, 4));
+
+	start = k_uptime_get();
+	zassert_ok(zwave_app_reset_locally());
+	zassert_true(k_uptime_get() - start < MSEC_PER_SEC, "reset took %lld ms",
+		     k_uptime_get() - start);
+	other.log_len = 0;
+	k_sleep(SETTLE);
+	EXPECT(&ctl, 0x5A, 0x01);
+	zassert_equal(other.log_len, 0, "still testing");
 }
 
 ZTEST(zwave_app, test_device_reset_locally)

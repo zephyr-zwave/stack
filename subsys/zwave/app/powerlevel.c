@@ -7,6 +7,8 @@
  * @brief Powerlevel Command Class, version 1 (5046 clause 5.2.8).
  */
 
+#include <string.h>
+
 #include <zephyr/sys/byteorder.h>
 
 #include "app_internal.h"
@@ -49,13 +51,15 @@ static struct {
 	uint8_t node;
 	/** Power level of the test frames. */
 	uint8_t level;
-	/** Frames to send. */
+	/** Frames left to send; 0 if no test runs. */
 	uint16_t count;
 	/** Frames acknowledged. */
 	uint16_t acked;
 	/** Test status. */
 	uint8_t status;
 } test;
+/** Protects @ref test; never held while sending. */
+static K_MUTEX_DEFINE(test_lock);
 
 static void test_run(struct k_work *work);
 
@@ -82,20 +86,45 @@ static void test_report(uint8_t report[6])
 	sys_put_be16(test.acked, &report[4]);
 }
 
-/** Send the test frames, then report the result to the requester. */
+/**
+ * Send one test frame and queue the next, so that a long test keeps nothing else waiting; after the
+ * last, report the result to the requester.
+ */
 static void test_run(struct k_work *work)
 {
-	const struct zwave_cc_ctx ctx = {.src = test.requester, .sec = test.sec};
+	struct zwave_cc_ctx ctx;
 	uint8_t report[6];
+	uint8_t node, damping;
+	bool acked;
 
 	ARG_UNUSED(work);
 
+	k_mutex_lock(&test_lock, K_FOREVER);
+	node = test.node;
 	/* The power level is the reduction in dB. */
-	for (uint16_t i = 0; i < test.count; i++) {
-		test.acked += zwave_nwk_send_test(zwave_app_nwk(), test.node, test.level) == 0;
+	damping = test.level;
+	k_mutex_unlock(&test_lock);
+	if (node == 0) {
+		return;
+	}
+	acked = zwave_nwk_send_test(zwave_app_nwk(), node, damping) == 0;
+
+	k_mutex_lock(&test_lock, K_FOREVER);
+	if (test.count == 0) {
+		/* Reset meanwhile. */
+		k_mutex_unlock(&test_lock);
+		return;
+	}
+	test.acked += acked;
+	if (--test.count > 0) {
+		k_mutex_unlock(&test_lock);
+		k_work_submit_to_queue(&zwave_app_workq, &test_work);
+		return;
 	}
 	test.status = test.acked > 0 ? TEST_SUCCESS : TEST_FAILED;
+	ctx = (struct zwave_cc_ctx){.src = test.requester, .sec = test.sec};
 	test_report(report);
+	k_mutex_unlock(&test_lock);
 	zwave_cc_reply(&ctx, report, sizeof(report));
 }
 
@@ -121,8 +150,13 @@ static enum zwave_cc_status handle(const struct zwave_cc_ctx *ctx, const uint8_t
 		return ZWAVE_CC_SUCCESS;
 	}
 	case POWERLEVEL_TEST_NODE_SET:
-		if (len < 6 || data[3] > POWER_MINUS_9DBM || sys_get_be16(&data[4]) == 0 ||
-		    test.status == TEST_IN_PROGRESS || ctx->group) {
+		if (len < 6 || !IN_RANGE(data[2], 1, ZWAVE_NODE_ID_MAX) ||
+		    data[3] > POWER_MINUS_9DBM || sys_get_be16(&data[4]) == 0 || ctx->group) {
+			return ZWAVE_CC_FAIL;
+		}
+		k_mutex_lock(&test_lock, K_FOREVER);
+		if (test.status == TEST_IN_PROGRESS) {
+			k_mutex_unlock(&test_lock);
 			return ZWAVE_CC_FAIL;
 		}
 		test.requester = ctx->src;
@@ -132,12 +166,15 @@ static enum zwave_cc_status handle(const struct zwave_cc_ctx *ctx, const uint8_t
 		test.count = sys_get_be16(&data[4]);
 		test.acked = 0;
 		test.status = TEST_IN_PROGRESS;
+		k_mutex_unlock(&test_lock);
 		k_work_submit_to_queue(&zwave_app_workq, &test_work);
 		return ZWAVE_CC_SUCCESS;
 	case POWERLEVEL_TEST_NODE_GET: {
 		uint8_t report[6];
 
+		k_mutex_lock(&test_lock, K_FOREVER);
 		test_report(report);
+		k_mutex_unlock(&test_lock);
 		zwave_cc_reply(ctx, report, sizeof(report));
 		return ZWAVE_CC_SUCCESS;
 	}
@@ -149,11 +186,10 @@ static enum zwave_cc_status handle(const struct zwave_cc_ctx *ctx, const uint8_t
 static void reset(void)
 {
 	level = POWER_NORMAL;
-	if (test.status != TEST_IN_PROGRESS) {
-		test.node = 0;
-		test.status = TEST_FAILED;
-		test.acked = 0;
-	}
+	k_mutex_lock(&test_lock, K_FOREVER);
+	/* Ends a test that runs. */
+	memset(&test, 0, sizeof(test));
+	k_mutex_unlock(&test_lock);
 }
 
 ZWAVE_CC_DEFINE(zwave_cc_powerlevel, .cc = ZWAVE_CC_POWERLEVEL, .version = 1, .in_nif = true,

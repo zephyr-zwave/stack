@@ -338,6 +338,13 @@ enum zwave_cc_status zwave_cc_dispatch(const struct zwave_cc_ctx *ctx, const uin
 	return cc->handle(ctx, data, len);
 }
 
+/** Whether a command class encapsulates commands. */
+static bool is_encapsulation(uint8_t cc)
+{
+	return cc == ZWAVE_CC_SUPERVISION || cc == ZWAVE_CC_TRANSPORT_SERVICE ||
+	       cc == ZWAVE_CC_SECURITY_0 || cc == ZWAVE_CC_SECURITY_2;
+}
+
 /**
  * Supervision Get: run the encapsulated command once per session and report its status.
  * Supervision Report: our own report was delivered.
@@ -376,7 +383,11 @@ static enum zwave_cc_status supervision_handle(const struct zwave_cc_ctx *ctx, c
 		if (ctx->group) {
 			held.len = 0;
 		}
-		status = zwave_cc_dispatch(ctx, &data[SUPERVISION_GET_HDR_LEN], inner_len);
+		/* No other encapsulation goes inside, nor Supervision again (5046 4.1.3.5). */
+		status = is_encapsulation(data[SUPERVISION_GET_HDR_LEN])
+				 ? ZWAVE_CC_NO_SUPPORT
+				 : zwave_cc_dispatch(ctx, &data[SUPERVISION_GET_HDR_LEN],
+						     inner_len);
 	}
 	last_session[ctx->src] = SESSION_SEEN | (ctx->group ? SESSION_GROUP : 0) | sid;
 	last_status[ctx->src] = status;
@@ -426,16 +437,25 @@ static void reset_ccs(void)
 
 void zwave_app_security_changed(void)
 {
+	/* What legacy controllers must find first (5046 Table 2.4). */
+	static const uint8_t first[] = {ZWAVE_CC_ZWAVEPLUS_INFO, ZWAVE_CC_SWITCH_BINARY,
+					ZWAVE_CC_ASSOCIATION};
 	bool secure = !zwave_cc_supported_at(ZWAVE_SEC_NONE);
 	size_t n = 0;
 
 	/* Z-Wave Plus Info first (5046 clause 3.2.53.1.1); once secure, and in a lock, only
 	 * the always non-secure command classes (5046 clauses 2.1.4.3 and 7.2.6.8.3).
 	 */
-	nif_ccs[n++] = ZWAVE_CC_ZWAVEPLUS_INFO;
+	ARRAY_FOR_EACH(first, i) {
+		const struct zwave_cc *c = zwave_cc_find(first[i]);
+
+		if (c != NULL && (!secure || c->insecure)) {
+			nif_ccs[n++] = c->cc;
+		}
+	}
 	STRUCT_SECTION_FOREACH(zwave_cc, c) {
-		if (c->in_nif && c->cc != ZWAVE_CC_ZWAVEPLUS_INFO && (!secure || c->insecure) &&
-		    n < ARRAY_SIZE(nif_ccs)) {
+		if (c->in_nif && memchr(first, c->cc, sizeof(first)) == NULL &&
+		    (!secure || c->insecure) && n < ARRAY_SIZE(nif_ccs)) {
 			nif_ccs[n++] = c->cc;
 		}
 	}

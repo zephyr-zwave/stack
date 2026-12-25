@@ -110,8 +110,8 @@ Association groups
      - Use
    * - 1, Lifeline
      - 5
-     - Gets a Binary Switch Report when the light changes, an Indicator Report when Identify does, and
-       a Device Reset Locally Notification at a factory reset
+     - Gets a Binary Switch Report when the light changes, an Indicator Report when Identify
+       starts, stops or ends by itself, and a Device Reset Locally Notification at a factory reset
 
 There are no other groups, and no groups mapped to each other.
 

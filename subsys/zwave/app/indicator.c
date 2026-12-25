@@ -36,6 +36,10 @@
 #define PROP_ON_TIME               0x05
 /** On/Off Cycles: run until stopped. */
 #define CYCLES_FOREVER             0xFF
+/** Highest Indicator 0 value but for 0xFF (5046 clause 3.2.25.2). */
+#define INDICATOR_0_MAX            0x63
+/** Indicator 0 fully on. */
+#define INDICATOR_0_ON             0xFF
 /** Period used when a controller sets Indicator 0, mapped to On/Off Cycles; 1/10 s. */
 #define INDICATOR_0_PERIOD         10
 /** Milliseconds per period unit. */
@@ -51,9 +55,12 @@ static struct {
 } id;
 
 static void identify_step(struct k_work *work);
+static void report_end(struct k_work *work);
 
 /** Toggles the indicator. */
 static K_WORK_DELAYABLE_DEFINE(identify_work, identify_step);
+/** Reports that the last cycle ended, on the queue that may send. */
+static K_WORK_DEFINE(end_work, report_end);
 
 /** Switch the indicator and remember it. */
 static void set_led(bool on)
@@ -69,9 +76,11 @@ static void set_led(bool on)
 /** Milliseconds the indicator stays on in each period. */
 static uint32_t on_ms(void)
 {
-	uint8_t on = id.on_time != 0 && id.on_time <= id.period ? id.on_time : id.period / 2;
+	if (id.on_time != 0 && id.on_time <= id.period) {
+		return id.on_time * MS_PER_DECISECOND;
+	}
 
-	return on * MS_PER_DECISECOND;
+	return id.period * MS_PER_DECISECOND / 2;
 }
 
 /** End of an on or off phase. */
@@ -90,6 +99,7 @@ static void identify_step(struct k_work *work)
 	if (id.cycles == 0) {
 		id.period = 0;
 		id.on_time = 0;
+		k_work_submit_to_queue(&zwave_app_workq, &end_work);
 		return;
 	}
 	set_led(true);
@@ -148,18 +158,33 @@ static uint8_t report(uint8_t ind, uint8_t *buf)
 	return n;
 }
 
-/** Indicator Set: Indicator 0, or Identify objects; unspecified properties are 0. */
+/** Identify ended by itself: the Lifeline hears of it (5046 clause 7.2.6.3.2). */
+static void report_end(struct k_work *work)
+{
+	uint8_t buf[16];
+
+	ARG_UNUSED(work);
+	zwave_cc_lifeline_report(NULL, buf, report(INDICATOR_IDENTIFY, buf));
+}
+
+/**
+ * Indicator Set: Indicator 0, or Identify objects; unspecified properties are 0. FAIL if any part
+ * was ignored (5046 clause 4.2.8.5.1).
+ */
 static enum zwave_cc_status set(const struct zwave_cc_ctx *ctx, const uint8_t *data, uint8_t len)
 {
 	uint8_t count = len > 3 ? FIELD_GET(OBJECT_COUNT, data[3]) : 0;
 	uint8_t period = 0, cycles = 0, on_time = 0;
-	bool identify = false;
+	bool identify = false, ignored = false;
 	uint8_t buf[16];
 
 	if (len < 3) {
 		return ZWAVE_CC_FAIL;
 	}
 	if (count == 0) {
+		if (data[2] > INDICATOR_0_MAX && data[2] != INDICATOR_0_ON) {
+			return ZWAVE_CC_FAIL;
+		}
 		identify_start(data[2] ? INDICATOR_0_PERIOD : 0, data[2], 0);
 	} else {
 		for (uint8_t i = 0; i < count; i++) {
@@ -169,6 +194,7 @@ static enum zwave_cc_status set(const struct zwave_cc_ctx *ctx, const uint8_t *d
 				return ZWAVE_CC_FAIL;
 			}
 			if (o[0] != INDICATOR_IDENTIFY) {
+				ignored = true;
 				continue;
 			}
 			switch (o[1]) {
@@ -182,18 +208,19 @@ static enum zwave_cc_status set(const struct zwave_cc_ctx *ctx, const uint8_t *d
 				on_time = o[2];
 				break;
 			default:
+				ignored = true;
 				continue;
 			}
 			identify = true;
 		}
 		if (!identify) {
-			return ZWAVE_CC_NO_SUPPORT;
+			return ZWAVE_CC_FAIL;
 		}
 		identify_start(period, cycles, on_time);
 	}
 	zwave_cc_lifeline_report(ctx, buf, report(INDICATOR_IDENTIFY, buf));
 
-	return ZWAVE_CC_SUCCESS;
+	return ignored ? ZWAVE_CC_FAIL : ZWAVE_CC_SUCCESS;
 }
 
 static enum zwave_cc_status handle(const struct zwave_cc_ctx *ctx, const uint8_t *data, uint8_t len)
@@ -226,9 +253,7 @@ static enum zwave_cc_status handle(const struct zwave_cc_ctx *ctx, const uint8_t
 
 static void reset(void)
 {
-	k_work_cancel_delayable(&identify_work);
-	id.period = id.cycles = id.on_time = 0;
-	id.on = false;
+	identify_start(0, 0, 0);
 }
 
 ZWAVE_CC_DEFINE(zwave_cc_indicator, .cc = ZWAVE_CC_INDICATOR, .version = 3, .in_nif = true,
