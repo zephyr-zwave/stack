@@ -71,8 +71,8 @@
 #define CHECK_MS                3
 /** Fragments in a whole beam, of 3000 ms. */
 #define FRAGMENTS               16
-/** Fragments that reach a node that checks every 900 ms, wherever its checks fall. */
-#define FRAGMENTS_ENOUGH        10
+/** Fragments that reach a node that checks every 900 ms, wherever its checks fall: three checks. */
+#define FRAGMENTS_ENOUGH        15
 /** Longest time to wake an FL node with them, in ms: two of its checks and a period. */
 #define FRAGMENTED_WAKE_MS      2000
 /** How long an FL node stays awake after communicating, in ms (5046 8.4.8). */
