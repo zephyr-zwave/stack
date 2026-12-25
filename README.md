@@ -38,7 +38,7 @@ Twister needs it in the environment instead: `ZEPHYR_EXTRA_MODULES=<path>/zwave 
 ## Support status
 
 [docs/g9959.md](docs/g9959.md) lists the requirements of ITU-T G.9959 one by one, with the code and
-the test of each.
+the test of each; [docs/5006.md](docs/5006.md) those of 5006 chapter 4 for an end node.
 
 What the stack implements against the 2026A specification package and ITU-T G.9959. Status:
 **Yes** done, **Partial** done with the gaps listed, **No** not started, **N/A** does not
@@ -72,15 +72,16 @@ Silicon Labs' node and back, and over that node to our light.
 |---------|----------|------------|
 | Classic inclusion and exclusion | Yes (learn mode) | Yes, in direct range, also excluding nodes of other networks; no learn mode |
 | SmartStart inclusion, Included Node Information | Yes | No |
-| Network Wide Inclusion and Exclusion, Set NWI Mode, Exclude Request | Yes: joins and leaves over repeaters, and repeats for others; simulation only | No |
+| Network Wide Inclusion and Exclusion, Set NWI Mode, Exclude Request | Yes: joins and leaves over repeaters, on hardware too, with Silicon Labs' controller and repeater; repeats for others, in simulation only | No |
 | Node Information, Request Node Information | Yes | Yes |
 | Neighbour discovery: Find and Get Nodes in Range, NOP Power, Range Info, Command Complete | Yes | Yes, at inclusion and on request, for always listening and FLiRS nodes; bad links are not measured |
 | Return routes: Assign Return Route | Yes | Yes; deleting them assigns empty ones, as 5006 describes no other way |
-| Priority and SUC return routes, passing on Lost | Yes; simulation only | No |
+| Priority and SUC return routes | Yes, on hardware too | No |
 | Routed frames: sending, repeating, Routed ACK with the RSSI at each repeater | Yes | Yes: the last working route, direct range, then the shortest ones over the known neighbours |
 | Routed Error, silent ACK | Yes | Yes |
-| Explore frames | Yes: Normal, Inclusion Request and Search Result, repeating, and finding a route when all others fail; simulation only. FLiRS nodes do not repeat | Repeats and answers them; takes no Inclusion Request |
-| Lost, Accept Lost | No | No |
+| Explore frames | Yes: Normal, Inclusion Request and Search Result, repeating, and finding a route when all others fail. Repeating and finding a route in simulation only. FLiRS nodes do not repeat | Repeats and answers them; takes no Inclusion Request |
+| Lost, Accept Lost | Passes Lost on to the SUC, in simulation only; 5006 forbids sending it | No |
+| Falling back from 100 to 40 kbit/s, for each node and route (not required) | Yes; simulation only | Yes; simulation only |
 | Network Layer Security (covered commands only S2 encrypted) | Yes | No |
 | Keeping HomeID, NodeID and return routes across reboots | Yes | HomeID, node list and neighbours |
 | Forming a network, node list, removing failed nodes | N/A | Yes |
