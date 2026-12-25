@@ -449,19 +449,27 @@ static void datagram_init(void)
 	memcpy(datagram, head, sizeof(head));
 }
 
-/** Send the segment of @ref datagram at @p off from a scripted node, without clearing its log. */
-static void send_segment_from(struct peer *p, uint8_t sid, uint16_t off, bool bad_fcs)
+/** Send the segment of @ref datagram at @p off from a scripted node, without clearing its log; with
+ * @p ext, a header extension and the reserved bits set.
+ */
+static void send_segment_to(struct peer *p, uint8_t dst, uint8_t sid, uint16_t off, bool bad_fcs,
+			    bool ext)
 {
-	uint8_t f[TS_SEG + 7];
+	static const uint8_t extension[] = {0x02, 0xAA, 0xBB};
+	uint8_t f[TS_SEG + 7 + sizeof(extension)];
 	uint8_t plen = MIN(TS_SEG, sizeof(datagram) - off);
 	uint8_t n = 0;
 
 	f[n++] = 0x55;
 	f[n++] = off == 0 ? 0xC0 : 0xE0;
 	f[n++] = sizeof(datagram);
-	f[n++] = sid << 4;
+	f[n++] = (sid << 4) | (ext ? 0x08 : 0) | (ext && off == 0 ? 0x07 : 0);
 	if (off != 0) {
 		f[n++] = off;
+	}
+	if (ext) {
+		memcpy(&f[n], extension, sizeof(extension));
+		n += sizeof(extension);
 	}
 	memcpy(&f[n], &datagram[off], plen);
 	n += plen;
@@ -469,9 +477,9 @@ static void send_segment_from(struct peer *p, uint8_t sid, uint16_t off, bool ba
 	n += 2;
 
 	const struct zwave_mac_tx tx = {
-		.dst = DUT,
+		.dst = dst,
 		.seq = (p->seq++ % 0xF) + 1,
-		.ack_req = true,
+		.ack_req = dst != ZWAVE_NODE_ID_BROADCAST,
 		.channel = EU_CH_R1_R2,
 		.rate = ZWAVE_RADIO_RATE_R2,
 		.payload = f,
@@ -480,6 +488,12 @@ static void send_segment_from(struct peer *p, uint8_t sid, uint16_t off, bool ba
 
 	zassert_ok(zwave_mac_send(&p->mac, &tx));
 	k_sleep(TS_SETTLE);
+}
+
+/** The same to the node under test, without extension. */
+static void send_segment_from(struct peer *p, uint8_t sid, uint16_t off, bool bad_fcs)
+{
+	send_segment_to(p, DUT, sid, off, bad_fcs, false);
 }
 
 /** The same from the controller. */
@@ -527,6 +541,38 @@ ZTEST(zwave_app, test_transport_service_receive)
 	send_segment(3, 78, false);
 	EXPECT(&ctl, 0x55, 0xE8, 0x30);
 	zassert_equal(count(&ctl, (const uint8_t[]){0x6C, 0x02}, 2), 0);
+}
+
+/** Header extensions and reserved bits are ignored (G.9959 clauses 10.1.3.1.3 and 10.1.3.1.4). */
+ZTEST(zwave_app, test_transport_service_extension)
+{
+	datagram_init();
+	ctl.log_len = 0;
+	for (uint16_t off = 0; off < sizeof(datagram); off += TS_SEG) {
+		send_segment_to(&ctl, DUT, 9, off, false, true);
+	}
+	EXPECT(&ctl, 0x55, 0xE8, 0x90);
+	EXPECT(&ctl, 0x6C, 0x02, 0x05, 0xFF, 0x00);
+	zassert_equal(switch_cb_state, 1);
+}
+
+/** A broadcast datagram is taken, but never answered, also if a segment is missing (G.9959
+ * clauses 10.1.3.3 to 10.1.3.6.2).
+ */
+ZTEST(zwave_app, test_transport_service_broadcast)
+{
+	datagram_init();
+	ctl.log_len = 0;
+	for (uint16_t off = 0; off < sizeof(datagram); off += TS_SEG) {
+		send_segment_to(&ctl, ZWAVE_NODE_ID_BROADCAST, 10, off, false, false);
+	}
+	zassert_equal(switch_cb_state, 1);
+	zassert_equal(count(&ctl, (const uint8_t[]){0x55}, 1), 0);
+
+	send_segment_to(&ctl, ZWAVE_NODE_ID_BROADCAST, 11, 0, false, false);
+	send_segment_to(&ctl, ZWAVE_NODE_ID_BROADCAST, 11, 2 * TS_SEG, false, false);
+	k_sleep(TS_RX_WAIT);
+	zassert_equal(count(&ctl, (const uint8_t[]){0x55}, 1), 0);
 }
 
 /** A lost or corrupted middle segment is requested (5046 clause 4.2.11.2.3). */
@@ -690,6 +736,31 @@ ZTEST(zwave_app, test_transport_service_tie)
 		zassert_not_null(first);
 		send_from(p, DUT, (const uint8_t[]){0x55, 0xE8, first->data[3]}, 3);
 	}
+}
+
+/** Pauses between segments (G.9959 clause 10.1.2.2). Segment Wait: a pause of 100 ms for each
+ * pending segment, then the datagram from its first segment (clause 10.1.3.5.3).
+ */
+ZTEST(zwave_app, test_transport_service_wait)
+{
+	const struct logged *first;
+
+	datagram_init();
+	ctl.log_len = 0;
+	zassert_ok(zwave_cc_send(CTL, ZWAVE_SEC_NONE, datagram, sizeof(datagram)));
+	/* Three segments take some 60 ms, and the two pauses 35 ms each. */
+	k_sleep(K_MSEC(90));
+	zassert_equal(segments_got(&ctl), 2, "no pause between segments");
+	k_sleep(SETTLE);
+	zassert_equal(segments_got(&ctl), 3);
+	CTL_SEND(0x55, 0xF0, 0x04);
+	k_sleep(K_MSEC(150));
+	zassert_equal(segments_got(&ctl), 0, "no pause");
+	k_sleep(K_MSEC(300));
+	zassert_equal(segments_got(&ctl), 3);
+	first = find(&ctl, (const uint8_t[]){0x55, 0xC0}, 2);
+	zassert_not_null(first);
+	CTL_SEND(0x55, 0xE8, first->data[3]);
 }
 
 /** What the node under test has in flash. */
