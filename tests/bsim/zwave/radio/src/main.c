@@ -36,6 +36,12 @@ static const struct device *const b = DEVICE_DT_GET(DT_NODELABEL(radio_b));
 /** Longest PSDU without FCS at R1 and R2. */
 #define MAX_PSDU_R1_R2 (ZWAVE_RADIO_MAX_FRAME_SIZE_R1_R2 - ZWAVE_RADIO_FCS_SIZE_R1_R2)
 
+/** aPhyTurnaroundTimeRXTX, in µs (G.9959 Table 7-27). */
+#define TURNAROUND_US 1000
+
+/** Resolution of the time measured, in µs. */
+#define TURNAROUND_SLACK_US 50
+
 /** Longest time between A's transmissions besides the rules', in ms: air time and the bridge. */
 #define TX_MS 6
 
@@ -159,6 +165,53 @@ ZTEST(zwave_radio, test_other_region)
 	zassert_ok(zwave_radio_start(b, rx_cb, NULL));
 	zassert_ok(zwave_radio_tx(a, EU_CH_R3, ZWAVE_RADIO_RATE_R3, psdu, sizeof(psdu), 0));
 	zassert_equal(k_sem_take(&rx_sem, RX_WAIT), -EAGAIN, "US radio heard EU");
+}
+
+/** How long A took to answer, from the end of the frame to that of the answer, in µs. */
+static uint32_t answer_us;
+
+/** Answer a frame at once, as the MAC does with an ACK. */
+static void answer_cb(const struct device *dev, const struct zwave_radio_rx_frame *frame,
+		      void *user_data)
+{
+	const int64_t start = k_uptime_ticks();
+
+	ARG_UNUSED(user_data);
+
+	zassert_ok(zwave_radio_tx(dev, frame->channel, frame->rate, frame->psdu, frame->len, 0));
+	answer_us = k_ticks_to_us_near32(k_uptime_ticks() - start);
+	k_sem_give(&rx_sem);
+}
+
+/** An answer starts aPhyTurnaroundTimeRXTX after the frame, not earlier (G.9959 7.1.2.5.9). */
+ZTEST(zwave_radio, test_turnaround)
+{
+	static const struct {
+		uint8_t channel;
+		enum zwave_radio_rate rate;
+		/** Preamble (G.9959 Table 7-10), start of frame, PSDU and FCS, in bytes. */
+		uint32_t bytes;
+		uint32_t bit_rate;
+	} cases[] = {
+		{EU_CH_R3, ZWAVE_RADIO_RATE_R3, 40 + 1 + MIN_PSDU + ZWAVE_RADIO_FCS_SIZE_R3,
+		 KHZ(100)},
+		{EU_CH_R1_R2, ZWAVE_RADIO_RATE_R2,
+		 10 + 1 + MIN_PSDU + ZWAVE_RADIO_FCS_SIZE_R1_R2, KHZ(40)},
+		{EU_CH_R1_R2, ZWAVE_RADIO_RATE_R1,
+		 10 + 1 + MIN_PSDU + ZWAVE_RADIO_FCS_SIZE_R1_R2, 9600},
+	};
+	static const uint8_t psdu[MIN_PSDU] = {0x01};
+
+	zassert_ok(zwave_radio_start(a, answer_cb, NULL));
+	zassert_ok(zwave_radio_start(b, NULL, NULL));
+	ARRAY_FOR_EACH_PTR(cases, c) {
+		uint32_t air_us = c->bytes * BITS_PER_BYTE * USEC_PER_SEC / c->bit_rate;
+
+		zassert_ok(zwave_radio_tx(b, c->channel, c->rate, psdu, sizeof(psdu), 0));
+		zassert_ok(k_sem_take(&rx_sem, RX_WAIT));
+		TC_PRINT("R%d: %u us after the frame\n", c->rate + 1, answer_us - air_us);
+		zassert_within(answer_us, air_us + TURNAROUND_US, TURNAROUND_SLACK_US);
+	}
 }
 
 /** Every channel of every plan carries each of its data rates. */

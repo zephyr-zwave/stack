@@ -49,6 +49,12 @@ LOG_MODULE_REGISTER(zwave_radio_efr32, CONFIG_ZWAVE_RADIO_LOG_LEVEL);
  */
 #define ANSWER_US 1500
 
+/** aPhyTurnaroundTimeRXTX, in µs: the earliest start of an answer (G.9959 Table 7-27). */
+#define TURNAROUND_US 1000
+
+/** Shortest notice RAIL gets of a transmission at a given time, in µs. */
+#define SCHEDULE_US 300
+
 /** An hour, in ms. */
 #define HOUR_MS ((int64_t)SEC_PER_HOUR * MSEC_PER_SEC)
 
@@ -206,10 +212,18 @@ static void efr32_rx_event(struct efr32_data *data)
 	    sl_rail_copy_rx_packet(data->handle, f.psdu, &info) != SL_RAIL_STATUS_NO_ERROR) {
 		return;
 	}
+	details.time_received.total_packet_bytes =
+		info.packet_bytes +
+		(rail_regions[data->region]->baud_rate[details.channel] == SL_RAIL_ZWAVE_BAUD_100_K
+			 ? ZWAVE_RADIO_FCS_SIZE_R3
+			 : ZWAVE_RADIO_FCS_SIZE_R1_R2);
+	if (sl_rail_get_rx_time_frame_end(data->handle, &details) != SL_RAIL_STATUS_NO_ERROR) {
+		return;
+	}
+	f.end = details.time_received.packet_time;
 	f.len = info.packet_bytes;
 	f.rail_channel = details.channel;
 	f.rssi_dbm = details.rssi_dbm;
-	f.end = sl_rail_get_time(data->handle);
 
 	if (k_msgq_put(&data->rxq, &f, K_NO_WAIT) != 0) {
 		return; /* Like a frame lost on air; the MAC retransmits. */
@@ -508,6 +522,30 @@ static void efr32_sent(struct efr32_data *data, uint8_t channel, sl_rail_time_t 
 	}
 }
 
+/**
+ * @brief Send what is in the TX FIFO without a CCA, not before aPhyTurnaroundTimeRXTX after the
+ *	  last frame given to the callback: the node that sent it may not listen earlier.
+ */
+static sl_rail_status_t efr32_answer(struct efr32_data *data, uint8_t rail_channel)
+{
+	const sl_rail_scheduled_tx_config_t at = {
+		.when = data->rx_end + TURNAROUND_US,
+		.mode = SL_RAIL_TIME_ABSOLUTE,
+		.tx_during_rx = SL_RAIL_SCHEDULED_TX_DURING_RX_POSTPONE_TX,
+	};
+	const uint32_t since_us = sl_rail_get_time(data->handle) - data->rx_end;
+
+	if (since_us < TURNAROUND_US - SCHEDULE_US) {
+		return sl_rail_start_scheduled_tx(data->handle, rail_channel,
+						  SL_RAIL_TX_OPTIONS_DEFAULT, &at, NULL);
+	}
+	if (since_us < TURNAROUND_US) {
+		k_busy_wait(TURNAROUND_US - since_us);
+	}
+
+	return sl_rail_start_tx(data->handle, rail_channel, SL_RAIL_TX_OPTIONS_DEFAULT, NULL);
+}
+
 /** @copydoc zwave_radio_tx */
 static int efr32_tx(const struct device *dev, uint8_t channel, enum zwave_radio_rate rate,
 		    const uint8_t *psdu, uint8_t len, uint32_t flags)
@@ -562,8 +600,7 @@ static int efr32_tx(const struct device *dev, uint8_t channel, enum zwave_radio_
 		status = sl_rail_start_cca_lbt_tx(data->handle, rail_channel,
 						  SL_RAIL_TX_OPTIONS_DEFAULT, &lbt, NULL);
 	} else {
-		status = sl_rail_start_tx(data->handle, rail_channel, SL_RAIL_TX_OPTIONS_DEFAULT,
-					  NULL);
+		status = efr32_answer(data, rail_channel);
 	}
 	if (status != SL_RAIL_STATUS_NO_ERROR) {
 		LOG_ERR("TX start failed: %d", (int)status);
