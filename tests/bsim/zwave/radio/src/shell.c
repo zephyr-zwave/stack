@@ -122,4 +122,38 @@ ZTEST(zwave_radio_shell, test_rx_print)
 	zassert_is_null(strstr(out, "rx ch"), "printed after rx off: %s", out);
 }
 
+/** rx quiet prints nothing; count tells how many frames came since the last time. */
+ZTEST(zwave_radio_shell, test_count)
+{
+	static const uint8_t psdu[] = {0xc0, 0xff, 0xee, 0x01, 0x41, 0x01, 0x0d, 0x0a};
+	const struct shell *sh = shell_backend_dummy_get_ptr();
+	size_t size;
+	const char *out;
+
+	zassert_ok(run("zwave_radio count"));
+	zassert_ok(run("zwave_radio rx quiet"));
+	zassert_ok(zwave_radio_start(b, b_rx, NULL));
+	for (int i = 0; i < 3; i++) {
+		zassert_ok(zwave_radio_tx(b, EU_CH_R3, ZWAVE_RADIO_RATE_R3, psdu, sizeof(psdu), 0));
+	}
+	k_sleep(RX_WAIT);
+	out = shell_backend_dummy_get_output(sh, &size);
+	zassert_is_null(strstr(out, "rx ch"), "printed: %s", out);
+
+	zassert_ok(run("zwave_radio count"));
+	zassert_not_null(strstr(shell_backend_dummy_get_output(sh, &size), "3 frames"));
+	zassert_ok(run("zwave_radio count"));
+	zassert_not_null(strstr(shell_backend_dummy_get_output(sh, &size), "0 frames"));
+}
+
+/** stream refuses bad arguments and a started radio. What it sends is not simulated. */
+ZTEST(zwave_radio_shell, test_stream)
+{
+	zassert_equal(run("zwave_radio stream 0 r3 noise"), -EINVAL);
+	zassert_equal(run("zwave_radio stream 0 r1 carrier"), -EINVAL, "EU F1 has no R1");
+	zassert_equal(run("zwave_radio stream 3 r3 carrier"), -EINVAL);
+	zassert_ok(run("zwave_radio rx quiet"));
+	zassert_equal(run("zwave_radio stream 0 r3 carrier"), -EBUSY);
+}
+
 ZTEST_SUITE(zwave_radio_shell, NULL, setup, before, NULL, NULL);

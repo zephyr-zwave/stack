@@ -144,6 +144,8 @@ struct efr32_data {
 	int64_t airtime_at;
 	/** A beam check is running. */
 	bool beam_check;
+	/** A stream is being sent. */
+	bool stream;
 	/** A beam check changed RAIL's setup; @ref efr32_start must restore it. */
 	bool beam_setup;
 	/** Given when a beam check ends. */
@@ -371,7 +373,7 @@ static int efr32_set_region(const struct device *dev, enum zwave_radio_region re
 	}
 
 	k_mutex_lock(&data->lock, K_FOREVER);
-	ret = data->started ? -EBUSY : efr32_config_region(data, region);
+	ret = data->started || data->stream ? -EBUSY : efr32_config_region(data, region);
 	k_mutex_unlock(&data->lock);
 
 	return ret;
@@ -411,7 +413,7 @@ static int efr32_start(const struct device *dev, zwave_radio_rx_cb_t cb, void *u
 	}
 
 	k_mutex_lock(&data->lock, K_FOREVER);
-	if (data->started) {
+	if (data->started || data->stream) {
 		ret = -EALREADY;
 		goto out;
 	}
@@ -454,6 +456,12 @@ static int efr32_stop(const struct device *dev)
 
 	k_mutex_lock(&data->lock, K_FOREVER);
 	data->started = false;
+#ifdef CONFIG_ZWAVE_RADIO_SHELL
+	if (data->stream) {
+		(void)sl_rail_stop_tx_stream(data->handle);
+		data->stream = false;
+	}
+#endif
 	(void)sl_rail_idle(data->handle, SL_RAIL_IDLE_ABORT, true);
 	(void)sl_rail_enable_rx_channel_hopping(data->handle, false, true);
 	k_msgq_purge(&data->rxq);
@@ -625,7 +633,7 @@ static int efr32_receive_beam(const struct device *dev, uint8_t node_id,
 	int ret = -EIO;
 
 	k_mutex_lock(&data->lock, K_FOREVER);
-	if (data->started) {
+	if (data->started || data->stream) {
 		k_mutex_unlock(&data->lock);
 		return -EBUSY;
 	}
@@ -736,6 +744,39 @@ out:
 	return ret;
 }
 
+#ifdef CONFIG_ZWAVE_RADIO_SHELL
+/** @copydoc zwave_radio_tx_stream */
+static int efr32_tx_stream(const struct device *dev, uint8_t channel, enum zwave_radio_rate rate,
+			   enum zwave_radio_stream stream)
+{
+	static const sl_rail_stream_mode_t modes[ZWAVE_RADIO_STREAM_COUNT] = {
+		[ZWAVE_RADIO_STREAM_CARRIER] = SL_RAIL_STREAM_CARRIER_WAVE,
+		[ZWAVE_RADIO_STREAM_10] = SL_RAIL_STREAM_10_STREAM,
+		[ZWAVE_RADIO_STREAM_1000] = SL_RAIL_STREAM_1000_STREAM,
+	};
+	struct efr32_data *data = dev->data;
+	int ret = 0;
+
+	k_mutex_lock(&data->lock, K_FOREVER);
+	if (data->started || data->stream) {
+		ret = -EBUSY;
+	} else if (channel >= ZWAVE_RADIO_MAX_CHANNELS || rate >= ZWAVE_RADIO_RATE_COUNT ||
+		   stream >= ZWAVE_RADIO_STREAM_COUNT ||
+		   data->rail_channel[channel][rate] == NO_RAIL_CHANNEL) {
+		ret = -EINVAL;
+	} else if (sl_rail_start_tx_stream(data->handle, data->rail_channel[channel][rate],
+					   modes[stream], SL_RAIL_TX_OPTIONS_DEFAULT) !=
+		   SL_RAIL_STATUS_NO_ERROR) {
+		ret = -EIO;
+	} else {
+		data->stream = true;
+	}
+	k_mutex_unlock(&data->lock);
+
+	return ret;
+}
+#endif
+
 /** Driver API of the EFR32 radio. */
 static DEVICE_API(zwave_radio, efr32_api) = {
 	.set_region = efr32_set_region,
@@ -745,6 +786,9 @@ static DEVICE_API(zwave_radio, efr32_api) = {
 	.tx = efr32_tx,
 	.receive_beam = efr32_receive_beam,
 	.tx_beam = efr32_tx_beam,
+#ifdef CONFIG_ZWAVE_RADIO_SHELL
+	.tx_stream = efr32_tx_stream,
+#endif
 };
 
 /** Bring RAIL up in Z-Wave mode on the default plan, receiver off. */

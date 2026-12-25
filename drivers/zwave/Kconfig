@@ -53,6 +53,7 @@ config ZWAVE_RADIO_SHELL
 	depends on SHELL
 	help
 	  The zwave_radio shell command: frequency plan, transmit power,
-	  receiver on/off with a dump of every received frame, and transmit.
+	  receiver on/off with a dump or a count of the received frames,
+	  transmit, and the streams that a test laboratory measures.
 
 endif # ZWAVE_RADIO

@@ -12,6 +12,7 @@
 #include <strings.h>
 #include <zephyr/drivers/zwave_radio.h>
 #include <zephyr/shell/shell.h>
+#include <zephyr/sys/atomic.h>
 #include <zephyr/sys/util.h>
 
 /** The radio the commands act on. */
@@ -39,6 +40,16 @@ static const char *const rate_names[ZWAVE_RADIO_RATE_COUNT] = {
 	[ZWAVE_RADIO_RATE_R3] = "r3",
 };
 
+/** Names of @ref zwave_radio_stream values, as typed. */
+static const char *const stream_names[ZWAVE_RADIO_STREAM_COUNT] = {
+	[ZWAVE_RADIO_STREAM_CARRIER] = "carrier",
+	[ZWAVE_RADIO_STREAM_10] = "10",
+	[ZWAVE_RADIO_STREAM_1000] = "1000",
+};
+
+/** Frames received since the last count command. */
+static atomic_t rx_count;
+
 /**
  * @brief Find @p name in @p names.
  *
@@ -58,7 +69,18 @@ static int find_name(const char *const *names, size_t count, const char *name)
 	return -1;
 }
 
-/** Print a received frame on @ref rx_shell. */
+/** Only count a received frame. */
+static void count_frame(const struct device *dev, const struct zwave_radio_rx_frame *frame,
+			void *user_data)
+{
+	ARG_UNUSED(dev);
+	ARG_UNUSED(frame);
+	ARG_UNUSED(user_data);
+
+	atomic_inc(&rx_count);
+}
+
+/** Count a received frame and print it on @ref rx_shell. */
 static void print_frame(const struct device *dev, const struct zwave_radio_rx_frame *frame,
 			void *user_data)
 {
@@ -66,8 +88,7 @@ static void print_frame(const struct device *dev, const struct zwave_radio_rx_fr
 	static char hex[ZWAVE_RADIO_MAX_FRAME_SIZE * HEX_BYTE_CHARS + 1];
 	size_t pos = 0;
 
-	ARG_UNUSED(dev);
-	ARG_UNUSED(user_data);
+	count_frame(dev, frame, user_data);
 
 	for (uint8_t i = 0; i < frame->len; i++) {
 		pos += snprintk(&hex[pos], sizeof(hex) - pos, " %02x", frame->psdu[i]);
@@ -107,7 +128,7 @@ static int cmd_power(const struct shell *sh, size_t argc, char **argv)
 	return ret;
 }
 
-/** zwave_radio rx on|off */
+/** zwave_radio rx on|quiet|off */
 static int cmd_rx(const struct shell *sh, size_t argc, char **argv)
 {
 	int ret;
@@ -115,12 +136,44 @@ static int cmd_rx(const struct shell *sh, size_t argc, char **argv)
 	if (strcmp(argv[1], "on") == 0) {
 		rx_shell = sh;
 		ret = zwave_radio_start(radio, print_frame, NULL);
+	} else if (strcmp(argv[1], "quiet") == 0) {
+		ret = zwave_radio_start(radio, count_frame, NULL);
 	} else if (strcmp(argv[1], "off") == 0) {
 		ret = zwave_radio_stop(radio);
 	} else {
-		shell_error(sh, "on or off");
+		shell_error(sh, "on, quiet or off");
 		return -EINVAL;
 	}
+	if (ret != 0) {
+		shell_error(sh, "failed: %d", ret);
+	}
+
+	return ret;
+}
+
+/** zwave_radio count */
+static int cmd_count(const struct shell *sh, size_t argc, char **argv)
+{
+	ARG_UNUSED(argc);
+	ARG_UNUSED(argv);
+
+	shell_print(sh, "%ld frames", (long)atomic_clear(&rx_count));
+
+	return 0;
+}
+
+/** zwave_radio stream <channel> <rate> <carrier|10|1000> */
+static int cmd_stream(const struct shell *sh, size_t argc, char **argv)
+{
+	int rate = find_name(rate_names, ARRAY_SIZE(rate_names), argv[2]);
+	int stream = find_name(stream_names, ARRAY_SIZE(stream_names), argv[3]);
+	int ret;
+
+	if (rate < 0 || stream < 0) {
+		shell_error(sh, "usage: stream <channel> <r1|r2|r3> <carrier|10|1000>");
+		return -EINVAL;
+	}
+	ret = zwave_radio_tx_stream(radio, (uint8_t)strtoul(argv[1], NULL, 0), rate, stream);
 	if (ret != 0) {
 		shell_error(sh, "failed: %d", ret);
 	}
@@ -154,7 +207,13 @@ SHELL_STATIC_SUBCMD_SET_CREATE(
 	SHELL_CMD_ARG(region, NULL, "Frequency plan: anz cn eu hk il in jp kr ru us", cmd_region, 2,
 		      0),
 	SHELL_CMD_ARG(power, NULL, "Transmit power <dBm>", cmd_power, 2, 0),
-	SHELL_CMD_ARG(rx, NULL, "Receiver on|off; prints each frame", cmd_rx, 2, 0),
+	SHELL_CMD_ARG(rx, NULL, "Receiver on|quiet|off; on prints each frame. off also ends a stream",
+		      cmd_rx, 2, 0),
+	SHELL_CMD_ARG(count, NULL, "Frames received since the last time", cmd_count, 1, 0),
+	SHELL_CMD_ARG(stream, NULL,
+		      "Transmit without a pause <channel> <r1|r2|r3> <carrier|10|1000>, in a "
+		      "shielded or cabled setup only",
+		      cmd_stream, 4, 0),
 	SHELL_CMD_ARG(tx, NULL, "Transmit <channel> <r1|r2|r3> <hex psdu> [cca]", cmd_tx, 4, 1),
 	SHELL_SUBCMD_SET_END);
 

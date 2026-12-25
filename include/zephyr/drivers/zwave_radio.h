@@ -132,6 +132,18 @@ struct zwave_radio_rx_frame {
 	int8_t rssi_dbm;
 };
 
+/** What @ref zwave_radio_tx_stream sends. */
+enum zwave_radio_stream {
+	/** A carrier without modulation (5013 cases 3.2 and 3.6). */
+	ZWAVE_RADIO_STREAM_CARRIER,
+	/** The bits 10, repeated (5013 cases 3.3 and 3.4). */
+	ZWAVE_RADIO_STREAM_10,
+	/** The bits 1000, repeated (5013 case 3.5). */
+	ZWAVE_RADIO_STREAM_1000,
+	/** Number of streams. */
+	ZWAVE_RADIO_STREAM_COUNT,
+};
+
 /** A received beam frame (G.9959 clause 8.1.3.10). */
 struct zwave_radio_beam {
 	/** NodeID the beam wakes, 0xFF for all. */
@@ -162,6 +174,9 @@ __subsystem struct zwave_radio_driver_api {
 			    struct zwave_radio_beam *beam);
 	int (*tx_beam)(const struct device *dev, uint8_t channel,
 		       const struct zwave_radio_beam *beam, uint32_t duration_ms);
+	/* Optional */
+	int (*tx_stream)(const struct device *dev, uint8_t channel, enum zwave_radio_rate rate,
+			 enum zwave_radio_stream stream);
 };
 /** @endcond */
 
@@ -307,6 +322,32 @@ static inline int zwave_radio_tx_beam(const struct device *dev, uint8_t channel,
 				      const struct zwave_radio_beam *beam, uint32_t duration_ms)
 {
 	return DEVICE_API_GET(zwave_radio, dev)->tx_beam(dev, channel, beam, duration_ms);
+}
+
+/**
+ * @brief Transmit without a pause until @ref zwave_radio_stop, for measurements in a laboratory.
+ *
+ * The radio must be stopped. There is no CCA, and no rule on when to transmit is followed: only
+ * for a shielded or cabled setup. Drivers have it with @kconfig{CONFIG_ZWAVE_RADIO_SHELL}.
+ *
+ * @param dev The radio.
+ * @param channel Channel index, 0 for F1.
+ * @param rate Data rate; the plan must have it on @p channel.
+ * @param stream What to send.
+ * @retval 0 Started.
+ * @retval -EINVAL Bad channel, rate or stream.
+ * @retval -EBUSY The radio is started, or already sends a stream.
+ * @retval -ENOSYS The driver does not have it.
+ * @retval -EIO The radio failed.
+ */
+static inline int zwave_radio_tx_stream(const struct device *dev, uint8_t channel,
+					enum zwave_radio_rate rate, enum zwave_radio_stream stream)
+{
+	if (DEVICE_API_GET(zwave_radio, dev)->tx_stream == NULL) {
+		return -ENOSYS;
+	}
+
+	return DEVICE_API_GET(zwave_radio, dev)->tx_stream(dev, channel, rate, stream);
 }
 
 /**
