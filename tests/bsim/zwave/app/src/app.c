@@ -433,6 +433,9 @@ ZTEST(zwave_app, test_device_reset_locally)
 /** A little longer than aSarSegmentCompleteTimeoutR2. */
 #define TS_TX_WAIT  K_MSEC(1100)
 
+/** Within the transmission of the first of three segments. */
+#define TS_TIE      K_MSEC(5)
+
 /** A 100-byte datagram, 3 segments: Supervision Get (Session 5) of Basic Set 0xFF, padded. */
 static uint8_t datagram[100];
 
@@ -446,8 +449,8 @@ static void datagram_init(void)
 	memcpy(datagram, head, sizeof(head));
 }
 
-/** Send the segment of @ref datagram at @p off from the controller, without clearing its log. */
-static void send_segment(uint8_t sid, uint16_t off, bool bad_fcs)
+/** Send the segment of @ref datagram at @p off from a scripted node, without clearing its log. */
+static void send_segment_from(struct peer *p, uint8_t sid, uint16_t off, bool bad_fcs)
 {
 	uint8_t f[TS_SEG + 7];
 	uint8_t plen = MIN(TS_SEG, sizeof(datagram) - off);
@@ -467,7 +470,7 @@ static void send_segment(uint8_t sid, uint16_t off, bool bad_fcs)
 
 	const struct zwave_mac_tx tx = {
 		.dst = DUT,
-		.seq = (ctl.seq++ % 0xF) + 1,
+		.seq = (p->seq++ % 0xF) + 1,
 		.ack_req = true,
 		.channel = EU_CH_R1_R2,
 		.rate = ZWAVE_RADIO_RATE_R2,
@@ -475,8 +478,14 @@ static void send_segment(uint8_t sid, uint16_t off, bool bad_fcs)
 		.payload_len = n,
 	};
 
-	zassert_ok(zwave_mac_send(&ctl.mac, &tx));
+	zassert_ok(zwave_mac_send(&p->mac, &tx));
 	k_sleep(TS_SETTLE);
+}
+
+/** The same from the controller. */
+static void send_segment(uint8_t sid, uint16_t off, bool bad_fcs)
+{
+	send_segment_from(&ctl, sid, off, bad_fcs);
 }
 
 /** Frames from the node under test that start with these bytes. */
@@ -638,6 +647,49 @@ ZTEST(zwave_app, test_transport_service_send)
 		   "did not give up after one retry");
 	k_sleep(SETTLE);
 	CTL_SEND(0x55, 0xE8, (sid + 1) << 4);
+}
+
+/** Segments of @ref datagram that a scripted node got. */
+static size_t segments_got(struct peer *p)
+{
+	return count(p, (const uint8_t[]){0x55, 0xC0, sizeof(datagram)}, 3) +
+	       count(p, (const uint8_t[]){0x55, 0xE0, sizeof(datagram)}, 3);
+}
+
+/** Two nodes send to each other: the lower NodeID gives way, and sends its datagram after the
+ * other (G.9959 clause 10.1.3.6.4).
+ */
+ZTEST(zwave_app, test_transport_service_tie)
+{
+	struct peer *const peers[] = {&other, &ctl};
+	static const uint8_t nodes[] = {OTHER, CTL};
+
+	datagram_init();
+	ARRAY_FOR_EACH(peers, i) {
+		struct peer *p = peers[i];
+		bool yields = nodes[i] > DUT;
+		const struct logged *first;
+		size_t before;
+
+		p->log_len = 0;
+		zassert_ok(zwave_cc_send(nodes[i], ZWAVE_SEC_NONE, datagram, sizeof(datagram)));
+		k_sleep(TS_TIE);
+		send_segment_from(p, 8, 0, false);
+		before = segments_got(p);
+		send_segment_from(p, 8, TS_SEG, false);
+		send_segment_from(p, 8, 2 * TS_SEG, false);
+		EXPECT(p, 0x55, 0xE8, 0x80);
+		zassert_equal(segments_got(p), yields ? before : 3, "to %u", nodes[i]);
+		if (yields) {
+			zassert_true(before < 3, "nothing left to abort");
+			p->log_len = 0;
+			k_sleep(TS_RX_WAIT);
+			zassert_equal(segments_got(p), 3, "datagram lost");
+		}
+		first = find(p, (const uint8_t[]){0x55, 0xC0}, 2);
+		zassert_not_null(first);
+		send_from(p, DUT, (const uint8_t[]){0x55, 0xE8, first->data[3]}, 3);
+	}
 }
 
 /** What the node under test has in flash. */

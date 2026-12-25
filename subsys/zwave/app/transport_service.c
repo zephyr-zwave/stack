@@ -214,6 +214,23 @@ static void rx_timeout(struct k_work *work)
 	send_request(src, sid, offset);
 }
 
+/**
+ * @brief Give way to a node that sends us a datagram while we send it one, if its NodeID is higher
+ *	  (G.9959 clause 10.1.3.6.4). Lock held.
+ *
+ * Aborted is only this attempt: the datagram starts again after the other one, whose segments keep
+ * postponing it. With all segments sent there is nothing left to abort.
+ */
+static void tie_break(uint8_t src)
+{
+	if (tx.busy && tx.step != TX_TIMEOUT && tx.dst == src &&
+	    zwave_nwk_node_id(zwave_app_nwk()) < src) {
+		tx.step = TX_ALL;
+		tx.gen++;
+		k_work_reschedule_for_queue(&zwave_app_workq, &tx_work, RX_TIMEOUT);
+	}
+}
+
 /** First or Subsequent Segment. */
 static enum zwave_cc_status segment(const struct zwave_cc_ctx *ctx, const uint8_t *data,
 				    uint8_t len)
@@ -276,6 +293,7 @@ static enum zwave_cc_status segment(const struct zwave_cc_ctx *ctx, const uint8_
 		goto out;
 	}
 
+	tie_break(ctx->src);
 	memcpy(&rx.buf[offset], &data[hdr], plen);
 	for (uint16_t i = offset; i < offset + plen; i++) {
 		rx.got[i / BITS_PER_BYTE] |= BIT(i % BITS_PER_BYTE);
@@ -514,6 +532,5 @@ static void reset(void)
 	k_mutex_unlock(&ts_lock);
 }
 
-/* shortcut: no tie-breaking between two nodes sending to each other (G.9959 10.1.3.6.4). */
 ZWAVE_CC_DEFINE(zwave_cc_transport_service, .cc = ZWAVE_CC_TRANSPORT_SERVICE, .version = 2,
 		.in_nif = true, .insecure = true, .handle = handle, .reset = reset);
