@@ -72,14 +72,14 @@ Silicon Labs' node and back, and over that node to our light.
 |---------|----------|------------|
 | Classic inclusion and exclusion | Yes (learn mode) | Yes, in direct range, also excluding nodes of other networks; no learn mode |
 | SmartStart inclusion, Included Node Information | Yes | No |
-| Network Wide Inclusion and Exclusion, Set NWI Mode, Exclude Request | Yes: joins and leaves over repeaters, on hardware too, with Silicon Labs' controller and repeater; repeats for others, in simulation only | No |
+| Network Wide Inclusion and Exclusion, Set NWI Mode, Exclude Request | Yes: joins and leaves over repeaters, on hardware too, with Silicon Labs' controller and repeater, and repeats for others | No |
 | Node Information, Request Node Information | Yes | Yes |
 | Neighbour discovery: Find and Get Nodes in Range, NOP Power, Range Info, Command Complete | Yes | Yes, at inclusion and on request, for always listening and FLiRS nodes; bad links are not measured |
 | Return routes: Assign Return Route | Yes | Yes; deleting them assigns empty ones, as 5006 describes no other way |
 | Priority and SUC return routes | Yes, on hardware too | No |
 | Routed frames: sending, repeating, Routed ACK with the RSSI at each repeater | Yes | Yes: the last working route, direct range, then the shortest ones over the known neighbours |
 | Routed Error, silent ACK | Yes | Yes |
-| Explore frames | Yes: Normal, Inclusion Request and Search Result, repeating, and finding a route when all others fail. Repeating and finding a route in simulation only. FLiRS nodes do not repeat | Repeats and answers them; takes no Inclusion Request |
+| Explore frames | Yes: Normal, Inclusion Request and Search Result, repeating, and finding a route when all others fail. Repeating is tested on hardware too, finding a route in simulation only. FLiRS nodes do not repeat | Repeats and answers them; takes no Inclusion Request |
 | Lost, Accept Lost | Passes Lost on to the SUC, in simulation only; 5006 forbids sending it | No |
 | Falling back from 100 to 40 kbit/s, for each node and route (not required) | Yes; simulation only | Yes; simulation only |
 | Network Layer Security (covered commands only S2 encrypted) | Yes | No |
