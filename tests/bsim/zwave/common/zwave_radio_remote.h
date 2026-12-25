@@ -34,4 +34,12 @@ void zwave_radio_remote_block(const struct device *a, const struct device *b, bo
  */
 void zwave_radio_remote_set_busy(const struct device *dev, uint8_t channels);
 
+/**
+ * @brief Make a remote radio lose the frames of some data rates, as over a weak link.
+ *
+ * @param dev A remote radio.
+ * @param rates Bit mask of @ref zwave_radio_rate; 0 for none.
+ */
+void zwave_radio_remote_set_deaf(const struct device *dev, uint8_t rates);
+
 #endif /* ZWAVE_TESTS_BSIM_ZWAVE_RADIO_REMOTE_H_ */

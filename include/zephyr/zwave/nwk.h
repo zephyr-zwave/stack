@@ -158,7 +158,7 @@ struct zwave_nwk_route {
 	uint8_t hops;
 	/** Repeater NodeIDs. */
 	uint8_t repeaters[ZWAVE_NWK_MAX_REPEATERS];
-	/** Of a return route: ZWAVE_NWK_ROUTE_* flags; otherwise not used. */
+	/** Of a return route: ZWAVE_NWK_ROUTE_* flags; otherwise the data rate that worked. */
 	uint8_t flags;
 	/**
 	 * Wake Up Interval of an FL destination, @ref ZWAVE_MAC_FL_250MS or

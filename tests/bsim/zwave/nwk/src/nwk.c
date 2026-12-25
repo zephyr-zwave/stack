@@ -325,6 +325,7 @@ static void start_nodes(enum zwave_radio_region region)
 	k_sleep(SETTLE);
 	zwave_radio_remote_block(radio_a, radio_c, false);
 	zwave_radio_remote_set_busy(radio_c, 0);
+	zwave_radio_remote_set_deaf(radio_a, 0);
 
 	zassert_ok(zwave_mac_init(&ctl, radio_a, ctl_rx, NULL));
 	zassert_ok(zwave_mac_set_region(&ctl, region));
@@ -1267,6 +1268,96 @@ ZTEST(zwave_nwk, test_explore_repeat_several)
 	k_sleep(EXPLORE_SETTLE);
 	(void)ctl_find_explore(ZWAVE_NWK_EXPLORE_NORMAL, &h, &count);
 	zassert_equal(count, frames, "%d repeated", count);
+}
+
+/** Send from C to the controller, which acknowledges by itself; returns the time it took. */
+static int64_t send_direct_c(void)
+{
+	const int64_t start = k_uptime_get();
+
+	ctl_log_len = 0;
+	zassert_ok(zwave_nwk_send(&nwk_c, CTL, route_report, sizeof(route_report)));
+	zassert_equal(ctl_log_len, 1);
+
+	return k_uptime_get() - start;
+}
+
+/** A 100 kbit/s frame that gets no ACK goes at 40 kbit/s, marked so (G.9959 8.1.3.3.4). */
+ZTEST(zwave_nwk, test_slower_direct)
+{
+	const uint8_t nop[] = {ZWAVE_CC_NO_OPERATION};
+	int64_t first;
+
+	ctl_channel = EU_CH_R3;
+	ctl_rate = ZWAVE_RADIO_RATE_R3;
+	zassert_ok(ctl_send(NODE_C, nop, sizeof(nop), true));
+	k_sleep(SETTLE);
+	(void)send_direct_c();
+	zassert_equal(ctl_log[0].f.rate, ZWAVE_RADIO_RATE_R3);
+	zassert_false(ctl_log[0].f.speed_modified);
+
+	zwave_radio_remote_set_deaf(radio_a, BIT(ZWAVE_RADIO_RATE_R3));
+	first = send_direct_c();
+	zassert_equal(ctl_log[0].f.rate, ZWAVE_RADIO_RATE_R2);
+	zassert_true(ctl_log[0].f.speed_modified);
+
+	/* Remembered: at once at that rate. */
+	zassert_true(send_direct_c() < first / 2, "100 kbit/s tried again");
+	zassert_equal(ctl_log[0].f.rate, ZWAVE_RADIO_RATE_R2);
+	zassert_true(ctl_log[0].f.speed_modified);
+
+	/* Until the node is heard at 100 kbit/s again. */
+	zwave_radio_remote_set_deaf(radio_a, 0);
+	zassert_ok(ctl_send(NODE_C, nop, sizeof(nop), true));
+	k_sleep(SETTLE);
+	(void)send_direct_c();
+	zassert_equal(ctl_log[0].f.rate, ZWAVE_RADIO_RATE_R3);
+	zassert_false(ctl_log[0].f.speed_modified);
+}
+
+/** Send from C over B and acknowledge it at 40 kbit/s; returns the time until it arrived. */
+static int64_t send_routed_c(void)
+{
+	const struct zwave_nwk_rhdr ack = {
+		.r_ack = true, .reply = true, .repeaters = 1, .hops = 0, .repeater = {NODE_B}};
+	const struct logged *l = NULL;
+	const int64_t start = k_uptime_get();
+	int64_t took;
+
+	send_start();
+	for (int i = 0; i < 300 && l == NULL; i++) {
+		k_sleep(K_MSEC(10));
+		l = ctl_find_routed(NODE_C);
+	}
+	took = k_uptime_get() - start;
+	zassert_not_null(l, "no routed frame from C");
+	zassert_equal(l->f.rate, ZWAVE_RADIO_RATE_R2);
+	ctl_send_routed(NODE_C, &ack, NULL, 0);
+	zassert_ok(k_thread_join(&send_thread, K_SECONDS(4)));
+	zassert_ok(send_result);
+
+	return took;
+}
+
+/** A route whose last hop needs 40 kbit/s, though its first hop was heard at 100. */
+ZTEST(zwave_nwk, test_slower_route)
+{
+	const uint8_t arr[] = {
+		ZWAVE_CC_PROTOCOL, ZWAVE_CMD_ASSIGN_RETURN_ROUTE, CTL, 0x01, NODE_B, 0, 0, 0, 0x10};
+	int64_t took;
+
+	include_b();
+	zassert_ok(ctl_send(NODE_C, arr, sizeof(arr), true));
+	k_sleep(SETTLE);
+	nwk_c.last_rate[NODE_B] = ZWAVE_RADIO_RATE_R3 + 1;
+	zwave_radio_remote_block(radio_a, radio_c, true);
+	zwave_radio_remote_set_deaf(radio_a, BIT(ZWAVE_RADIO_RATE_R3));
+	(void)send_routed_c();
+
+	/* The route is tried first now, at the data rate it worked at. */
+	nwk_c.last_rate[NODE_B] = ZWAVE_RADIO_RATE_R3 + 1;
+	took = send_routed_c();
+	zassert_true(took <= 60, "tried something else first: %lld ms", took);
 }
 
 /** 5006 4.5.1.3: with direct range lost and no return route, C explores and keeps the route. */

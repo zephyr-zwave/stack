@@ -59,6 +59,11 @@ LOG_MODULE_REGISTER(zwave_nwk, CONFIG_ZWAVE_NWK_LOG_LEVEL);
 /** Repeater Count Result in a Search Result (5006 Table 4.21). */
 #define RESULT_REPEATERS GENMASK(3, 0)
 
+/** In zwave_nwk.last_rate, a data rate plus 1: frames to the node failed at it since. */
+#define RATE_FAILED BIT(7)
+/** In zwave_nwk_route.flags, but never of a return route: the data rate it worked at, plus 1. */
+#define ROUTE_RATE  GENMASK(5, 4)
+
 /** Highest MAC sequence number before wrapping to 1 (G.9959 clause 8.1.3.3.7). */
 #define MAC_SEQ_MAX 0xF
 
@@ -135,6 +140,9 @@ int zwave_nwk_send_direct(struct zwave_nwk *nwk, uint32_t home_id, uint32_t ack_
 		.dst = dst,
 		.seq = next_seq(nwk),
 		.ack_req = ack && dst != ZWAVE_NODE_ID_BROADCAST,
+		/* Slower than the node is known to support (G.9959 clause 8.1.3.3.4). */
+		.speed_modified = dst <= ZWAVE_NODE_ID_MAX &&
+				  rate + 1 < (nwk->last_rate[dst] & ~RATE_FAILED),
 		.channel = channel_for(nwk, rate),
 		.rate = rate,
 		.payload = data,
@@ -152,7 +160,7 @@ static int send_direct(struct zwave_nwk *nwk, uint8_t dst, const uint8_t *data, 
 }
 
 /**
- * @brief Data rate to use towards @p node: the last one it was heard at.
+ * @brief Data rate to use towards @p node: the last one it was heard at, unless that failed.
  *
  * @param nwk The network layer.
  * @param node NodeID.
@@ -160,8 +168,8 @@ static int send_direct(struct zwave_nwk *nwk, uint8_t dst, const uint8_t *data, 
  */
 static enum zwave_radio_rate rate_to(struct zwave_nwk *nwk, uint8_t node)
 {
-	/* shortcut: no speed negotiation; the last rate heard, or the default. */
-	if (node <= ZWAVE_NODE_ID_MAX && nwk->last_rate[node] != 0) {
+	if (node <= ZWAVE_NODE_ID_MAX && nwk->last_rate[node] != 0 &&
+	    (nwk->last_rate[node] & RATE_FAILED) == 0) {
 		return nwk->last_rate[node] - 1;
 	}
 
@@ -484,6 +492,7 @@ uint32_t zwave_nwk_random_home_id(void)
 static void leave_network(struct zwave_nwk *nwk)
 {
 	nwk->learn_included = false;
+	memset(nwk->last_rate, 0, sizeof(nwk->last_rate));
 	set_nwi(nwk, 0);
 	set_address(nwk, zwave_nwk_random_home_id(), ZWAVE_NODE_ID_UNINIT);
 	k_mutex_lock(&nwk->lock, K_FOREVER);
@@ -1091,11 +1100,15 @@ static void set_last_route(struct zwave_nwk *nwk, uint8_t dst, const struct zwav
  * @param src The source.
  * @param repeater The repeaters the frame passed, in that order.
  * @param count Their number; not 0.
+ * @param rate Its data rate.
  */
 static void learn_route_back(struct zwave_nwk *nwk, uint8_t src, const uint8_t *repeater,
-			     uint8_t count)
+			     uint8_t count, enum zwave_radio_rate rate)
 {
-	struct zwave_nwk_route route = {.hops = count};
+	struct zwave_nwk_route route = {
+		.hops = count,
+		.flags = FIELD_PREP(ROUTE_RATE, rate + 1),
+	};
 
 	for (int i = 0; i < count; i++) {
 		route.repeaters[i] = repeater[count - 1 - i];
@@ -1130,7 +1143,7 @@ static void handle_routed(struct zwave_nwk *nwk, const struct zwave_mac_frame *f
 	} else if (own && !h.reply && h.hops == h.repeaters && f->dst == nwk->node_id) {
 		if (member) {
 			send_reply(nwk, f, &h, false);
-			learn_route_back(nwk, f->src, h.repeater, h.repeaters);
+			learn_route_back(nwk, f->src, h.repeater, h.repeaters, f->rate);
 		}
 		if (!again) {
 			handle_dlpdu(nwk, f, &f->payload[hlen], f->payload_len - hlen);
@@ -1138,7 +1151,7 @@ static void handle_routed(struct zwave_nwk *nwk, const struct zwave_mac_frame *f
 		if (!member) {
 			/* Assign IDs, acknowledged from the network it joins this node to. */
 			send_reply(nwk, f, &h, false);
-			learn_route_back(nwk, f->src, h.repeater, h.repeaters);
+			learn_route_back(nwk, f->src, h.repeater, h.repeaters, f->rate);
 		}
 	} else {
 		return;
@@ -1301,7 +1314,7 @@ static void handle_explore(struct zwave_nwk *nwk, const struct zwave_mac_frame *
 		} else {
 			send_search_result(nwk, f, &h);
 			if (h.repeaters != 0) {
-				learn_route_back(nwk, f->src, h.repeater, h.repeaters);
+				learn_route_back(nwk, f->src, h.repeater, h.repeaters, f->rate);
 			}
 		}
 		if (f->dst == nwk->node_id || f->dst == ZWAVE_NODE_ID_BROADCAST) {
@@ -1409,6 +1422,7 @@ static bool take_search_result(struct zwave_nwk *nwk, const struct zwave_mac_fra
 		return false;
 	}
 	nwk->explore_route.hops = body[ZWAVE_NWK_RESULT_COUNT] & RESULT_REPEATERS;
+	nwk->explore_route.flags = FIELD_PREP(ROUTE_RATE, f->rate + 1);
 	memcpy(nwk->explore_route.repeaters, &body[ZWAVE_NWK_RESULT_REPEATERS],
 	       ZWAVE_NWK_MAX_REPEATERS);
 	k_sem_give(&nwk->routed_ack_sem);
@@ -1546,6 +1560,19 @@ int zwave_nwk_learn_mode(struct zwave_nwk *nwk, bool on)
 	return send_nif(nwk, ZWAVE_NODE_ID_BROADCAST, zwave_nwk_default_rate(nwk));
 }
 
+/** The data rate for @p route: the one it worked at, or that of its first hop. */
+static enum zwave_radio_rate route_rate(struct zwave_nwk *nwk, uint8_t dst,
+					const struct zwave_nwk_route *route)
+{
+	const uint8_t known = FIELD_GET(ROUTE_RATE, route->flags);
+
+	if (known != 0) {
+		return known - 1;
+	}
+
+	return rate_to(nwk, route->hops != 0 ? route->repeaters[0] : dst);
+}
+
 /**
  * @brief Send over a route and wait for the Routed Acknowledgement.
  *
@@ -1575,7 +1602,7 @@ static int send_routed(struct zwave_nwk *nwk, uint8_t dst, const struct zwave_nw
 	const uint32_t beam_ms = ch3 && wake_up_ms != 0 ? ZWAVE_MAC_FRAGMENTED_BEAM_MS
 							: 2 * wake_up_ms;
 	uint8_t buf[ZWAVE_RADIO_MAX_FRAME_SIZE];
-	enum zwave_radio_rate rate = rate_to(nwk, route->repeaters[0]);
+	enum zwave_radio_rate rate = route_rate(nwk, dst, route);
 	struct zwave_mac_tx tx = {
 		.dst = dst,
 		.next_hop = route->repeaters[0],
@@ -1614,13 +1641,15 @@ static int send_routed(struct zwave_nwk *nwk, uint8_t dst, const struct zwave_nw
 	return ret;
 }
 
-/** Add a route to @p list if it is not in there; @return the new length. */
+/** Add a route to @p list, or its data rate if it is in there; @return the new length. */
 static uint8_t add_route(struct zwave_nwk_route *list, uint8_t count,
 			 const struct zwave_nwk_route *route)
 {
 	for (uint8_t i = 0; i < count; i++) {
 		if (list[i].hops == route->hops &&
 		    memcmp(list[i].repeaters, route->repeaters, route->hops) == 0) {
+			/* Only one of them can have it: the last one that worked. */
+			list[i].flags |= route->flags & ROUTE_RATE;
 			return count;
 		}
 	}
@@ -1643,7 +1672,7 @@ static uint8_t add_route(struct zwave_nwk_route *list, uint8_t count,
 static uint8_t candidates(struct zwave_nwk *nwk, uint8_t dst,
 			  struct zwave_nwk_route list[MAX_CANDIDATES], uint16_t *wake_up_ms)
 {
-	struct zwave_nwk_route found[MAX_ROUTES];
+	struct zwave_nwk_route found[MAX_ROUTES] = {0};
 	uint8_t n_found = 0;
 	uint8_t n = 0;
 
@@ -1691,8 +1720,29 @@ static int send_over(struct zwave_nwk *nwk, uint8_t dst, const struct zwave_nwk_
 		return send_routed(nwk, dst, route, wake_up_ms, data, len);
 	}
 
-	return zwave_nwk_send_direct(nwk, 0, 0, dst, data, len, true, rate_to(nwk, dst),
+	return zwave_nwk_send_direct(nwk, 0, 0, dst, data, len, true, route_rate(nwk, dst, route),
 				     wake_up_ms);
+}
+
+/**
+ * @brief Whether to try @p route again, slower; it then has that data rate.
+ *
+ * shortcut: from 100 to 40 kbit/s only; go on to 9.6 if a link turns out to need it.
+ */
+static bool slow_down(struct zwave_nwk *nwk, uint8_t dst, struct zwave_nwk_route *route)
+{
+	const enum zwave_radio_rate slower = zwave_nwk_default_rate(nwk);
+
+	if (route_rate(nwk, dst, route) <= slower) {
+		return false;
+	}
+	if (route->hops != 0) {
+		route->flags = (route->flags & ~ROUTE_RATE) | FIELD_PREP(ROUTE_RATE, slower + 1);
+	} else {
+		nwk->last_rate[dst] |= RATE_FAILED;
+	}
+
+	return true;
 }
 
 /**
@@ -1758,6 +1808,9 @@ int zwave_nwk_send(struct zwave_nwk *nwk, uint8_t dst, const uint8_t *data, uint
 	}
 	for (uint8_t i = 0; i < count && ret == -ETIMEDOUT; i++) {
 		ret = send_over(nwk, dst, &list[i], wake_up_ms, data, len);
+		if (ret == -ETIMEDOUT && slow_down(nwk, dst, &list[i])) {
+			ret = send_over(nwk, dst, &list[i], wake_up_ms, data, len);
+		}
 		if (ret == 0 || ret == -ETIMEDOUT) {
 			set_last_route(nwk, dst, ret == 0 && list[i].hops != 0 ? &list[i] : NULL);
 		}

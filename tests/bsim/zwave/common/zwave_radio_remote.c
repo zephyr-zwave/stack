@@ -61,6 +61,8 @@ struct remote_data {
 	struct remote_data *cut;
 	/** Channels it finds busy, as a bit mask. */
 	uint8_t busy;
+	/** Data rates it cannot hear, as a bit mask. */
+	uint8_t deaf;
 };
 
 static struct remote_data remotes[REMOTE_COUNT];
@@ -98,7 +100,8 @@ static void remote_handle(struct remote_data *data, const struct bridge_msg *msg
 		k_sem_give(&data->done);
 		return;
 	}
-	if (!data->started || (data->cut != NULL && data->cut->last_tx.len == msg->len &&
+	if (!data->started || (data->deaf & BIT(msg->rate)) != 0 ||
+	    (data->cut != NULL && data->cut->last_tx.len == msg->len &&
 			       memcmp(data->cut->last_tx.psdu, msg->psdu, msg->len) == 0)) {
 		return;
 	}
@@ -271,6 +274,13 @@ void zwave_radio_remote_set_busy(const struct device *dev, uint8_t channels)
 	struct remote_data *data = dev->data;
 
 	data->busy = channels;
+}
+
+void zwave_radio_remote_set_deaf(const struct device *dev, uint8_t rates)
+{
+	struct remote_data *data = dev->data;
+
+	data->deaf = rates;
 }
 
 void zwave_radio_remote_block(const struct device *a, const struct device *b, bool blocked)
