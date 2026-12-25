@@ -30,6 +30,8 @@
 #define BEAM_LONG_MS   1100
 /** How long an FL node stays awake after communicating, with slack, in ms (5046 8.4.8). */
 #define FL_AWAKE_MS    2200
+/** How long a node that supports S2 only waits for KEX Get: TB1 (5046 clause 4.2.6.6.4). */
+#define S2_TB1         K_SECONDS(30)
 
 static const struct zwave_app_info info = {
 	.generic = GENERIC_SWITCH,
@@ -435,6 +437,10 @@ ZTEST(zwave_app, test_device_reset_locally)
 
 /** Within the transmission of the first of three segments. */
 #define TS_TIE      K_MSEC(5)
+/** How often a tie is tried. */
+#define TS_TIE_TRIES 4
+/** After this the node has given up a datagram, and an Explore Frame with it. */
+#define TS_GIVE_UP  K_SECONDS(6)
 
 /** A 100-byte datagram, 3 segments: Supervision Get (Session 5) of Basic Set 0xFF, padded. */
 static uint8_t datagram[100];
@@ -452,7 +458,7 @@ static void datagram_init(void)
 /** Send the segment of @ref datagram at @p off from a scripted node, without clearing its log; with
  * @p ext, a header extension and the reserved bits set.
  */
-static void send_segment_to(struct peer *p, uint8_t dst, uint8_t sid, uint16_t off, bool bad_fcs,
+static int try_segment_to(struct peer *p, uint8_t dst, uint8_t sid, uint16_t off, bool bad_fcs,
 			    bool ext)
 {
 	static const uint8_t extension[] = {0x02, 0xAA, 0xBB};
@@ -486,8 +492,18 @@ static void send_segment_to(struct peer *p, uint8_t dst, uint8_t sid, uint16_t o
 		.payload_len = n,
 	};
 
-	zassert_ok(zwave_mac_send(&p->mac, &tx));
+	int ret = zwave_mac_send(&p->mac, &tx);
+
 	k_sleep(TS_SETTLE);
+
+	return ret;
+}
+
+/** The same, which must arrive. */
+static void send_segment_to(struct peer *p, uint8_t dst, uint8_t sid, uint16_t off, bool bad_fcs,
+			    bool ext)
+{
+	zassert_ok(try_segment_to(p, dst, sid, off, bad_fcs, ext));
 }
 
 /** The same to the node under test, without extension. */
@@ -698,8 +714,21 @@ ZTEST(zwave_app, test_transport_service_send)
 /** Segments of @ref datagram that a scripted node got. */
 static size_t segments_got(struct peer *p)
 {
-	return count(p, (const uint8_t[]){0x55, 0xC0, sizeof(datagram)}, 3) +
-	       count(p, (const uint8_t[]){0x55, 0xE0, sizeof(datagram)}, 3);
+	uint32_t got = 0;
+
+	for (size_t i = 0; i < p->log_len; i++) {
+		const uint8_t *d = p->log[i].data;
+
+		if (p->log[i].len > 4 && d[0] == 0x55 && d[2] == sizeof(datagram)) {
+			if (d[1] == 0xC0) {
+				got |= BIT(0);
+			} else if (d[1] == 0xE0) {
+				got |= BIT(d[4] / TS_SEG);
+			}
+		}
+	}
+
+	return POPCOUNT(got);
 }
 
 /** Two nodes send to each other: the lower NodeID gives way, and sends its datagram after the
@@ -715,15 +744,30 @@ ZTEST(zwave_app, test_transport_service_tie)
 		struct peer *p = peers[i];
 		bool yields = nodes[i] > DUT;
 		const struct logged *first;
-		size_t before;
+		bool tied = false;
+		size_t before = 0;
 
-		p->log_len = 0;
-		zassert_ok(zwave_cc_send(nodes[i], ZWAVE_SEC_NONE, datagram, sizeof(datagram)));
-		k_sleep(TS_TIE);
-		send_segment_from(p, 8, 0, false);
-		before = segments_got(p);
-		send_segment_from(p, 8, TS_SEG, false);
-		send_segment_from(p, 8, 2 * TS_SEG, false);
+		/*
+		 * Both send at once. A frame that collides each time spoils the round: the
+		 * node then sends an Explore Frame, which a scripted node does not answer.
+		 */
+		for (int tries = 0; tries < TS_TIE_TRIES && !tied; tries++) {
+			int ret;
+
+			if (tries != 0) {
+				k_sleep(TS_GIVE_UP);
+			}
+			p->log_len = 0;
+			zassert_ok(zwave_cc_send(nodes[i], ZWAVE_SEC_NONE, datagram,
+						 sizeof(datagram)));
+			k_sleep(TS_TIE);
+			ret = try_segment_to(p, DUT, 8, 0, false, false);
+			before = segments_got(p);
+			ret |= try_segment_to(p, DUT, 8, TS_SEG, false, false);
+			ret |= try_segment_to(p, DUT, 8, 2 * TS_SEG, false, false);
+			tied = ret == 0 && before != 0 && (yields || segments_got(p) == 3);
+		}
+		zassert_true(tied, "no tie with %u", nodes[i]);
 		EXPECT(p, 0x55, 0xE8, 0x80);
 		zassert_equal(segments_got(p), yields ? before : 3, "to %u", nodes[i]);
 		if (yields) {
@@ -1216,14 +1260,14 @@ static uint32_t smart_start_begin(void)
 	return ss_home_id(&dsk[12]);
 }
 
-/** Assign IDs on the Auth HomeID, then the neighbour discovery that ends inclusion. */
-static void smart_start_include(uint32_t auth)
+/** Assign IDs on @p home_id, that of the joining node. */
+static void assign_ids(uint32_t home_id)
 {
 	uint8_t assign[] = {0x01, 0x03, DUT, 0, 0, 0, 0};
 	const struct zwave_mac_tx tx = {
 		.dst = 0,
 		.seq = 1,
-		.home_id = auth,
+		.home_id = home_id,
 		.channel = EU_CH_R1_R2,
 		.rate = ZWAVE_RADIO_RATE_R2,
 		.payload = assign,
@@ -1234,6 +1278,12 @@ static void smart_start_include(uint32_t auth)
 	zassert_ok(zwave_mac_send(&ctl.mac, &tx));
 	k_sleep(SETTLE);
 	zassert_equal(zwave_nwk_node_id(zwave_app_nwk()), DUT);
+}
+
+/** Assign IDs on the Auth HomeID, then the neighbour discovery that ends inclusion. */
+static void smart_start_include(uint32_t auth)
+{
+	assign_ids(auth);
 	CTL_SEND(0x01, 0x05); /* Get Nodes In Range */
 	EXPECT(&ctl, 0x01, 0x06, 29, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
 	       0, 0, 0, 0, 0, 0, 0, 0, 0x00);
@@ -1269,6 +1319,36 @@ ZTEST(zwave_app, test_smart_start_failed)
 	zassert_equal(zwave_nwk_node_id(zwave_app_nwk()), 0, "still included");
 	zassert_not_null(find_explore(0x27), "not back in SmartStart");
 	zwave_nwk_smart_start_stop(zwave_app_nwk());
+}
+
+/** A SmartStart inclusion that stops after Assign IDs: leave and return to it (4.5.4.3.6). */
+ZTEST(zwave_app, test_smart_start_interrupted)
+{
+	assign_ids(smart_start_begin());
+	zwave_mac_set_promiscuous(&ctl.mac, true);
+	ctl.log_len = 0;
+	k_sleep(K_MSEC(CONFIG_ZWAVE_NWK_LEARN_TIMEOUT_MS));
+	k_sleep(S2_TB1);
+	k_sleep(SETTLE);
+	zwave_mac_set_promiscuous(&ctl.mac, false);
+	zassert_equal(zwave_nwk_node_id(zwave_app_nwk()), 0, "still included");
+	zassert_not_null(find_explore(0x27), "not back in SmartStart");
+	zwave_nwk_smart_start_stop(zwave_app_nwk());
+}
+
+/** A classic one that stops there: in the network after a reboot too, and S2 may start. */
+ZTEST(zwave_app, test_inclusion_interrupted)
+{
+	zassert_ok(zwave_app_reset_locally());
+	zassert_ok(zwave_app_learn_mode(true));
+	k_sleep(SETTLE);
+	assign_ids(zwave_nwk_home_id(zwave_app_nwk()));
+	k_sleep(K_MSEC(CONFIG_ZWAVE_NWK_LEARN_TIMEOUT_MS));
+	CTL_SEND(0x9F, 0x04);
+	zassert_not_null(find(&ctl, (const uint8_t[]){0x9F, 0x05}, 2), "S2 not started");
+	reboot();
+	zassert_equal(zwave_nwk_node_id(zwave_app_nwk()), DUT, "network forgotten");
+	zassert_equal(zwave_nwk_home_id(zwave_app_nwk()), HOME_ID);
 }
 
 /** A bootstrapping command at the wrong Security Class gets KEX Fail AUTH (5046 4.2.6.6.5). */
