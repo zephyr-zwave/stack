@@ -37,6 +37,9 @@ Twister needs it in the environment instead: `ZEPHYR_EXTRA_MODULES=<path>/zwave 
 
 ## Support status
 
+[docs/g9959.md](docs/g9959.md) lists the requirements of ITU-T G.9959 one by one, with the code and
+the test of each.
+
 What the stack implements against the 2026A specification package and ITU-T G.9959. Status:
 **Yes** done, **Partial** done with the gaps listed, **No** not started, **N/A** does not
 apply. Hardware tests ran on two BRD4205B boards, in the EU region unless noted, one of them running Silicon
@@ -47,9 +50,9 @@ Silicon Labs' end device demo.
 
 | Specification | Area | Status | Notes |
 |---------------|------|--------|-------|
-| ITU-T G.9959 clause 7, 5005, 5013 | PHY and frequency plans | Partial | Radio driver API and EFR32 (RAIL) driver, which also runs in simulation, on models of RAIL; R1, R2 and R3; all 10 frequency plans pass frames in simulation. On hardware EU, IN, RU and JP are tested over the air; for the other six only selecting the plan and starting the receiver. The 5013 test cases need RF equipment and were not run. |
-| ITU-T G.9959 clause 8, 5004, 5011 | MAC | Partial | Singlecast, multicast, broadcast, ACK, retransmission, LBT and random backoff, HomeID filtering, Explore MPDUs, channel configurations 1, 2 and 3 (3, for JP and KR: JP on hardware, KR in simulation only); `CONFIG_ZWAVE_MAC_REGION_*` chooses the plan. Beams, 1000 ms and 250 ms: receiving (FLiRS nodes), and sending (1000 ms on hardware, 250 ms in simulation only); fragmented beams in channel configuration 3, both ways (JP on hardware). The transmission rules of JP (ARIB STD-T108: a pause of 2 ms, 238 s on the air per channel and hour) and KR (listening for 5 ms, a pause of 50 ms) are applied by the driver; the timing of both was measured on hardware, on JP frequencies. A busy channel is tested in simulation; in channel configuration 3 a frame then takes another channel. The 5011 test cases were checked against the code by reading; sim tests follow them. |
-| ITU-T G.9959 clause 10 | SAR (Transport Service) | Yes | As the Transport Service Command Class, below. |
+| ITU-T G.9959 clause 7, 5005, 5013 | PHY and frequency plans | Partial | Radio driver API and EFR32 (RAIL) driver, which also runs in simulation, on models of RAIL; R1, R2 and R3; all 10 frequency plans pass frames in simulation. On hardware EU, IN, RU and JP are tested over the air; for the other six only selecting the plan and starting the receiver. The time from a received frame to its ACK, beams and power steps were measured on hardware. The 5013 test cases need RF equipment and were not run; `zwave_radio stream` and `count` are there for them. |
+| ITU-T G.9959 clause 8, 5004, 5011 | MAC | Partial | Singlecast, multicast, broadcast, ACK, retransmission, LBT and random backoff, HomeID filtering, Explore MPDUs, channel configurations 1, 2 and 3 (3, for JP and KR: JP on hardware, KR in simulation only); `CONFIG_ZWAVE_MAC_REGION_*` chooses the plan. Beams, 1000 ms and 250 ms: receiving (FLiRS nodes), and sending, on hardware too; fragmented beams in channel configuration 3, both ways (JP on hardware). The transmission rules of JP (ARIB STD-T108: a pause of 2 ms, 238 s on the air per channel and hour) and KR (listening for 5 ms, a pause of 50 ms) are applied by the driver; the timing of both was measured on hardware, on JP frequencies. A busy channel is tested in simulation; in channel configuration 3 a frame then takes another channel. The 5011 test cases were checked against the code by reading; sim tests follow them. |
+| ITU-T G.9959 clause 10 | SAR (Transport Service) | Partial | As the Transport Service Command Class, below. Datagrams of up to 117 bytes, not 1350, and no sending of segmented multicasts: nothing needs them. |
 | 5006 chapter 4, 5012 | Classic network layer | Partial | End nodes, and a controller that adds nodes and routes to them; see the network layer table. The 5012 test cases were checked against the code by reading, not run as such. |
 | 5006 chapter 6, 5009, 5007, 5008, 5010 | Z-Wave Long Range | No | |
 | 5046 chapters 2 to 6 | Command classes | Partial | 21 of 137 in part or in full, the No Operation and Z-Wave Protocol classes included; see the command class table. |
@@ -210,7 +213,7 @@ cannot be changed by a firmware update over Z-Wave, only by programming the chip
 | 0x52 | Network Management Proxy | v4 | — | No |  |
 | 0x53 | Schedule | v4 | — | No |  |
 | 0x54 | Network Management Primary | v1 | — | No |  |
-| 0x55 | Transport Service | v2 | v2 | Yes | **Required for Z-Wave Plus v2.** Up to 117-byte datagrams; no tie-breaking, no segmented multicast |
+| 0x55 | Transport Service | v2 | v2 | Yes | **Required for Z-Wave Plus v2.** Up to 117-byte datagrams; no sending of segmented multicasts |
 | 0x56 | CRC 16 Encap | v1 | — | No |  |
 | 0x57 | Application Capability | v1 | — | No | Spec: obsoleted. |
 | 0x58 | Z/IP ND | v2 | — | No |  |
