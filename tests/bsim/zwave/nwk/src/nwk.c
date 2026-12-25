@@ -804,6 +804,34 @@ static void send_start(void)
 			NULL, NULL, NULL, K_PRIO_PREEMPT(1), 0, K_NO_WAIT);
 }
 
+/** Send @p n NOPs from C and check that their sequence numbers go up, and from @p max to @p min. */
+static void check_seq(int n, uint8_t min, uint8_t max)
+{
+	int last = -1;
+
+	for (int i = 0; i < n; i++) {
+		uint8_t seq;
+
+		ctl_log_len = 0;
+		zassert_ok(zwave_nwk_send_test(&nwk_c, CTL, 0));
+		zassert_equal(ctl_log_len, 1);
+		seq = ctl_log[0].f.seq;
+		zassert_true(last < 0 || seq == (last == max ? min : last + 1), "%u after %d", seq,
+			     last);
+		last = seq;
+	}
+}
+
+/** G.9959 8.1.3.3.7: 1 to 15 in channel configurations 1 and 2; 8.1.3.5: 0 to 255 in 3. */
+ZTEST(zwave_nwk, test_sequence_number)
+{
+	check_seq(17, 1, 0xF);
+
+	after(NULL);
+	start_nodes(ZWAVE_RADIO_REGION_JP);
+	check_seq(257, 0, 0xFF);
+}
+
 /**
  * 5006 4.3.2.12 and 4.5.1.1: an end node out of the controller's range reaches it over its
  * assigned return route once direct transmission fails.

@@ -83,10 +83,13 @@ LOG_MODULE_REGISTER(zwave_nwk, CONFIG_ZWAVE_NWK_LOG_LEVEL);
 /** Requests after which the backoff stops growing. */
 #define SMART_START_GROWING        7
 
-/** Next MAC sequence number, 1..15. */
+/** Next MAC sequence number: 1..15, or any in channel configuration 3 (G.9959 clause 8.1.3.5). */
 static uint8_t next_seq(struct zwave_nwk *nwk)
 {
-	nwk->mac_seq = nwk->mac_seq >= MAC_SEQ_MAX ? 1 : nwk->mac_seq + 1;
+	if (nwk->mac_seq >= MAC_SEQ_MAX && !zwave_mac_ch3(&nwk->mac)) {
+		nwk->mac_seq = 0;
+	}
+	nwk->mac_seq++;
 
 	return nwk->mac_seq;
 }
