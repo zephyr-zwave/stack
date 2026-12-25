@@ -1113,6 +1113,34 @@ static void reset_work_fn(struct k_work *work)
 }
 
 /** The reset notification asks for a nonce first: the controller may have restarted. */
+/** A repeated frame is dropped, readable or not: no second nonce (5046 clause 4.2.6.5). */
+ZTEST(zwave_app, test_s2_duplicate)
+{
+	uint8_t bad[ZWAVE_RADIO_MAX_FRAME_SIZE];
+
+	s2_bootstrap();
+	CS_SEND(ZWAVE_SEC_S2_UNAUTH, 0x25, 0x01, 0xFF);
+	zassert_equal(switch_cb_state, 1);
+	switch_cb_state = -1;
+	ctl.log_len = 0;
+	send_from(&ctl, DUT, cs.last, cs.last_len);
+	EXPECT_NONE(&ctl, 0x9F, 0x02);
+	zassert_equal(switch_cb_state, -1);
+	/* The SPAN is still in step. */
+	CS_SEND(ZWAVE_SEC_S2_UNAUTH, 0x25, 0x01, 0x00);
+	zassert_equal(switch_cb_state, 0);
+
+	/* A new one that cannot be read gets one nonce. */
+	memcpy(bad, cs.last, cs.last_len);
+	bad[2] = ++cs.seq;
+	ctl.log_len = 0;
+	send_from(&ctl, DUT, bad, cs.last_len);
+	zassert_not_null(find(&ctl, (const uint8_t[]){0x9F, 0x02}, 2), "no Nonce Report");
+	ctl.log_len = 0;
+	send_from(&ctl, DUT, bad, cs.last_len);
+	EXPECT_NONE(&ctl, 0x9F, 0x02);
+}
+
 ZTEST(zwave_app, test_s2_reset_locally)
 {
 	static K_WORK_DEFINE(reset_work, reset_work_fn);

@@ -678,6 +678,13 @@ static void decap(const struct zwave_cc_ctx *ctx, const uint8_t *data, uint8_t l
 		}
 		return;
 	}
+	/*
+	 * Before decrypting: the SPAN is past a repeated frame, and another nonce would make the
+	 * sender's next frame unreadable too (5046 clause 4.2.6.5).
+	 */
+	if (!new_seq(ctx->src, data[2])) {
+		return;
+	}
 	aad_len = build_aad(aad, ctx->src, zwave_nwk_node_id(zwave_app_nwk()), len, data[2],
 			    data[3], &data[ENCAP_HDR_LEN], off - ENCAP_HDR_LEN);
 	pt_len = len - off - S2_TAG_LEN;
@@ -724,9 +731,6 @@ static void decap(const struct zwave_cc_ctx *ctx, const uint8_t *data, uint8_t l
 	if (sec == ZWAVE_SEC_NONE) {
 		LOG_DBG("S2 frame from %u not authentic", ctx->src);
 		send_nonce_report(ctx->src);
-		return;
-	}
-	if (!new_seq(ctx->src, data[2])) {
 		return;
 	}
 

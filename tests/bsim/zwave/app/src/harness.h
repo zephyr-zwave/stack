@@ -200,6 +200,10 @@ static struct {
 	/** Our REI, last given in a Nonce Report. */
 	uint8_t rei[S2_EI_LEN];
 	uint8_t seq;
+	/** The last encapsulated frame, to repeat it. */
+	uint8_t last[ZWAVE_RADIO_MAX_FRAME_SIZE];
+	/** Its length. */
+	uint8_t last_len;
 } cs;
 
 /** The network key the controller grants. */
@@ -356,7 +360,9 @@ static inline void cs_send_ext(uint8_t sec, const uint8_t *uext, uint8_t ulen, c
 	zassert_ok(s2_drbg_generate(&cs.span, nonce));
 	zassert_ok(s2_ccm_encrypt(cs.keys[sec].ccm, nonce, aad,
 				  cs_aad(aad, CTL, DUT, f, n + len + S2_TAG_LEN, n), &f[n], len));
-	send_from(&ctl, DUT, f, n + len + S2_TAG_LEN);
+	cs.last_len = n + len + S2_TAG_LEN;
+	memcpy(cs.last, f, cs.last_len);
+	send_from(&ctl, DUT, f, cs.last_len);
 }
 
 static inline void cs_send(uint8_t sec, const uint8_t *cmd, uint8_t len)
