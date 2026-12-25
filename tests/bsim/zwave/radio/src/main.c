@@ -36,6 +36,21 @@ static const struct device *const b = DEVICE_DT_GET(DT_NODELABEL(radio_b));
 /** Longest PSDU without FCS at R1 and R2. */
 #define MAX_PSDU_R1_R2 (ZWAVE_RADIO_MAX_FRAME_SIZE_R1_R2 - ZWAVE_RADIO_FCS_SIZE_R1_R2)
 
+/** Longest time between A's transmissions besides the rules', in ms: air time and the bridge. */
+#define TX_MS 6
+
+/** A transmission of nearly the 200 ms that JP allows at once, in ms. */
+#define LONG_TX_MS 190
+
+/** Longest time on the air on a channel in an hour, in ms: JP allows 360 s, and 720 s in all. */
+#define AIRTIME_MS (240 * MSEC_PER_SEC)
+
+/** How long A waits in the test of that, in ms. */
+#define AIRTIME_WAIT_MS (20 * MSEC_PER_SEC)
+
+/** The longest frame with its CCA, in ms. */
+#define LONG_FRAME_MS 16
+
 /** Given each time a frame arrives at any radio. */
 static K_SEM_DEFINE(rx_sem, 0, 1);
 
@@ -164,7 +179,9 @@ ZTEST(zwave_radio, test_all_regions)
 				if ((plan->rates & BIT(rate)) == 0) {
 					continue;
 				}
-				zassert_ok(zwave_radio_tx(a, ch, rate, psdu, sizeof(psdu), 0));
+				/* With a CCA, to wait for the pauses of JP and KR. */
+				zassert_ok(zwave_radio_tx(a, ch, rate, psdu, sizeof(psdu),
+							  ZWAVE_RADIO_TX_CCA));
 				zassert_ok(k_sem_take(&rx_sem, RX_WAIT),
 					   "region %d channel %u rate %d", region, ch, rate);
 				zassert_equal_ptr(last.dev, b);
@@ -190,6 +207,136 @@ ZTEST(zwave_radio, test_eu_plan)
 	zassert_equal(f2->freq_hz, MHZ(868) + KHZ(400));
 	zassert_equal(f2->rates, BIT(ZWAVE_RADIO_RATE_R1) | BIT(ZWAVE_RADIO_RATE_R2));
 	zassert_is_null(zwave_radio_region_channel(ZWAVE_RADIO_REGION_COUNT, 0));
+}
+
+/** JP and KR: a pause after each transmission, and a CCA before it, asked for or not. */
+ZTEST(zwave_radio, test_access)
+{
+	static const struct {
+		enum zwave_radio_region region;
+		/** Pause and shortest CCA, in ms. */
+		uint8_t min_ms;
+	} cases[] = {
+		{ZWAVE_RADIO_REGION_EU, 0},
+		{ZWAVE_RADIO_REGION_JP, 2},
+		{ZWAVE_RADIO_REGION_KR, 50 + 5},
+	};
+	static const uint8_t psdu[MIN_PSDU] = {0x01};
+	const struct zwave_radio_beam beam = {.node_id = 1};
+
+	ARRAY_FOR_EACH_PTR(cases, c) {
+		int64_t start;
+		int64_t ms;
+
+		zassert_ok(zwave_radio_set_region(a, c->region));
+		zassert_ok(zwave_radio_start(a, rx_cb, NULL));
+		zassert_ok(zwave_radio_tx(a, 0, ZWAVE_RADIO_RATE_R3, psdu, sizeof(psdu),
+					  ZWAVE_RADIO_TX_CCA));
+		start = k_uptime_get();
+		zassert_ok(zwave_radio_tx(a, 0, ZWAVE_RADIO_RATE_R3, psdu, sizeof(psdu),
+					  ZWAVE_RADIO_TX_CCA));
+		ms = k_uptime_delta(&start);
+		zassert_true(IN_RANGE(ms, c->min_ms, c->min_ms + TX_MS), "region %d: %lld ms",
+			     c->region, ms);
+		zassert_ok(zwave_radio_tx_beam(a, 0, &beam, LONG_TX_MS));
+		ms = k_uptime_delta(&start);
+		zassert_true(ms >= c->min_ms + LONG_TX_MS - TX_MS, "region %d: beam %lld ms",
+			     c->region, ms);
+
+		/*
+		 * Too late to be an answer: refused in the pause, and later done after a CCA. The
+		 * pause of JP is over before the bridge gets here.
+		 */
+		if (c->region != ZWAVE_RADIO_REGION_JP) {
+			zassert_equal(zwave_radio_tx(a, 0, ZWAVE_RADIO_RATE_R3, psdu,
+						     sizeof(psdu), 0),
+				      c->min_ms != 0 ? -EBUSY : 0);
+		}
+		k_msleep(c->min_ms);
+		start = k_uptime_get();
+		zassert_ok(zwave_radio_tx(a, 0, ZWAVE_RADIO_RATE_R3, psdu, sizeof(psdu), 0));
+		TC_PRINT("region %d: %lld ms without asking for a CCA\n", c->region,
+			 k_uptime_delta(&start));
+		zassert_ok(zwave_radio_stop(a));
+	}
+}
+
+/** A continuous beam from B, on channel 0. */
+static void noise_fn(struct k_work *work)
+{
+	const struct zwave_radio_beam beam = {.node_id = 1};
+
+	ARG_UNUSED(work);
+
+	zassert_ok(zwave_radio_tx_beam(b, 0, &beam, LONG_TX_MS));
+}
+
+/** Runs @ref noise_fn. */
+static K_WORK_DEFINE(noise_work, noise_fn);
+
+/** JP and KR: what is not an answer is not sent into a busy channel, whatever the caller asks. */
+ZTEST(zwave_radio, test_access_busy)
+{
+	static const enum zwave_radio_region regions[] = {ZWAVE_RADIO_REGION_JP,
+							  ZWAVE_RADIO_REGION_KR};
+	static const uint8_t psdu[MIN_PSDU] = {0x01};
+
+	ARRAY_FOR_EACH(regions, i) {
+		struct k_work_sync sync;
+
+		zassert_ok(zwave_radio_set_region(a, regions[i]));
+		zassert_ok(zwave_radio_set_region(b, regions[i]));
+		zassert_ok(zwave_radio_start(a, rx_cb, NULL));
+		zassert_ok(zwave_radio_start(b, rx_cb, NULL));
+		k_work_submit(&noise_work);
+		k_msleep(LONG_TX_MS / 2);
+		zassert_equal(zwave_radio_tx(a, 0, ZWAVE_RADIO_RATE_R3, psdu, sizeof(psdu), 0),
+			      -EBUSY);
+		zassert_ok(zwave_radio_tx(a, 1, ZWAVE_RADIO_RATE_R3, psdu, sizeof(psdu), 0));
+		k_work_flush(&noise_work, &sync);
+		zassert_ok(zwave_radio_stop(a));
+		zassert_ok(zwave_radio_stop(b));
+	}
+}
+
+/** Send on channel 0 until refused; returns the time on the air, in ms. */
+static int64_t use_airtime(void)
+{
+	static const uint8_t psdu[MAX_PSDU_R3];
+	int64_t ms = 0;
+	int ret;
+
+	while ((ret = zwave_radio_tx(a, 0, ZWAVE_RADIO_RATE_R3, psdu, sizeof(psdu),
+				     ZWAVE_RADIO_TX_CCA)) == 0) {
+		ms += LONG_FRAME_MS;
+		zassert_true(ms < AIRTIME_MS, "no limit");
+	}
+	zassert_equal(ret, -EBUSY);
+
+	return ms;
+}
+
+/** JP: the time on the air in an hour is limited, on each channel. */
+ZTEST(zwave_radio, test_airtime)
+{
+	const struct zwave_radio_beam beam = {.node_id = 1};
+	int64_t ms;
+
+	zassert_ok(zwave_radio_set_region(a, ZWAVE_RADIO_REGION_JP));
+	zassert_ok(zwave_radio_start(a, rx_cb, NULL));
+	/* Half of it at once, and the little that comes back meanwhile... */
+	ms = use_airtime();
+	TC_PRINT("%lld ms at once\n", ms);
+	zassert_true(IN_RANGE(ms, AIRTIME_MS * 9 / 20, AIRTIME_MS * 11 / 20), "%lld ms", ms);
+	zassert_ok(zwave_radio_tx_beam(a, 1, &beam, LONG_TX_MS), "the other channels are free");
+	/* ...then as much as comes back: the other half in an hour. */
+	k_msleep(AIRTIME_WAIT_MS);
+	ms = use_airtime();
+	TC_PRINT("%lld ms after a while\n", ms);
+	zassert_true(IN_RANGE(ms, LONG_FRAME_MS,
+			      AIRTIME_MS / 2 / SEC_PER_HOUR * AIRTIME_WAIT_MS / MSEC_PER_SEC +
+				      2 * LONG_FRAME_MS),
+		     "%lld ms", ms);
 }
 
 ZTEST_SUITE(zwave_radio, NULL, NULL, before, NULL, NULL);

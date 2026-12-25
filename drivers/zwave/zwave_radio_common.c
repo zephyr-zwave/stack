@@ -22,6 +22,9 @@
 /** A channel at @p khz kHz carrying @p r. */
 #define CH(khz, r) {.freq_hz = (khz) * 1000U, .rates = (r)}
 
+/** How long a CCA listens, in µs: aPhyTurnaroundTimeRXTX (G.9959 Table 7-27). */
+#define CCA_US 1000
+
 /** Frequency plans, 5005 Table 3.1: channels F1, F2, F3. */
 static const struct zwave_radio_channel plans[ZWAVE_RADIO_REGION_COUNT][ZWAVE_RADIO_MAX_CHANNELS] =
 	{
@@ -47,6 +50,24 @@ const struct zwave_radio_channel *zwave_radio_region_channel(enum zwave_radio_re
 	}
 
 	return &plans[region][channel];
+}
+
+const struct zwave_radio_access *zwave_radio_region_access(enum zwave_radio_region region)
+{
+	static const struct zwave_radio_access none = {.listen_us = CCA_US};
+	/* 360 s on a channel and 720 s in all: 240 s on each of three, less a last beam fragment. */
+	static const struct zwave_radio_access jp = {
+		.listen_us = CCA_US, .pause_ms = 2, .airtime_s = 238};
+	static const struct zwave_radio_access kr = {.listen_us = 5000, .pause_ms = 50};
+
+	switch (region) {
+	case ZWAVE_RADIO_REGION_JP:
+		return &jp;
+	case ZWAVE_RADIO_REGION_KR:
+		return &kr;
+	default:
+		return &none;
+	}
 }
 
 int zwave_radio_check_tx(enum zwave_radio_region region, uint8_t channel,

@@ -25,3 +25,12 @@ tests:
       bsim_exe_name: tests_bsim_zwave_routing_jp
       tests_scripts:
         - tests_scripts/routing_jp.sh
+  # And with the 50 ms pauses of KR
+  bsim.zwave.routing.kr:
+    extra_configs:
+      - CONFIG_ZWAVE_MAC_REGION_KR=y
+    harness_config:
+      fixture: bsim_multi_test
+      bsim_exe_name: tests_bsim_zwave_routing_kr
+      tests_scripts:
+        - tests_scripts/routing_kr.sh

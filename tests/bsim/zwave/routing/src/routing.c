@@ -40,9 +40,11 @@
 #define REPORT_WAIT               K_SECONDS(3)
 /**
  * Longest time for a frame over a known route: a beam, two hops and their acknowledgements. The
- * FL node may miss a fragmented beam, of JP, at its first check.
+ * FL node may miss a fragmented beam, of JP and KR, at its first check.
  */
-#define ROUTED_MAX_MS             (IS_ENABLED(CONFIG_ZWAVE_MAC_REGION_JP) ? 2200 : 1500)
+#define ROUTED_MAX_MS                                                                              \
+	(IS_ENABLED(CONFIG_ZWAVE_MAC_REGION_JP) || IS_ENABLED(CONFIG_ZWAVE_MAC_REGION_KR) ? 2200   \
+											  : 1500)
 /** Time after which an FL node sleeps again (5046 clause 8.4.8), with a margin. */
 #define FL_SLEEP                  K_MSEC(3000)
 /** Generic Device Class: Static Controller (5046 clause 7.3.5). */

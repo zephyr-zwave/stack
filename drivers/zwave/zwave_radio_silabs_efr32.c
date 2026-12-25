@@ -44,10 +44,13 @@ LOG_MODULE_REGISTER(zwave_radio_efr32, CONFIG_ZWAVE_RADIO_LOG_LEVEL);
 #define HOP_BUFFER_WORDS 1100
 
 /**
- * CCA listening time, in µs: aPhyTurnaroundTimeRXTX (G.9959 Table 7-27).
- * shortcut: a single fixed listen; the MAC milestone sets regional LBT timing.
+ * Latest start of an answer that goes without a CCA, in µs after the frame. JP and KR allow 2 ms;
+ * the rest is for the interrupt before and the start of the transmitter after.
  */
-#define CCA_DURATION_US 1000
+#define ANSWER_US 1500
+
+/** An hour, in ms. */
+#define HOUR_MS ((int64_t)SEC_PER_HOUR * MSEC_PER_SEC)
 
 /** Longest a frame can take to be sent before it is deemed lost, in ms. */
 #define TX_TIMEOUT_MS 200
@@ -97,6 +100,8 @@ struct efr32_frame {
 	uint8_t rail_channel;
 	/** Its signal strength, in dBm. */
 	int8_t rssi_dbm;
+	/** When it ended, in RAIL's time. */
+	sl_rail_time_t end;
 };
 
 /** Driver state; there is one radio. */
@@ -123,6 +128,14 @@ struct efr32_data {
 	int tx_status;
 	/** Packets it still has to send: a beam is one transmission of many. */
 	uint32_t tx_left;
+	/** End of the last frame given to @ref cb, in RAIL's time. */
+	sl_rail_time_t rx_end;
+	/** End of the pause after the last transmission (@ref zwave_radio_access). */
+	k_timepoint_t pause_end;
+	/** Time each channel may still be used for, in µs, as of @ref airtime_at; may be below 0. */
+	int32_t airtime_us[ZWAVE_RADIO_MAX_CHANNELS];
+	/** When @ref airtime_us was last topped up, in ms of uptime. */
+	int64_t airtime_at;
 	/** A beam check is running. */
 	bool beam_check;
 	/** A beam check changed RAIL's setup; @ref efr32_start must restore it. */
@@ -196,6 +209,7 @@ static void efr32_rx_event(struct efr32_data *data)
 	f.len = info.packet_bytes;
 	f.rail_channel = details.channel;
 	f.rssi_dbm = details.rssi_dbm;
+	f.end = sl_rail_get_time(data->handle);
 
 	if (k_msgq_put(&data->rxq, &f, K_NO_WAIT) != 0) {
 		return; /* Like a frame lost on air; the MAC retransmits. */
@@ -277,6 +291,7 @@ static void efr32_rx_work(struct k_work *work)
 			}
 		}
 		if (found && data->started && data->cb != NULL) {
+			data->rx_end = f.end;
 			data->cb(data->dev, &frame, data->user_data);
 		}
 	}
@@ -433,20 +448,76 @@ static int efr32_stop(const struct device *dev)
 	return 0;
 }
 
-/** The CCA of G.9959 clause 7.1.2.9. */
-static const sl_rail_lbt_config_t cca = {
-	.lbt_tries = 1,
-	.lbt_threshold_dbm = ZWAVE_RADIO_CCA_THRESHOLD_DBM,
-	.lbt_duration_us = CCA_DURATION_US,
-};
+/** The CCA of G.9959 clause 7.1.2.5.4. Its threshold also meets the rules of JP and KR. */
+static sl_rail_lbt_config_t cca(const struct efr32_data *data)
+{
+	return (sl_rail_lbt_config_t){
+		.lbt_tries = 1,
+		.lbt_threshold_dbm = ZWAVE_RADIO_CCA_THRESHOLD_DBM,
+		.lbt_duration_us = zwave_radio_region_access(data->region)->listen_us,
+	};
+}
+
+/**
+ * @brief Wait until the rules of the region allow a transmission (@ref zwave_radio_access).
+ *
+ * Half of the time on the air of an hour can be used at once and comes back over an hour, so that
+ * no hour, whenever it starts, has more than the whole.
+ * shortcut: a reset forgets the time used, keep it in flash if a node may reset many times an hour.
+ *
+ * @param data Driver state, with @c lock held; released while waiting.
+ * @param channel Channel index, checked.
+ * @param wait Whether to wait for the end of the pause.
+ * @retval 0 It may be sent.
+ * @retval -EBUSY Not now.
+ */
+static int efr32_access(struct efr32_data *data, uint8_t channel, bool wait)
+{
+	const struct zwave_radio_access *access = zwave_radio_region_access(data->region);
+	const int32_t half_us = access->airtime_s / 2 * USEC_PER_SEC;
+	int64_t ms;
+
+	while (!sys_timepoint_expired(data->pause_end)) {
+		if (!wait) {
+			return -EBUSY;
+		}
+		/* An answer to a frame can go in the meantime. */
+		k_mutex_unlock(&data->lock);
+		k_sleep(sys_timepoint_timeout(data->pause_end));
+		k_mutex_lock(&data->lock, K_FOREVER);
+	}
+	if (half_us == 0) {
+		return 0;
+	}
+	ms = k_uptime_delta(&data->airtime_at);
+	ARRAY_FOR_EACH_PTR(data->airtime_us, us) {
+		*us = MIN(*us + ms * half_us / HOUR_MS, half_us);
+	}
+
+	return data->airtime_us[channel] <= 0 ? -EBUSY : 0;
+}
+
+/** Note a transmission that began at @p start, in RAIL's time, and has just ended. */
+static void efr32_sent(struct efr32_data *data, uint8_t channel, sl_rail_time_t start, bool answer)
+{
+	const struct zwave_radio_access *access = zwave_radio_region_access(data->region);
+
+	data->pause_end = sys_timepoint_calc(K_MSEC(access->pause_ms));
+	if (access->airtime_s != 0 && !answer) {
+		data->airtime_us[channel] -= (int32_t)(sl_rail_get_time(data->handle) - start);
+	}
+}
 
 /** @copydoc zwave_radio_tx */
 static int efr32_tx(const struct device *dev, uint8_t channel, enum zwave_radio_rate rate,
 		    const uint8_t *psdu, uint8_t len, uint32_t flags)
 {
 	struct efr32_data *data = dev->data;
+	sl_rail_lbt_config_t lbt;
 	sl_rail_status_t status;
+	sl_rail_time_t start;
 	uint8_t rail_channel;
+	bool answer;
 	int ret;
 
 	ret = zwave_radio_check_tx(data->region, channel, rate, len);
@@ -465,15 +536,31 @@ static int efr32_tx(const struct device *dev, uint8_t channel, enum zwave_radio_
 		goto out;
 	}
 
+	/* Without rules on it, whatever the MAC wants without a CCA is one. */
+	answer = (flags & ZWAVE_RADIO_TX_CCA) == 0 &&
+		 (zwave_radio_region_access(data->region)->pause_ms == 0 ||
+		  sl_rail_get_time(data->handle) - data->rx_end <= ANSWER_US);
+	if (!answer) {
+		ret = efr32_access(data, channel, (flags & ZWAVE_RADIO_TX_CCA) != 0);
+		if (ret == 0 && !data->started) {
+			ret = -ENETDOWN;
+		}
+		if (ret != 0) {
+			goto out;
+		}
+	}
+
 	k_sem_reset(&data->tx_sem);
 	data->tx_left = 1;
 	if (sl_rail_write_tx_fifo(data->handle, psdu, len, true) != len) {
 		ret = -EIO;
 		goto out;
 	}
-	if (flags & ZWAVE_RADIO_TX_CCA) {
+	start = sl_rail_get_time(data->handle);
+	if (!answer) {
+		lbt = cca(data);
 		status = sl_rail_start_cca_lbt_tx(data->handle, rail_channel,
-						  SL_RAIL_TX_OPTIONS_DEFAULT, &cca, NULL);
+						  SL_RAIL_TX_OPTIONS_DEFAULT, &lbt, NULL);
 	} else {
 		status = sl_rail_start_tx(data->handle, rail_channel, SL_RAIL_TX_OPTIONS_DEFAULT,
 					  NULL);
@@ -484,6 +571,9 @@ static int efr32_tx(const struct device *dev, uint8_t channel, enum zwave_radio_
 		goto out;
 	}
 	ret = k_sem_take(&data->tx_sem, K_MSEC(TX_TIMEOUT_MS)) == 0 ? data->tx_status : -EIO;
+	if (ret != -EBUSY) {
+		efr32_sent(data, channel, start, answer);
+	}
 out:
 	k_mutex_unlock(&data->lock);
 
@@ -533,6 +623,8 @@ static int efr32_tx_beam(const struct device *dev, uint8_t channel,
 	uint32_t frame_us = BEAM_FRAME_US_R2;
 	sl_rail_tx_repeat_config_t repeat = {0};
 	uint8_t rail_channel = NO_RAIL_CHANNEL;
+	sl_rail_lbt_config_t lbt;
+	sl_rail_time_t start;
 	uint32_t count;
 	int ret;
 
@@ -557,6 +649,15 @@ static int efr32_tx_beam(const struct device *dev, uint8_t channel,
 		goto out;
 	}
 	repeat.iterations = count - 1;
+	/* No plan with rules has the one channel for beams, so there it is a valid one. */
+	ret = efr32_access(data, channel, true);
+	if (ret == 0 && !data->started) {
+		ret = -ENETDOWN;
+	}
+	if (ret != 0) {
+		goto out;
+	}
+	lbt = cca(data);
 
 	/*
 	 * RAIL takes the length of a frame from its 8th byte, which a beam frame lacks. The
@@ -567,6 +668,7 @@ static int efr32_tx_beam(const struct device *dev, uint8_t channel,
 	/* The same frame, back to back, with RAIL's repeated transmissions. */
 	k_sem_reset(&data->tx_sem);
 	data->tx_left = count;
+	start = sl_rail_get_time(data->handle);
 	if (sl_rail_write_tx_fifo(data->handle, frame, sizeof(frame), true) != sizeof(frame) ||
 	    sl_rail_set_tx_alt_preamble_length(data->handle, preamble_bits) !=
 		    SL_RAIL_STATUS_NO_ERROR ||
@@ -574,13 +676,16 @@ static int efr32_tx_beam(const struct device *dev, uint8_t channel,
 	    sl_rail_start_cca_lbt_tx(data->handle, rail_channel,
 				     SL_RAIL_TX_OPTION_REMOVE_CRC | SL_RAIL_TX_OPTION_RESEND |
 					     SL_RAIL_TX_OPTION_ALT_PREAMBLE_LEN,
-				     &cca, NULL) != SL_RAIL_STATUS_NO_ERROR) {
+				     &lbt, NULL) != SL_RAIL_STATUS_NO_ERROR) {
 		LOG_ERR("beam start failed");
 		ret = -EIO;
 	} else if (k_sem_take(&data->tx_sem, K_MSEC(duration_ms + TX_TIMEOUT_MS)) == 0) {
 		ret = data->tx_status;
 	} else {
 		ret = -EIO;
+	}
+	if (ret != -EBUSY) {
+		efr32_sent(data, channel, start, false);
 	}
 	/* RAIL went back to receiving by itself, with the wrong length. */
 	(void)sl_rail_idle(data->handle, SL_RAIL_IDLE_ABORT, true);
@@ -642,6 +747,8 @@ static int efr32_init(const struct device *dev)
 	int ret;
 
 	data->dev = dev;
+	/* All the time on the air of a node that was silent for an hour. */
+	data->airtime_at = -HOUR_MS;
 	k_mutex_init(&data->lock);
 	k_sem_init(&data->tx_sem, 0, 1);
 	k_sem_init(&data->beam_sem, 0, 1);

@@ -39,6 +39,8 @@
 #define MIN_RETRANSMIT_DELAY_MS 10
 /** aMacMaxRetransmitDelay, in ms. */
 #define MAX_RETRANSMIT_DELAY_MS 40
+/** Silence after a transmission in KR, in ms. */
+#define PAUSE_KR_MS             50
 /** aMacMinAckWaitDuration at R2, rounded up, in ms: 1 ms + 248 bits at 40 kbit/s. */
 #define ACK_WAIT_R2_MS          8
 /** Air time of the retransmitted frame, rounded up, in ms: 31 bytes at 40 kbit/s. */
@@ -391,6 +393,20 @@ ZTEST(zwave_mac, test_retransmission)
 		zassert_true(gap >= wait + MIN_RETRANSMIT_DELAY_MS - 1, "gap %lld ms", gap);
 		zassert_true(gap <= wait + MAX_RETRANSMIT_DELAY_MS + FRAME_MS + SLACK_MS,
 			     "gap %lld ms", gap);
+	}
+}
+
+/** KR: the random delay comes after the pause, for two nodes not to collide again and again. */
+ZTEST(zwave_mac, test_retransmission_kr)
+{
+	use_ch3(ZWAVE_RADIO_REGION_KR);
+	zassert_ok(zwave_mac_stop(&mac_b));
+	zassert_equal(send_a((struct zwave_mac_tx){.dst = NODE_B, .ack_req = true}), -ETIMEDOUT);
+	zassert_equal(c_log_len, 1 + MAX_FRAME_RETRIES);
+	for (size_t i = 1; i < c_log_len; i++) {
+		int64_t gap = c_log[i].time_ms - c_log[i - 1].time_ms;
+
+		zassert_true(gap > PAUSE_KR_MS + MIN_RETRANSMIT_DELAY_MS, "gap %lld ms", gap);
 	}
 }
 

@@ -158,10 +158,16 @@ static k_timeout_t silent_ack_wait(enum zwave_radio_rate rate, uint8_t len)
 		      (len + FRAME_OVERHEAD) * BITS_PER_BYTE * MSEC_PER_SEC / bit_rates[rate]);
 }
 
-/** A random backoff strictly between aMacMinRetransmitDelay and aMacMaxRetransmitDelay. */
-static k_timeout_t backoff(void)
+/**
+ * @brief A random backoff strictly between aMacMinRetransmitDelay and aMacMaxRetransmitDelay.
+ *
+ * @param pause_ms Added to it: the pause of the region after a transmission, for two nodes whose
+ *		   frames collided not to send again at the end of it, both at once.
+ * @return The time.
+ */
+static k_timeout_t backoff(uint8_t pause_ms)
 {
-	return K_MSEC(MIN_RETRANSMIT_DELAY_MS + 1 +
+	return K_MSEC(pause_ms + MIN_RETRANSMIT_DELAY_MS + 1 +
 		      sys_rand32_get() % (MAX_RETRANSMIT_DELAY_MS - MIN_RETRANSMIT_DELAY_MS - 1));
 }
 
@@ -661,7 +667,7 @@ static int tx_with_cca(struct zwave_mac *mac, const struct zwave_mac_tx *tx, con
 		if (ret != -EBUSY || k_uptime_get() >= deadline) {
 			return ret;
 		}
-		k_sleep(backoff());
+		k_sleep(backoff(0));
 		if (zwave_mac_ch3(mac) && k_uptime_get() - start >= CHANNEL_BUSY_MS) {
 			channels = ZWAVE_RADIO_MAX_CHANNELS;
 		}
@@ -737,6 +743,7 @@ int zwave_mac_send(struct zwave_mac *mac, const struct zwave_mac_tx *tx)
 		.node_id = tx->dst,
 		.home_id_hash = home_id_hash(f.home_id),
 	};
+	const uint8_t pause_ms = zwave_radio_region_access(mac->region)->pause_ms;
 	const bool wait_ack = !tx->explore && (tx->ack_req || tx->next_hop != ZWAVE_NODE_ID_UNINIT);
 	uint8_t psdu[ZWAVE_RADIO_MAX_FRAME_SIZE];
 	k_timeout_t wait;
@@ -786,7 +793,7 @@ int zwave_mac_send(struct zwave_mac *mac, const struct zwave_mac_tx *tx)
 
 	for (int attempt = 0; attempt <= MAX_FRAME_RETRIES; attempt++) {
 		/* An ACK that arrives during the backoff still counts (errata 5004 3.3). */
-		if (attempt > 0 && k_sem_take(&mac->ack_sem, backoff()) == 0) {
+		if (attempt > 0 && k_sem_take(&mac->ack_sem, backoff(pause_ms)) == 0) {
 			ret = 0;
 			break;
 		}

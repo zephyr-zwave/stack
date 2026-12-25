@@ -101,6 +101,23 @@ struct zwave_radio_channel {
 	uint8_t rates;
 };
 
+/**
+ * Rules of a country on when to transmit. JP: ARIB STD-T108 part 2, clause 3.4, for two unit
+ * channels. KR: technical standards of the radio equipment that needs no report, article 8,
+ * paragraph 4, item 6.
+ */
+struct zwave_radio_access {
+	/** How long a CCA listens, in µs. */
+	uint16_t listen_us;
+	/**
+	 * Silence after each transmission, in ms; 0 if there are no rules. If there are, only the
+	 * answer to a frame just received goes without a CCA.
+	 */
+	uint8_t pause_ms;
+	/** Longest time on the air in any hour, in s, on each channel; 0 if not limited. */
+	uint16_t airtime_s;
+};
+
 /** A received frame (PD-DATA.indication with the PLME-SOF.indication parameters). */
 struct zwave_radio_rx_frame {
 	/** The PSDU, without its FCS. Valid only during the callback. */
@@ -160,6 +177,14 @@ const struct zwave_radio_channel *zwave_radio_region_channel(enum zwave_radio_re
 							     uint8_t channel);
 
 /**
+ * @brief Look up the rules on when to transmit in a frequency plan.
+ *
+ * @param region The frequency plan, a valid one.
+ * @return The rules.
+ */
+const struct zwave_radio_access *zwave_radio_region_access(enum zwave_radio_region region);
+
+/**
  * @brief Select the frequency plan. The radio must be stopped.
  *
  * @param dev The radio.
@@ -217,7 +242,9 @@ static inline int zwave_radio_stop(const struct device *dev)
 /**
  * @brief Transmit a PSDU (PD-DATA.request) and wait until it is sent (PD-DATA.confirm).
  *
- * The receiver is back on afterwards. The radio must be started.
+ * The receiver is back on afterwards. The radio must be started. In a plan with rules on when to
+ * transmit (@ref zwave_radio_access) this first waits for the end of the pause, and does a CCA
+ * also without @ref ZWAVE_RADIO_TX_CCA, unless it is in time to answer the last frame.
  *
  * @param dev The radio.
  * @param channel Channel index, 0 for F1.
@@ -229,7 +256,7 @@ static inline int zwave_radio_stop(const struct device *dev)
  * @retval 0 Sent.
  * @retval -EINVAL Bad channel, rate or length.
  * @retval -ENETDOWN The radio is stopped.
- * @retval -EBUSY The CCA found the channel busy; nothing was sent.
+ * @retval -EBUSY The CCA found the channel busy, or the rules forbid it now; nothing was sent.
  * @retval -EIO The radio failed.
  */
 static inline int zwave_radio_tx(const struct device *dev, uint8_t channel,
@@ -273,7 +300,7 @@ static inline int zwave_radio_receive_beam(const struct device *dev, uint8_t nod
  * @retval 0 Sent.
  * @retval -EINVAL Too short for one beam frame, or no such channel.
  * @retval -ENETDOWN The radio is stopped.
- * @retval -EBUSY The CCA found the channel busy; nothing was sent.
+ * @retval -EBUSY The CCA found the channel busy, or the rules forbid it now; nothing was sent.
  * @retval -EIO The radio failed.
  */
 static inline int zwave_radio_tx_beam(const struct device *dev, uint8_t channel,
