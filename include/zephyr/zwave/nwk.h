@@ -187,7 +187,6 @@ struct zwave_nwk {
 	uint8_t node_id;
 	bool keep_awake;
 	bool learning;
-	bool learn_answered;
 	bool learn_included;
 	bool smart_start;
 	bool smart_start_primed;
@@ -277,7 +276,8 @@ int zwave_nwk_start(struct zwave_nwk *nwk, uint32_t home_id, uint8_t node_id);
  * broadcasts its Node Information Frame and answers Transfer Presentation Commands with the
  * matching intent. When direct range gets it nowhere it also asks through the repeaters: network
  * wide, in Explore Frames. Learn mode ends on inclusion or exclusion, or after
- * CONFIG_ZWAVE_NWK_LEARN_TIMEOUT_MS.
+ * CONFIG_ZWAVE_NWK_LEARN_TIMEOUT_MS. A node that has its NodeID by then, or when learn mode is
+ * ended or entered again, reports @ref ZWAVE_NWK_EVT_INCLUDED.
  *
  * @param nwk The network layer; started.
  * @param on Whether to enter learn mode.

@@ -51,7 +51,7 @@ config ZWAVE_NWK_EXPLORE_TIMEOUT_MS
 
 config ZWAVE_NWK_EXPLORE_REPEATS
 	int "Explore Frames that wait to be repeated"
-	default 2
+	default 4
 	range 1 8
 	help
 	  Each one backs off for up to a second. Another that arrives

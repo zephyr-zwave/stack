@@ -397,12 +397,13 @@ static void include_b(void)
 	zassert_equal(l->f.home_id, random_home);
 	zassert_false(l->f.ack_req);
 
-	/* The answer to a Transfer Presentation: one NIF to the controller, no ACK asked. */
+	/* The answer to each Transfer Presentation: a NIF to the controller, no ACK asked. */
 	ctl_log_len = 0;
-	zassert_ok(ctl_send(ZWAVE_NODE_ID_BROADCAST, tp, sizeof(tp), false));
-	zassert_ok(ctl_send(ZWAVE_NODE_ID_BROADCAST, tp, sizeof(tp), false));
-	k_sleep(SETTLE);
-	zassert_equal(ctl_count(ZWAVE_CMD_NODE_INFO), 1);
+	for (int i = 0; i < 2; i++) {
+		zassert_ok(ctl_send(ZWAVE_NODE_ID_BROADCAST, tp, sizeof(tp), false));
+		k_sleep(SETTLE);
+	}
+	zassert_equal(ctl_count(ZWAVE_CMD_NODE_INFO), 2, "not every one answered");
 	l = ctl_find(ZWAVE_CMD_NODE_INFO);
 	zassert_equal(l->f.dst, CTL);
 	zassert_false(l->f.ack_req);
@@ -620,6 +621,58 @@ ZTEST(zwave_nwk, test_learn_timeout)
 	zassert_ok(zwave_nwk_learn_mode(&nwk_b, true));
 	k_sleep(K_MSEC(CONFIG_ZWAVE_NWK_LEARN_TIMEOUT_MS + 200));
 	zassert_equal(last_event_b, ZWAVE_NWK_EVT_LEARN_TIMEOUT);
+}
+
+/** 5006 Table 4.73: learn mode lasts its whole time again when started again. */
+ZTEST(zwave_nwk, test_learn_restart)
+{
+	zassert_ok(zwave_nwk_learn_mode(&nwk_b, true));
+	k_sleep(K_MSEC(CONFIG_ZWAVE_NWK_LEARN_TIMEOUT_MS - 1000));
+	zassert_ok(zwave_nwk_learn_mode(&nwk_b, true));
+	k_sleep(K_MSEC(CONFIG_ZWAVE_NWK_LEARN_TIMEOUT_MS - 1000));
+	zassert_equal(last_event_b, -1, "ended at the time of the first start");
+	k_sleep(K_MSEC(1200));
+	zassert_equal(last_event_b, ZWAVE_NWK_EVT_LEARN_TIMEOUT);
+}
+
+/** Learn mode on node B and Assign IDs, @p after_ms later, with nothing after it. */
+static void assign_b(uint32_t after_ms)
+{
+	const uint8_t assign[] = {
+		ZWAVE_CC_PROTOCOL, ZWAVE_CMD_ASSIGN_ID, NODE_B, 0xC0, 0xFF, 0xEE, 0x01};
+
+	zassert_ok(zwave_nwk_learn_mode(&nwk_b, true));
+	k_sleep(K_MSEC(after_ms));
+	zassert_ok(zwave_mac_set_address(&ctl, zwave_nwk_home_id(&nwk_b), CTL));
+	zassert_ok(ctl_send(0, assign, sizeof(assign), true));
+	zassert_ok(zwave_mac_set_address(&ctl, HOME_ID, CTL));
+	k_sleep(SETTLE);
+	zassert_equal(zwave_nwk_node_id(&nwk_b), NODE_B);
+	zassert_equal(last_event_b, -1);
+}
+
+/** A node that took Assign IDs is in the network, even if the controller then goes silent. */
+ZTEST(zwave_nwk, test_inclusion_interrupted)
+{
+	/* The controller gets the whole time for the rest of the inclusion. */
+	assign_b(CONFIG_ZWAVE_NWK_LEARN_TIMEOUT_MS - 1000);
+	k_sleep(K_MSEC(CONFIG_ZWAVE_NWK_LEARN_TIMEOUT_MS - 1000));
+	zassert_equal(last_event_b, -1, "event %d at the time of the first start", last_event_b);
+	k_sleep(K_MSEC(1200));
+	zassert_equal(last_event_b, ZWAVE_NWK_EVT_INCLUDED, "event %d", last_event_b);
+}
+
+/** The same when learn mode is ended, or started again, in the middle of an inclusion. */
+ZTEST(zwave_nwk, test_inclusion_learn_again)
+{
+	assign_b(0);
+	zassert_ok(zwave_nwk_learn_mode(&nwk_b, false));
+	zassert_equal(last_event_b, ZWAVE_NWK_EVT_INCLUDED, "ended: event %d", last_event_b);
+
+	start_nodes(ZWAVE_RADIO_REGION_EU);
+	assign_b(0);
+	zassert_ok(zwave_nwk_learn_mode(&nwk_b, true));
+	zassert_equal(last_event_b, ZWAVE_NWK_EVT_INCLUDED, "again: event %d", last_event_b);
 }
 
 /** Application frames go up, network frames do not; an end node sends application frames. */
@@ -1191,6 +1244,29 @@ ZTEST(zwave_nwk, test_explore_repeat)
 	zassert_equal(h.repeaters, 0);
 	zassert_equal(h.repeater[0], NODE_C);
 	zassert_mem_equal(&l->f.payload[ZWAVE_NWK_EHDR_LEN], result, sizeof(result));
+}
+
+/** 5006 4.2.3.1.6: Explore Frames that come close together are all repeated. */
+ZTEST(zwave_nwk, test_explore_repeat_several)
+{
+	const uint8_t basic_set[] = {0x20, 0x01, 0xff};
+	const int frames = 4;
+	struct zwave_nwk_ehdr sent = normal;
+	struct zwave_nwk_ehdr h;
+	int count;
+
+	/* The fourth repeater waits 450 ms at least: they all wait at once. */
+	sent.ttl = 1;
+	sent.repeaters = 3;
+	for (int i = 0; i < sent.repeaters; i++) {
+		sent.repeater[i] = NODE_NONE + i;
+	}
+	for (int i = 0; i < frames; i++) {
+		ctl_send_explore(NODE_NONE, i + 1, &sent, basic_set, sizeof(basic_set));
+	}
+	k_sleep(EXPLORE_SETTLE);
+	(void)ctl_find_explore(ZWAVE_NWK_EXPLORE_NORMAL, &h, &count);
+	zassert_equal(count, frames, "%d repeated", count);
 }
 
 /** 5006 4.5.1.3: with direct range lost and no return route, C explores and keeps the route. */

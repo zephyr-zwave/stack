@@ -374,9 +374,18 @@ static void update_promiscuous(struct zwave_nwk *nwk)
 	zwave_mac_set_promiscuous(&nwk->mac, (nwk->learning && !nwk->smart_start) || nwk->nwi);
 }
 
-/** Leave learn mode and report @p event, if any. */
+/**
+ * @brief Leave learn mode and report @p event, if any.
+ *
+ * A node that took Assign IDs is in the network, also when the rest of the inclusion never came:
+ * it reports that, whatever ended learn mode.
+ */
 static void learn_end(struct zwave_nwk *nwk, int event)
 {
+	if (nwk->learn_included) {
+		nwk->learn_included = false;
+		event = ZWAVE_NWK_EVT_INCLUDED;
+	}
 	nwk->learning = false;
 	update_promiscuous(nwk);
 	zwave_mac_set_ack_any_home(&nwk->mac, false);
@@ -447,6 +456,13 @@ static void nwi_timeout_fn(struct k_work *work)
 	set_nwi(CONTAINER_OF(dwork, struct zwave_nwk, nwi_timeout), 0);
 }
 
+/** Start the learn mode timer, or start it again. */
+static void restart_learn_timeout(struct zwave_nwk *nwk)
+{
+	k_work_reschedule_for_queue(&nwk->workq, &nwk->learn_timeout,
+				    K_MSEC(CONFIG_ZWAVE_NWK_LEARN_TIMEOUT_MS));
+}
+
 /** Take a new HomeID and NodeID. */
 static void set_address(struct zwave_nwk *nwk, uint32_t home_id, uint8_t node_id)
 {
@@ -467,6 +483,7 @@ uint32_t zwave_nwk_random_home_id(void)
 /** Leave the network: NodeID 0, a random HomeID, no routes (5006 clause 4.5.5.1). */
 static void leave_network(struct zwave_nwk *nwk)
 {
+	nwk->learn_included = false;
 	set_nwi(nwk, 0);
 	set_address(nwk, zwave_nwk_random_home_id(), ZWAVE_NODE_ID_UNINIT);
 	k_mutex_lock(&nwk->lock, K_FOREVER);
@@ -764,11 +781,9 @@ static void handle_dlpdu(struct zwave_nwk *nwk, const struct zwave_mac_frame *f,
 	/* Network commands sent singlecast only are ignored when received otherwise. */
 	switch (p[DL_CMD]) {
 	case ZWAVE_CMD_TRANSFER_PRESENTATION:
-		if (nwk->learning && !nwk->smart_start && !nwk->learn_answered &&
-		    !nwk->learn_included && len > DL_PARAM &&
+		if (nwk->learning && !nwk->smart_start && !nwk->learn_included && len > DL_PARAM &&
 		    (p[DL_PARAM] & (nwk->node_id ? TP_OPT_EXCLUDE : TP_OPT_INCLUDE))) {
 			/* A joining node asks for no MAC ACK (5006 clause 4.5.4.1). */
-			nwk->learn_answered = true;
 			(void)send_nif(nwk, f->src, f->rate);
 		}
 		break;
@@ -795,6 +810,8 @@ static void handle_dlpdu(struct zwave_nwk *nwk, const struct zwave_mac_frame *f,
 				k_work_cancel_delayable(&nwk->learn_wide_work);
 				set_address(nwk, home, node);
 				nwk->learn_included = true;
+				/* SmartStart runs without it until here. */
+				restart_learn_timeout(nwk);
 			}
 		}
 		break;
@@ -1515,14 +1532,14 @@ int zwave_nwk_learn_mode(struct zwave_nwk *nwk, bool on)
 		return 0;
 	}
 
+	if (nwk->learn_included) {
+		learn_end(nwk, ZWAVE_NWK_EVT_INCLUDED);
+	}
 	nwk->learning = true;
-	nwk->learn_answered = false;
-	nwk->learn_included = false;
 	update_sleep(nwk);
 	update_promiscuous(nwk);
 	zwave_mac_set_ack_any_home(&nwk->mac, nwk->node_id != ZWAVE_NODE_ID_UNINIT);
-	k_work_schedule_for_queue(&nwk->workq, &nwk->learn_timeout,
-				  K_MSEC(CONFIG_ZWAVE_NWK_LEARN_TIMEOUT_MS));
+	restart_learn_timeout(nwk);
 	k_work_reschedule_for_queue(&nwk->workq, &nwk->learn_wide_work, LEARN_CLASSIC_TIME);
 
 	/* Without waiting for a Transfer Presentation (5006 clause 4.5.4.1). */
