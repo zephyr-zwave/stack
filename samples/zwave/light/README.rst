@@ -216,4 +216,5 @@ Before certifying a product
   and Firmware ID in ``CONFIG_MCUBOOT_EXTRA_IMGTOOL_ARGS`` too. The Z-Wave Alliance assigns the
   Manufacturer ID; the sample has 0xFFFF, for none.
 * Sign with your own key, as above.
+* Lock the debug port, so that nobody reads the keys from a unit (recommended by 5046 clause 4.2.6.2.7).
 * Print the QR code and the DSK of each unit on its label, with the PIN, the first 5 digits, underlined.
