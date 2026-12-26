@@ -44,6 +44,16 @@ LOG_MODULE_REGISTER(zwave_nwk, CONFIG_ZWAVE_NWK_LOG_LEVEL);
 /** Routed frames alike within this time are the same one, sent again by the previous hop, in ms. */
 #define ROUTED_DUPLICATE_MS 500
 
+/**
+ * What a Routed Acknowledgement or Search Result takes to be repeated once, by data rate, in ms:
+ * its air time and the repeater's own time. No clause gives a value.
+ */
+static const uint8_t reply_hop_ms[ZWAVE_RADIO_RATE_COUNT] = {
+	[ZWAVE_RADIO_RATE_R1] = 50,
+	[ZWAVE_RADIO_RATE_R2] = 15,
+	[ZWAVE_RADIO_RATE_R3] = 10,
+};
+
 /** Routes a controller calculates (nwkRecommendedNumberOfReturnRoutes, 5006 Table 4.73). */
 #define CALCULATED_ROUTES 4
 /** Return routes or calculated routes to one destination, at most. */
@@ -141,8 +151,8 @@ int zwave_nwk_send_direct(struct zwave_nwk *nwk, uint32_t home_id, uint32_t ack_
 		.seq = next_seq(nwk),
 		.ack_req = ack && dst != ZWAVE_NODE_ID_BROADCAST,
 		/* Slower than the node is known to support (G.9959 clause 8.1.3.3.4). */
-		.speed_modified = dst <= ZWAVE_NODE_ID_MAX &&
-				  rate + 1 < (nwk->last_rate[dst] & ~RATE_FAILED),
+		.speed_modified =
+			dst <= ZWAVE_NODE_ID_MAX && rate + 1 < (nwk->last_rate[dst] & ~RATE_FAILED),
 		.channel = channel_for(nwk, rate),
 		.rate = rate,
 		.payload = data,
@@ -948,6 +958,34 @@ static bool is_silent_ack(const struct zwave_nwk *nwk, const struct zwave_mac_fr
 }
 
 /**
+ * @brief Send nothing new while a reply is on its way back: a repeater hears both this node and
+ *	  the one after the next, which do not hear each other, so that the frames would collide.
+ *
+ * shortcut: retransmissions on the way are not counted; follow the hops if that is not enough.
+ *
+ * @param nwk The network layer.
+ * @param hops How many times the reply is still to be repeated.
+ * @param rate Its data rate.
+ */
+static void reply_travels(struct zwave_nwk *nwk, uint8_t hops, enum zwave_radio_rate rate)
+{
+	k_mutex_lock(&nwk->lock, K_FOREVER);
+	nwk->reply_until = k_uptime_get() + hops * reply_hop_ms[rate];
+	k_mutex_unlock(&nwk->lock);
+}
+
+/** Wait until the last reply arrived; see @ref reply_travels. */
+static void reply_wait(struct zwave_nwk *nwk)
+{
+	int64_t until;
+
+	k_mutex_lock(&nwk->lock, K_FOREVER);
+	until = nwk->reply_until;
+	k_mutex_unlock(&nwk->lock);
+	k_sleep(K_TIMEOUT_ABS_MS(until));
+}
+
+/**
  * @brief Send a Routed Acknowledgement or a Routed Error back along the route of @p f (5006
  *	  clauses 4.2.2.3.2 and 4.5.1.6), on behalf of its destination.
  *
@@ -999,6 +1037,8 @@ static void send_reply(struct zwave_nwk *nwk, const struct zwave_mac_frame *f,
 	if (len > 0) {
 		tx.payload_len = len;
 		(void)send_hop(nwk, &tx, &r);
+		/* The first repeater, if any, was heard already. */
+		reply_travels(nwk, to_source ? 0 : h->hops - 1, f->rate);
 	}
 }
 
@@ -1286,6 +1326,7 @@ static void send_search_result(struct zwave_nwk *nwk, const struct zwave_mac_fra
 	h.interval_ms = 0;
 	zwave_nwk_ehdr_encode(&h, buf);
 	(void)zwave_mac_send(&nwk->mac, &tx);
+	reply_travels(nwk, found->repeaters, f->rate);
 }
 
 /**
@@ -1599,8 +1640,8 @@ static int send_routed(struct zwave_nwk *nwk, uint8_t dst, const struct zwave_nw
 		.ext_body = &ext_body,
 	};
 	/* A continuous beam is a little longer than the interval; twice that covers it. */
-	const uint32_t beam_ms = ch3 && wake_up_ms != 0 ? ZWAVE_MAC_FRAGMENTED_BEAM_MS
-							: 2 * wake_up_ms;
+	const uint32_t beam_ms =
+		ch3 && wake_up_ms != 0 ? ZWAVE_MAC_FRAGMENTED_BEAM_MS : 2 * wake_up_ms;
 	uint8_t buf[ZWAVE_RADIO_MAX_FRAME_SIZE];
 	enum zwave_radio_rate rate = route_rate(nwk, dst, route);
 	struct zwave_mac_tx tx = {
@@ -1796,6 +1837,7 @@ int zwave_nwk_send(struct zwave_nwk *nwk, uint8_t dst, const uint8_t *data, uint
 	    (dst > ZWAVE_NODE_ID_MAX && dst != ZWAVE_NODE_ID_BROADCAST)) {
 		return -EINVAL;
 	}
+	reply_wait(nwk);
 	if (dst == ZWAVE_NODE_ID_BROADCAST) {
 		return send_direct(nwk, dst, data, len, false, rate_to(nwk, dst));
 	}

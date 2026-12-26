@@ -16,6 +16,8 @@ ATTENUATION=50
 
 # run_zwave_test <image name> <number of devices> [options of the image...]
 # CHANNEL_ARGS: more options of the channel, e.g. a file with the attenuation of each path
+# SEED: if set, each device has random numbers of its own, others for each SEED; without it, all
+#   have the same. The image needs an entropy driver.
 # SIM_ID: name of the simulation, if several scripts run the same image
 # An image with storage needs -flash_in_ram: else all devices and tests share one flash file.
 function run_zwave_test(){
@@ -24,7 +26,8 @@ function run_zwave_test(){
 
   cd ${BSIM_OUT_PATH}/bin
   for ((dev = 0; dev < count; dev++)); do
-    Execute ${exe} -v=2 -s=${sim_id} -d=${dev} -mro=${MRO} "$@"
+    Execute ${exe} -v=2 -s=${sim_id} -d=${dev} -mro=${MRO} \
+      ${SEED:+-seed=$((SEED * 100 + dev))} "$@"
   done
   Execute ./bs_SubG_phy_v1 -v=2 -s=${sim_id} -D=${count} -sim_length=3600e6 \
     -argschannel -at=${ATTENUATION} ${CHANNEL_ARGS} -argsdefmodem -RSSI_offset_std=0 -RSSI_meas_noisedB_std=0

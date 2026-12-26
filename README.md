@@ -322,14 +322,21 @@ zwave/tools/docker/run.sh west twister -p efr32zg23_bsim --fixture bsim_multi_te
 ```
 
 A test (`tests/bsim/zwave`) runs in one device, which holds the stack under test on its own
-radio. Except in `controller`, `routing` and `serial_api`, where a controller and its nodes each run a full
-stack on a device of their own, its other radios, the test's peers, are the radios of further devices, driven over a
+radio. Except in `controller`, `routing`, `multihop` and `serial_api`, where the nodes each run a full stack on a
+device of their own, its other radios, the test's peers, are the radios of further devices, driven over a
 BabbleSim side channel (`tests/bsim/zwave/common`). `tests_scripts` has the script that starts
 the devices and the phy.
 
 In `routing` the controller loses direct range to a sleeping (FLiRS) node, as the channel's
 attenuation changes, and reaches it through a light, which sends the beam. It runs on the EU plan
 and on the Japanese one, where the beam is fragmented.
+
+In `multihop` six devices in a line hear only their neighbours, so that a frame passes four
+repeaters, the most a route can have. Then a link in the middle breaks, another one appears, and at
+last two repeaters at a time compete to pass on an Explore Frame.
+
+There each device has random numbers of its own, the same in every run; set `SEED` to another
+number to get others.
 
 In `serial_api` the controller has a host outside the simulation: a script that checks single
 frames, and zwave-js, which adds the light with S2, switches it and removes it. An extra device

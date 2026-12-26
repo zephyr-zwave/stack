@@ -238,6 +238,7 @@ struct zwave_nwk {
 	uint8_t routed_seq;
 	bool routed_reply;
 	int64_t routed_time;
+	int64_t reply_until;
 	/* From here on, zwave_nwk_init() keeps what is there. */
 	struct k_work_q workq;
 	bool workq_started;
