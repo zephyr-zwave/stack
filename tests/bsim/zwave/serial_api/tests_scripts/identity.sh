@@ -3,4 +3,4 @@
 
 source $(dirname "${BASH_SOURCE[0]}")/run_host.source
 
-run_host zwave_serial_api_frames python3 frames.py
+run_host zwave_serial_api_identity python3 frames.py identity

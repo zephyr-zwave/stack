@@ -18,6 +18,9 @@
 /** Longest payload: a received Z-Wave frame's, whose own header outweighs what is added here. */
 #define SAPI_MAX_PAYLOAD ZWAVE_RADIO_MAX_FRAME_SIZE
 
+/** Command identifier of Send Data Abort, which does not wait for the command before it. */
+#define SAPI_ABORT 0x16
+
 /** Data frame types (5023 clause 3.2). */
 enum sapi_type {
 	/** A command from the host, or a callback or unsolicited frame to it. */
@@ -45,6 +48,17 @@ struct sapi_frame {
  * @return 0, or an error of the UART.
  */
 int sapi_link_start(const struct device *uart);
+
+/**
+ * @brief Set how long to wait for the host, in units of 10 ms (5023 clause 4.3.7).
+ *
+ * @param ack For an ACK; the time so far is returned here.
+ * @param frame For the rest of a frame; the same.
+ */
+void sapi_link_set_timeouts(uint8_t *ack, uint8_t *frame);
+
+/** Called in the UART's thread when the host sends @ref SAPI_ABORT. */
+void sapi_abort(void);
 
 /** Wait for the next frame from the host, which has its ACK already. */
 void sapi_link_receive(struct sapi_frame *frame);

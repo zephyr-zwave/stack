@@ -8,7 +8,7 @@ EXECUTE_TIMEOUT=${EXECUTE_TIMEOUT:-280}
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 source ${here}/../common/run.source
 
-# run_host <simulation id> <program> <its script in host/>
+# run_host <simulation id> <program> <its script in host/> [more of its arguments...]
 # The script gets: <sim_pace> <simulation id> <device number> <output of device 0>
 function run_host(){
   local exe=./bs_${BOARD_TS}_tests_bsim_zwave_serial_api_prj_conf sim_id=$1
@@ -21,7 +21,7 @@ function run_host(){
   : > ${log}
   Execute ${exe} -v=2 -s=${sim_id} -d=0 -mro=${MRO} -flash_in_ram > >(tee ${log})
   Execute ${exe} -v=2 -s=${sim_id} -d=1 -mro=${MRO} -flash_in_ram
-  Execute $(command -v $2) ${here}/host/$3 ${pace} ${sim_id} 2 ${log}
+  Execute $(command -v $2) ${here}/host/$3 ${pace} ${sim_id} 2 ${log} "${@:4}"
   Execute ./bs_SubG_phy_v1 -v=2 -s=${sim_id} -D=3 -sim_length=3600e6 \
     -argschannel -at=${ATTENUATION} -argsdefmodem -RSSI_offset_std=0 -RSSI_meas_noisedB_std=0
   wait_for_background_jobs

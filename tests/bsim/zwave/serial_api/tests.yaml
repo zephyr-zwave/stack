@@ -14,6 +14,3 @@ tests:
     harness_config:
       fixture: bsim_multi_test
       bsim_exe_name: tests_bsim_zwave_serial_api_prj_conf
-      tests_scripts:
-        - tests_scripts/frames.sh
-        - tests_scripts/zwave_js.sh

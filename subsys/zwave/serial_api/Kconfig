@@ -31,6 +31,27 @@ config ZWAVE_SERIAL_API_CMD_PRIORITY
 	int "Priority of the thread that runs the commands"
 	default 8
 
+config ZWAVE_SERIAL_API_AES
+	bool "Encrypt Data With AES command"
+	depends on PSA_CRYPTO
+	select PSA_WANT_KEY_TYPE_AES
+	select PSA_WANT_ALG_ECB_NO_PADDING
+	help
+	  Lets the host use this device's AES-128 for one block at a time.
+
+config ZWAVE_SERIAL_API_WATCHDOG
+	bool "Watchdog commands"
+	default y
+	depends on WATCHDOG && $(dt_alias_enabled,watchdog0)
+	help
+	  Lets the host start the watchdog of the watchdog0 alias, which this
+	  device feeds by itself, and stop it.
+
+config ZWAVE_SERIAL_API_WATCHDOG_MS
+	int "Time without life until the watchdog resets, in ms"
+	depends on ZWAVE_SERIAL_API_WATCHDOG
+	default 4000
+
 config ZWAVE_SERIAL_API_TX_QUEUE_SIZE
 	int "Frames queued for the host"
 	default 8

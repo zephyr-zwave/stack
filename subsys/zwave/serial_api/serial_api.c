@@ -9,20 +9,26 @@
  * Commands run one after another in a thread of their own, where sending a Z-Wave frame may
  * block. What a host may use is what Get Capabilities says: the command table below.
  *
- * shortcut: no Tx Status Report, no aborting of a frame on the air, 8-bit NodeIDs only, no reduced
- * power for adding nodes and FL nodes never skipped in the neighbour discovery.
+ * shortcut: 8-bit NodeIDs only and no reduced power for adding nodes; needed with Z-Wave Long
+ * Range, and for hosts that ask for the latter.
  */
 
 #include <errno.h>
 #include <stdio.h>
 #include <string.h>
+#include <zephyr/drivers/watchdog.h>
 #include <zephyr/kernel.h>
 #include <zephyr/logging/log.h>
+#include <zephyr/settings/settings.h>
 #include <zephyr/sys/byteorder.h>
 #include <zephyr/sys/reboot.h>
 #include <zephyr/sys/util.h>
 #include <zephyr/zwave/controller.h>
 #include <zephyr/zwave/serial_api.h>
+
+#ifdef CONFIG_ZWAVE_SERIAL_API_AES
+#include <psa/crypto.h>
+#endif
 
 #include "link.h"
 
@@ -34,15 +40,25 @@ enum sapi_cmd {
 	CMD_SET_NODE_INFO = 0x03,
 	CMD_APPLICATION_COMMAND = 0x04,
 	CMD_GET_CONTROLLER_CAPABILITIES = 0x05,
+	CMD_SET_TIMEOUTS = 0x06,
 	CMD_GET_CAPABILITIES = 0x07,
 	CMD_SOFT_RESET = 0x08,
 	CMD_GET_PROTOCOL_VERSION = 0x09,
 	CMD_API_STARTED = 0x0A,
 	CMD_SETUP = 0x0B,
+	CMD_SET_RECEIVE_MODE = 0x10,
+	CMD_SEND_NODE_INFO = 0x12,
 	CMD_SEND_DATA = 0x13,
+	CMD_SEND_DATA_MULTICAST = 0x14,
 	CMD_GET_LIBRARY_VERSION = 0x15,
-	CMD_SEND_DATA_ABORT = 0x16,
+	CMD_SEND_DATA_ABORT = SAPI_ABORT,
 	CMD_GET_NETWORK_IDS = 0x20,
+	CMD_NETWORK_RESTORE = 0x2F,
+	CMD_CLEAR_TX_TIMERS = 0x37,
+	CMD_GET_TX_TIMERS = 0x38,
+	CMD_GET_BACKGROUND_RSSI = 0x3B,
+	CMD_SET_LBT_THRESHOLD = 0x3C,
+	CMD_REMOVE_SPECIFIC_NODE = 0x3F,
 	CMD_GET_NODE_PROTOCOL_INFO = 0x41,
 	CMD_SET_DEFAULT = 0x42,
 	CMD_ASSIGN_RETURN_ROUTE = 0x46,
@@ -51,6 +67,7 @@ enum sapi_cmd {
 	CMD_APPLICATION_UPDATE = 0x49,
 	CMD_ADD_NODE = 0x4A,
 	CMD_REMOVE_NODE = 0x4B,
+	CMD_CREATE_PRIMARY = 0x4C,
 	CMD_ADD_PRIMARY = 0x4D,
 	CMD_ASSIGN_PRIORITY_RETURN_ROUTE = 0x4F,
 	CMD_SET_LEARN_MODE = 0x50,
@@ -61,12 +78,32 @@ enum sapi_cmd {
 	CMD_GET_SUC_NODE_ID = 0x56,
 	CMD_SEND_SUC_NODE_ID = 0x57,
 	CMD_ASSIGN_PRIORITY_SUC_RETURN_ROUTE = 0x58,
+	CMD_EXPLORE_INCLUSION = 0x5E,
+	CMD_EXPLORE_EXCLUSION = 0x5F,
 	CMD_REQUEST_NODE_INFO = 0x60,
 	CMD_REMOVE_FAILED_NODE = 0x61,
 	CMD_IS_FAILED_NODE = 0x62,
+	CMD_REPLACE_FAILED_NODE = 0x63,
+	CMD_ENCRYPT_AES = 0x67,
+	CMD_REQUEST_TYPE_NEIGHBOR_UPDATE = 0x68,
+	CMD_TRANSFER_PROTOCOL_CC = 0x69,
+	CMD_ENABLE_NLS = 0x6A,
+	CMD_GET_NLS_STATE = 0x6B,
+	CMD_REQUEST_ENCRYPTION = 0x6C,
 	CMD_GET_NEIGHBORS = 0x80,
+	CMD_GET_ROUTING_TABLE = 0x85,
+	CMD_LOCK_LAST_ROUTES = 0x90,
 	CMD_GET_PRIORITY_ROUTE = 0x92,
 	CMD_SET_PRIORITY_ROUTE = 0x93,
+	CMD_SEND_PROTOCOL_DATA = 0xAC,
+	CMD_SEND_TEST_FRAME = 0xBE,
+	CMD_GET_PROTOCOL_STATUS = 0xBF,
+	CMD_START_WATCHDOG = 0xD2,
+	CMD_STOP_WATCHDOG = 0xD3,
+	CMD_SET_MAX_ROUTING_ATTEMPTS = 0xD4,
+	CMD_SHUTDOWN = 0xD9,
+	CMD_SEND_NOP = 0xE9,
+	CMD_GET_MANUFACTURER_INFO = 0xEA,
 };
 
 /** Bytes of the bitmask of supported commands. */
@@ -112,14 +149,42 @@ enum sapi_cmd {
 #define STATUS_OK   0x01
 
 /** Z-Wave API Setup sub commands. */
-#define SETUP_UNSUPPORTED     0x00
-#define SETUP_GET_SUPPORTED   0x01
-#define SETUP_GET_MAX_PAYLOAD 0x10
+enum setup_cmd {
+	SETUP_UNSUPPORTED = 0x00,
+	SETUP_GET_SUPPORTED = 0x01,
+	SETUP_SET_TX_REPORT = 0x02,
+	SETUP_SET_POWER = 0x04,
+	SETUP_GET_POWER = 0x08,
+	SETUP_GET_MAX_PAYLOAD = 0x10,
+	SETUP_SET_POWER_16 = 0x12,
+	SETUP_GET_POWER_16 = 0x13,
+	SETUP_GET_REGIONS = 0x15,
+	SETUP_GET_REGION_INFO = 0x16,
+	SETUP_GET_REGION = 0x20,
+	SETUP_SET_REGION = 0x40,
+};
+/** The highest of them. */
+#define SETUP_LAST SETUP_SET_REGION
+
+/** RF Region: EU. */
+#define REGION_EU          0x00
+/** RF Region: the default one, EU. */
+#define REGION_DEFAULT     0xFF
+/** RF Region: not known. */
+#define REGION_UNKNOWN     0xFE
+/** Protocol Mode of a region: Z-Wave without Long Range. */
+#define REGION_MODE_ZWAVE  BIT(0)
+/** Transmit powers a host may set, in 0.1 dBm. */
+#define POWER_MIN_DECI_DBM (-100)
+#define POWER_MAX_DECI_DBM 200
+/** 0.1 dB in a dB. */
+#define DECI               10
+
 /**
  * Longest payload for Send Data, the one of R1 and R2 frames that carry a source route and an
  * S2 encapsulation; a node's rate is not known to the host.
  */
-#define MAX_PAYLOAD           46
+#define MAX_PAYLOAD 46
 
 /** Tx Status: the destination has it. */
 #define TX_OK     0x00
@@ -128,15 +193,97 @@ enum sapi_cmd {
 /** Tx Status: not sent. */
 #define TX_FAIL   0x02
 
-/** Request Node Neighbor Discovery: under way. */
-#define DISCOVERY_STARTED 0x21
-/** Request Node Neighbor Discovery: the node told its neighbours. */
-#define DISCOVERY_DONE    0x22
-/** Request Node Neighbor Discovery: it did not. */
-#define DISCOVERY_FAILED  0x23
+/** Tx Options: ask for an ACK. */
+#define TX_OPTION_ACK        BIT(0)
+/** Tx Options: use routes. */
+#define TX_OPTION_AUTO_ROUTE BIT(2)
+/** Tx Options: use neither routes nor Explore Frames. */
+#define TX_OPTION_NO_ROUTE   BIT(4)
+/** Tx Options: resolve a new route if the others fail. */
+#define TX_OPTION_EXPLORE    BIT(5)
+/** All that find a node. */
+#define TX_OPTIONS_ALL       (TX_OPTION_ACK | TX_OPTION_AUTO_ROUTE | TX_OPTION_EXPLORE)
 
+/** Tx Status Report: its length and the unit of its time. */
+#define REPORT_LEN         24
+#define REPORT_TICK_MS     10
+/** Tx Status Report: the destination needs a beam of this kind. */
+#define REPORT_BEAM_1000MS BIT(6)
+#define REPORT_BEAM_250MS  BIT(5)
+/** RSSI and power that are not known. */
+#define DBM_UNKNOWN        ZWAVE_MAC_DBM_UNKNOWN
+/** The lowest of the RSSI values that are not one. */
+#define RSSI_RESERVED      125
+
+/** Channels in the RSSI answer, the last one of Z-Wave Long Range, and in the one of timers. */
+#define RSSI_CHANNELS  4
+#define TIMER_CHANNELS 5
+
+/** Send Test Frame: the most the power can be lowered, in dB. */
+#define TEST_DAMPING_MAX 9
+
+/** Protocol status: idle, or the SIS sends updates. */
+#define PROTOCOL_IDLE 0x00
+#define PROTOCOL_SUC  0x02
+
+/** Request Node Type Neighbor Update: the nodes to look for are FL nodes. */
+#define TYPE_FL 0x02
+
+/** Routing table entries: their length and kinds. */
+#define ENTRY_LEN          6
+#define ENTRY_PRIORITY     0x00
+#define ENTRY_LAST         0x01
+#define ENTRY_CALCULATED   0x04
+#define ENTRY_BEAM         GENMASK(7, 6)
+#define ENTRY_BEAM_250MS   1
+#define ENTRY_BEAM_1000MS  2
+#define ENTRY_SPEED        GENMASK(1, 0)
+/** Most calculated routes to tell. */
+#define ENTRIES_CALCULATED 4
+
+/** Network Restore sub commands. */
+enum restore_cmd {
+	RESTORE_PREPARE = 0x00,
+	RESTORE_HOME = 0x01,
+	RESTORE_NODE = 0x02,
+	RESTORE_NEIGHBORS = 0x03,
+	RESTORE_ROUTES = 0x04,
+	RESTORE_FINALIZE = 0xFF,
+};
+/** Network Restore statuses. */
+#define RESTORE_OK          0x00
+#define RESTORE_ERROR       0x01
+#define RESTORE_UNSUPPORTED 0x04
+/** Bytes of a node's description there: capability, Generic and Specific Device Class. */
+#define RESTORE_NODE_LEN    5
+
+/** Request Encryption: ask for Supervision. */
+#define ENCRYPT_SUPERVISED BIT(7)
+/** Network commands sent with it (5046 Tables 4.21 and 4.22), a bit each. */
+#define SUPERVISED_COMMANDS                                                                        \
+	(BIT64(0x04) | BIT64(0x09) | BIT64(0x0A) | BIT64(0x0C) | BIT64(0x0D) | BIT64(0x0E) |       \
+	 BIT64(0x0F) | BIT64(0x14) | BIT64(0x24) | BIT64(0x25))
+
+/** AES-128 block and key. */
+#define AES_LEN 16
+
+/** Request Node Neighbor Discovery: under way. */
+#define DISCOVERY_STARTED     0x21
+/** Request Node Neighbor Discovery: the node told its neighbours. */
+#define DISCOVERY_DONE        0x22
+/** Request Node Neighbor Discovery: it did not. */
+#define DISCOVERY_FAILED      0x23
+/** Request Node Neighbor Discovery: the node cannot do that. */
+#define DISCOVERY_UNSUPPORTED 0xFF
+
+/** Rx Status: sent at low power. */
+#define RX_LOW_POWER BIT(1)
 /** Rx Status: received as broadcast. */
 #define RX_BROADCAST BIT(2)
+/** Rx Status: received as multicast. */
+#define RX_MULTICAST BIT(3)
+/** Rx Status: received in an Explore Frame. */
+#define RX_EXPLORE   BIT(4)
 
 /** Device option mask: always listening. */
 #define OPTION_LISTENING BIT(7)
@@ -151,6 +298,8 @@ enum sapi_cmd {
 #define BASIC_ROUTING_END_NODE 0x04
 /** Capability of a node that repeats (5006 Table 4.25). */
 #define CAPABILITY_ROUTING     BIT(6)
+/** Capability of a controller, in the second octet. */
+#define CAPABILITY_CONTROLLER  BIT(1)
 
 /** Application Update events. */
 #define UPDATE_SUC_ID       0x10
@@ -225,14 +374,24 @@ enum mode_status {
 /** Length of a route in a command: its repeaters and data rate. */
 #define ROUTE_LEN      (ZWAVE_NWK_MAX_REPEATERS + 1)
 
-/** Remove Failed Node: accepted, a callback follows. */
+/** Remove or Replace Failed Node: accepted, a callback follows. */
 #define FAILED_STARTED     0x00
-/** Remove Failed Node: refused, not in the node list. */
+/** Refused: this controller adds and removes no nodes. */
+#define FAILED_NOT_PRIMARY BIT(1)
+/** Refused: no session. */
+#define FAILED_NO_SESSION  BIT(2)
+/** Refused: not among the failed nodes. */
 #define FAILED_NOT_IN_LIST BIT(3)
+/** Refused: something else is under way. */
+#define FAILED_BUSY        BIT(4)
 /** Remove Failed Node callback statuses. */
 #define FAILED_NODE_OK     0x00
 #define FAILED_REMOVED     0x01
 #define FAILED_NOT_REMOVED 0x02
+/** Replace Failed Node callback statuses. */
+#define REPLACE_READY      0x03
+#define REPLACE_DONE       0x04
+#define REPLACE_FAILED     0x05
 
 /** Request for a Node Information Frame: PROTOCOL Command Class (5006 clause 4.3.2.2). */
 static const uint8_t request_nif[] = {0x01, 0x02};
@@ -240,7 +399,9 @@ static const uint8_t request_nif[] = {0x01, 0x02};
 #define NIF_TIMEOUT K_SECONDS(2)
 
 /** Time for the ACK to leave the UART before a reset. */
-#define RESET_DELAY K_MSEC(10)
+#define RESET_DELAY    K_MSEC(10)
+/** Time for a callback to leave as well. */
+#define CALLBACK_DELAY K_MSEC(100)
 
 /** Generic and Specific Device Class until the host sets them: PC Controller. */
 #define DEFAULT_GENERIC  0x02
@@ -249,6 +410,39 @@ static const uint8_t request_nif[] = {0x01, 0x02};
 static const struct zwave_serial_api_config *config;
 static struct zwave_nwk nwk;
 static struct zwave_ctl ctl;
+
+/** Settings entry of @ref radio_config. */
+#define RADIO_CONFIG_KEY "zwave_sapi/radio"
+/** What the host chose for the radio, in force after the next start. */
+static struct {
+	/** RF Region. */
+	uint8_t region;
+	/** Transmit power, in 0.1 dBm. */
+	int16_t normal;
+	/** What the radio emits when it is told 0 dBm, in 0.1 dBm. */
+	int16_t measured;
+} __packed radio_config = {
+	.normal = CONFIG_ZWAVE_MAC_TX_POWER_NORMAL_DBM * DECI,
+};
+
+/** Frequency plans by RF Region. */
+static const struct {
+	uint8_t code;
+	enum zwave_radio_region region;
+} regions[] = {
+	{0x00, ZWAVE_RADIO_REGION_EU},  {0x01, ZWAVE_RADIO_REGION_US},
+	{0x02, ZWAVE_RADIO_REGION_ANZ}, {0x03, ZWAVE_RADIO_REGION_HK},
+	{0x05, ZWAVE_RADIO_REGION_IN},  {0x06, ZWAVE_RADIO_REGION_IL},
+	{0x07, ZWAVE_RADIO_REGION_RU},  {0x08, ZWAVE_RADIO_REGION_CN},
+	{0x20, ZWAVE_RADIO_REGION_JP},  {0x21, ZWAVE_RADIO_REGION_KR},
+};
+
+/** Whether callbacks of sent frames have a Tx Status Report. */
+static bool tx_reports;
+/** Not 0 to give up the frame being sent. */
+static atomic_t tx_abort;
+/** Removes this node alone, for @ref remove_specific. */
+static uint8_t specific_id;
 
 /** Command Classes to advertise, set by the host. */
 static uint8_t node_ccs[ZWAVE_NWK_MAX_NIF_CCS];
@@ -308,7 +502,8 @@ static void call_back(uint8_t cmd, uint8_t session, uint8_t status)
 	}
 }
 
-/** Session of the last Request Node Neighbor Discovery command. */
+/** Identifier and session of the last command for a neighbour discovery. */
+static uint8_t discovery_cmd;
 static uint8_t discovery_session;
 /** Sessions of commands under way, or 0. */
 static uint8_t learn_session;
@@ -359,9 +554,17 @@ static void notify_node(uint8_t cmd, uint8_t first, uint8_t second, uint8_t node
 	notify(cmd, payload, len);
 }
 
-/** Send a callback of the last Add or Remove Node command. */
+/** Send a callback of the last Add, Remove or Replace Failed Node command. */
 static void notify_mode(enum mode_status status, uint8_t node_id, const struct zwave_ctl_nif *nif)
 {
+	if (mode.cmd == CMD_REPLACE_FAILED_NODE) {
+		/* It tells less. */
+		if (status == MODE_PROTOCOL_DONE || status == MODE_FAILED) {
+			call_back(mode.cmd, mode.session,
+				  status == MODE_FAILED ? REPLACE_FAILED : REPLACE_DONE);
+		}
+		return;
+	}
 	if (mode.session != 0) {
 		notify_node(mode.cmd, mode.session, status, node_id, nif);
 	}
@@ -385,10 +588,10 @@ static void on_ctl_event(struct zwave_ctl *c, enum zwave_ctl_event event, uint8_
 
 	switch (event) {
 	case ZWAVE_CTL_EVT_NEIGHBOURS_UPDATED:
-		call_back(CMD_REQUEST_NEIGHBOR_UPDATE, discovery_session, DISCOVERY_DONE);
+		call_back(discovery_cmd, discovery_session, DISCOVERY_DONE);
 		break;
 	case ZWAVE_CTL_EVT_NEIGHBOURS_FAILED:
-		call_back(CMD_REQUEST_NEIGHBOR_UPDATE, discovery_session, DISCOVERY_FAILED);
+		call_back(discovery_cmd, discovery_session, DISCOVERY_FAILED);
 		break;
 	case ZWAVE_CTL_EVT_NODE_FOUND:
 		mode.busy = true;
@@ -501,12 +704,15 @@ static void on_ctl_smart_start(struct zwave_ctl *c, uint32_t nwi_home_id,
 /** Network layer callback: an application frame came. */
 static void on_nwk_rx(struct zwave_nwk *n, const struct zwave_nwk_rx *rx)
 {
-	uint8_t payload[SAPI_MAX_PAYLOAD] = {rx->group ? RX_BROADCAST : 0, rx->src, rx->len};
+	uint8_t payload[SAPI_MAX_PAYLOAD] = {0, rx->src, rx->len};
 	const size_t head = 3;
 
 	ARG_UNUSED(n);
 
-	/* shortcut: a multicast frame is told as broadcast, for the network layer has one flag. */
+	if (rx->group) {
+		payload[0] |= rx->multicast ? RX_MULTICAST : RX_BROADCAST;
+	}
+	payload[0] |= (rx->low_power ? RX_LOW_POWER : 0) | (rx->explore ? RX_EXPLORE : 0);
 	if (head + rx->len + 1 > sizeof(payload)) {
 		return;
 	}
@@ -539,6 +745,128 @@ static uint8_t tx_status(uint8_t dst, int ret)
 static uint8_t send(uint8_t dst, const uint8_t *data, uint8_t len)
 {
 	return tx_status(dst, zwave_nwk_send(&nwk, dst, data, len));
+}
+
+/** Fill in a Tx Status Report (5023 clause 4.2.10). */
+static void put_report(uint8_t p[REPORT_LEN], const struct zwave_nwk_tx_report *report,
+		       uint32_t time_ms)
+{
+	const uint8_t hops = report->route.hops;
+	uint8_t speed = FIELD_GET(ZWAVE_NWK_ROUTE_RATE, report->route.flags);
+
+	switch (report->route.wake_up_ms) {
+	case ZWAVE_MAC_FL_1000MS:
+		speed |= REPORT_BEAM_1000MS;
+		break;
+	case ZWAVE_MAC_FL_250MS:
+		speed |= REPORT_BEAM_250MS;
+		break;
+	default:
+		break;
+	}
+	memset(p, 0, REPORT_LEN);
+	sys_put_be16(MIN(time_ms / REPORT_TICK_MS, UINT16_MAX), &p[0]);
+	p[2] = hops;
+	p[3] = (uint8_t)report->mac.ack_rssi_dbm;
+	for (int i = 0; i < ZWAVE_NWK_MAX_REPEATERS; i++) {
+		p[4 + i] = (uint8_t)(i < hops ? report->repeater_rssi_dbm[i] : DBM_UNKNOWN);
+	}
+	p[8] = report->mac.ack_channel;
+	p[9] = report->mac.channel;
+	p[10] = report->scheme;
+	memcpy(&p[11], report->route.repeaters, hops);
+	p[15] = speed;
+	p[16] = report->attempts;
+	p[17] = report->failed_after;
+	p[18] = report->failed_before;
+	p[19] = (uint8_t)report->mac.power_dbm;
+	/* The noise, and what the destination's ACK says of itself with Long Range alone. */
+	memset(&p[20], DBM_UNKNOWN, REPORT_LEN - 20);
+}
+
+/** Send a frame as the host asks for, blocking, and its callback. */
+static void transmit(uint8_t cmd, uint8_t dst, const uint8_t *data, uint8_t len, uint8_t options,
+		     uint8_t session)
+{
+	const bool routed = (options & TX_OPTION_NO_ROUTE) == 0;
+	const uint32_t start = k_uptime_get_32();
+	struct zwave_nwk_tx_report report = {0};
+	const struct zwave_nwk_tx tx = {
+		.dst = dst,
+		.data = data,
+		.len = len,
+		.ack = (options & TX_OPTION_ACK) != 0,
+		.route = routed && (options & TX_OPTION_AUTO_ROUTE) != 0,
+		.explore = routed && (options & TX_OPTION_EXPLORE) != 0,
+		.cancel = &tx_abort,
+		.report = &report,
+	};
+	uint8_t payload[2 + REPORT_LEN] = {session};
+	int ret;
+
+	atomic_clear(&tx_abort);
+	ret = zwave_nwk_send_tx(&nwk, &tx);
+	/* A frame without an ACK tells nothing of the node. */
+	payload[1] = tx.ack ? tx_status(dst, ret) : ret == 0 ? TX_OK : TX_FAIL;
+	put_report(&payload[2], &report, k_uptime_get_32() - start);
+	if (session != 0) {
+		notify(cmd, payload, tx_reports ? sizeof(payload) : 2);
+	}
+}
+
+/** Network layer callback: have the host encrypt a network command and send it. */
+static int on_nwk_secure_send(struct zwave_nwk *n, uint8_t dst, const uint8_t *data, uint8_t len)
+{
+	static uint8_t session;
+	uint8_t payload[SAPI_MAX_PAYLOAD] = {dst, len};
+	const size_t head = 2;
+	const size_t tail = 3;
+
+	ARG_UNUSED(n);
+
+	if (len < 2 || head + len + tail > sizeof(payload)) {
+		return -EINVAL;
+	}
+	memcpy(&payload[head], data, len);
+	/* No metadata: nothing here waits for what the host sends. */
+	if (data[1] < BITS_PER_BYTE * sizeof(uint64_t) &&
+	    (SUPERVISED_COMMANDS & BIT64(data[1])) != 0) {
+		payload[head + len + 1] = ENCRYPT_SUPERVISED;
+	}
+	session = session == UINT8_MAX ? 1 : session + 1;
+	payload[head + len + 2] = session;
+	notify(CMD_REQUEST_ENCRYPTION, payload, head + len + tail);
+
+	return 0;
+}
+
+/** The frequency plan of an RF Region; -ENOENT if there is none. */
+static int find_region(uint8_t code)
+{
+	if (code == REGION_DEFAULT) {
+		code = REGION_EU;
+	}
+	ARRAY_FOR_EACH(regions, i) {
+		if (regions[i].code == code) {
+			return regions[i].region;
+		}
+	}
+
+	return -ENOENT;
+}
+
+/** Start the radio and the network as they are stored; both are stopped. */
+static int start_network(void)
+{
+	int ret = zwave_mac_set_region(&nwk.mac, find_region(radio_config.region));
+
+	if (ret != 0) {
+		return ret;
+	}
+	zwave_mac_set_tx_power(
+		&nwk.mac, DIV_ROUND_CLOSEST(radio_config.normal - radio_config.measured, DECI));
+
+	return zwave_ctl_start(&ctl);
 }
 
 /** Tell the host that the module is up. */
@@ -618,13 +946,11 @@ static void get_controller_capabilities(const uint8_t *p, uint8_t len)
 	respond_byte(CMD_GET_CONTROLLER_CAPABILITIES, caps);
 }
 
-static void soft_reset(const uint8_t *p, uint8_t len)
+/** Start anew, after a time for the UART. */
+static void restart(k_timeout_t delay)
 {
-	ARG_UNUSED(p);
-	ARG_UNUSED(len);
-
+	k_sleep(delay);
 #ifdef CONFIG_REBOOT
-	k_sleep(RESET_DELAY);
 	sys_reboot(SYS_REBOOT_COLD);
 #else
 	/* What a reset would end; the network is stored as it is. */
@@ -633,8 +959,23 @@ static void soft_reset(const uint8_t *p, uint8_t len)
 	(void)zwave_ctl_smart_start(&ctl, false);
 	(void)zwave_ctl_learn_mode(&ctl, ZWAVE_CTL_LEARN_OFF);
 	mode.session = 0;
+	tx_reports = false;
+	(void)zwave_mac_stop(&nwk.mac);
+	/* The region may be another, with other data rates. */
+	memset(nwk.last_rate, 0, sizeof(nwk.last_rate));
+	if (start_network() != 0) {
+		LOG_ERR("cannot start again");
+	}
 	notify_started(WAKE_UP_SOFT_RESET);
 #endif
+}
+
+static void soft_reset(const uint8_t *p, uint8_t len)
+{
+	ARG_UNUSED(p);
+	ARG_UNUSED(len);
+
+	restart(RESET_DELAY);
 }
 
 static void get_protocol_version(const uint8_t *p, uint8_t len)
@@ -648,29 +989,121 @@ static void get_protocol_version(const uint8_t *p, uint8_t len)
 	respond(CMD_GET_PROTOCOL_VERSION, res, sizeof(res));
 }
 
+/** Answer which Setup sub commands there are. */
+static void setup_supported(void)
+{
+	static const uint8_t cmds[] = {
+		SETUP_GET_SUPPORTED,   SETUP_SET_TX_REPORT, SETUP_SET_POWER,    SETUP_GET_POWER,
+		SETUP_GET_MAX_PAYLOAD, SETUP_SET_POWER_16,  SETUP_GET_POWER_16, SETUP_GET_REGIONS,
+		SETUP_GET_REGION_INFO, SETUP_GET_REGION,    SETUP_SET_REGION,
+	};
+	/* Those that are one bit, then all as a bitmask that starts at sub command 1. */
+	uint8_t res[2 + DIV_ROUND_UP(SETUP_LAST, BITS_PER_BYTE)] = {SETUP_GET_SUPPORTED};
+
+	ARRAY_FOR_EACH(cmds, i) {
+		if (IS_POWER_OF_TWO(cmds[i])) {
+			res[1] |= cmds[i];
+		}
+		mask_write(&res[2], cmds[i], true);
+	}
+	respond(CMD_SETUP, res, sizeof(res));
+}
+
+/** Store the transmit power; returns whether it could. */
+static bool set_power(int16_t normal, int16_t measured)
+{
+	if (!IN_RANGE(normal - measured, POWER_MIN_DECI_DBM, POWER_MAX_DECI_DBM)) {
+		return false;
+	}
+	radio_config.normal = normal;
+	radio_config.measured = measured;
+
+	return settings_save_one(RADIO_CONFIG_KEY, &radio_config, sizeof(radio_config)) == 0;
+}
+
+/** Store the RF Region; returns whether it could. */
+static bool set_region(uint8_t code)
+{
+	if (find_region(code) < 0) {
+		return false;
+	}
+	radio_config.region = code;
+
+	return settings_save_one(RADIO_CONFIG_KEY, &radio_config, sizeof(radio_config)) == 0;
+}
+
+/** Request: sub command and its fields. */
 static void setup(const uint8_t *p, uint8_t len)
 {
-	/* The flags, then the same as a bitmask that starts at sub command 1. */
-	uint8_t supported[2 + DIV_ROUND_UP(SETUP_GET_MAX_PAYLOAD, BITS_PER_BYTE)] = {
-		SETUP_GET_SUPPORTED, SETUP_GET_SUPPORTED | SETUP_GET_MAX_PAYLOAD};
-	const uint8_t max_payload[] = {SETUP_GET_MAX_PAYLOAD, MAX_PAYLOAD};
-	const uint8_t unsupported[] = {SETUP_UNSUPPORTED, p[0]};
+	uint8_t res[2 + ARRAY_SIZE(regions)] = {p[0]};
+	/* Of the request, by sub command. */
+	const uint8_t need = p[0] == SETUP_SET_POWER_16 ? 5
+			     : p[0] == SETUP_SET_POWER  ? 3
+			     : p[0] == SETUP_SET_TX_REPORT || p[0] == SETUP_GET_REGION_INFO ||
+					     p[0] == SETUP_SET_REGION
+				     ? 2
+				     : 1;
+	size_t res_len = 2;
 
-	ARG_UNUSED(len);
-
+	if (len < need) {
+		LOG_WRN("Setup 0x%02x is too short", p[0]);
+		return;
+	}
 	switch (p[0]) {
 	case SETUP_GET_SUPPORTED:
-		mask_write(&supported[2], SETUP_GET_SUPPORTED, true);
-		mask_write(&supported[2], SETUP_GET_MAX_PAYLOAD, true);
-		respond(CMD_SETUP, supported, sizeof(supported));
+		setup_supported();
+		return;
+	case SETUP_SET_TX_REPORT:
+		tx_reports = p[1] != 0;
+		res[1] = STATUS_OK;
+		break;
+	case SETUP_SET_POWER:
+		res[1] = set_power((int8_t)p[1], (int8_t)p[2]);
+		break;
+	case SETUP_GET_POWER:
+		res[1] = (uint8_t)CLAMP(radio_config.normal, INT8_MIN, INT8_MAX);
+		res[2] = (uint8_t)CLAMP(radio_config.measured, INT8_MIN, INT8_MAX);
+		res_len = 3;
 		break;
 	case SETUP_GET_MAX_PAYLOAD:
-		respond(CMD_SETUP, max_payload, sizeof(max_payload));
+		res[1] = MAX_PAYLOAD;
+		break;
+	case SETUP_SET_POWER_16:
+		res[1] = set_power((int16_t)sys_get_be16(&p[1]), (int16_t)sys_get_be16(&p[3]));
+		break;
+	case SETUP_GET_POWER_16:
+		sys_put_be16((uint16_t)radio_config.normal, &res[1]);
+		sys_put_be16((uint16_t)radio_config.measured, &res[3]);
+		res_len = 5;
+		break;
+	case SETUP_GET_REGIONS:
+		res[1] = ARRAY_SIZE(regions);
+		ARRAY_FOR_EACH(regions, i) {
+			res[2 + i] = regions[i].code;
+		}
+		res_len = 2 + ARRAY_SIZE(regions);
+		break;
+	case SETUP_GET_REGION_INFO:
+		/* No region includes another: that is for those with Long Range. */
+		res[1] = REGION_UNKNOWN;
+		if (find_region(p[1]) >= 0) {
+			res[1] = p[1];
+			res[2] = REGION_MODE_ZWAVE;
+		}
+		res_len = 4;
+		break;
+	case SETUP_GET_REGION:
+		res[1] = radio_config.region;
+		break;
+	case SETUP_SET_REGION:
+		res[1] = set_region(p[1]);
 		break;
 	default:
-		respond(CMD_SETUP, unsupported, sizeof(unsupported));
+		res[0] = SETUP_UNSUPPORTED;
+		res[1] = p[0];
 		break;
 	}
+	respond(CMD_SETUP, res, res_len);
 }
 
 /** Request: destination, length, data, Tx options, session. */
@@ -683,16 +1116,341 @@ static void send_data(const uint8_t *p, uint8_t len)
 		return;
 	}
 	respond_byte(CMD_SEND_DATA, STATUS_OK);
-	/* shortcut: the Tx options are not read: an ACK is always asked for, return routes used. */
-	call_back(CMD_SEND_DATA, p[2 + data_len + 1], send(p[0], &p[2], data_len));
+	transmit(CMD_SEND_DATA, p[0], &p[2], data_len, p[2 + data_len], p[2 + data_len + 1]);
 }
 
-static void send_data_abort(const uint8_t *p, uint8_t len)
+/** Request: number of destinations and their NodeIDs, length, data, Tx options, session. */
+static void send_data_multicast(const uint8_t *p, uint8_t len)
 {
-	/* The frame before it is over once this runs. */
+	uint8_t mask[ZWAVE_NWK_NODE_MASK_SIZE] = {0};
+	const uint8_t count = p[0];
+	const uint8_t *data = &p[1 + count + 1];
+	uint8_t data_len;
+	int ret;
+
+	for (int i = 1; i <= count && i < len; i++) {
+		if (IN_RANGE(p[i], 1, ZWAVE_NODE_ID_MAX)) {
+			mask_write(mask, p[i], true);
+		}
+	}
+	data_len = len > 1 + count ? p[1 + count] : 0;
+	if (count == 0 || data_len == 0 || data_len > MAX_PAYLOAD ||
+	    len < 1 + count + 1 + data_len + 2) {
+		respond_byte(CMD_SEND_DATA_MULTICAST, STATUS_FAIL);
+		return;
+	}
+	respond_byte(CMD_SEND_DATA_MULTICAST, STATUS_OK);
+	atomic_clear(&tx_abort);
+	ret = zwave_nwk_send_tx(&nwk, &(const struct zwave_nwk_tx){
+					      .mcast_mask = mask,
+					      .data = data,
+					      .len = data_len,
+					      .cancel = &tx_abort,
+				      });
+	call_back(CMD_SEND_DATA_MULTICAST, data[data_len + 1], ret == 0 ? TX_OK : TX_FAIL);
+}
+
+void sapi_abort(void)
+{
+	atomic_set(&tx_abort, true);
+}
+
+/** Request: destination, Tx options, session. */
+static void send_nop(const uint8_t *p, uint8_t len)
+{
+	static const uint8_t nop[] = {0x00};
+
+	ARG_UNUSED(len);
+
+	respond_byte(CMD_SEND_NOP, STATUS_OK);
+	transmit(CMD_SEND_NOP, p[0], nop, sizeof(nop), p[1], p[2]);
+}
+
+/** Request: destination, Tx options, session. */
+static void send_node_info(const uint8_t *p, uint8_t len)
+{
+	ARG_UNUSED(len);
+
+	respond_byte(CMD_SEND_NODE_INFO, STATUS_OK);
+	call_back(CMD_SEND_NODE_INFO, p[2],
+		  zwave_nwk_send_node_info(&nwk, p[0]) == 0 ? TX_OK : TX_FAIL);
+}
+
+/** Request: NodeID, by how many dB to lower the power, session. */
+static void send_test_frame(const uint8_t *p, uint8_t len)
+{
+	ARG_UNUSED(len);
+
+	if (p[1] > TEST_DAMPING_MAX) {
+		respond_byte(CMD_SEND_TEST_FRAME, STATUS_FAIL);
+		return;
+	}
+	respond_byte(CMD_SEND_TEST_FRAME, STATUS_OK);
+	call_back(CMD_SEND_TEST_FRAME, p[2],
+		  tx_status(p[0], zwave_nwk_send_test(&nwk, p[0], p[1], true)));
+}
+
+/** Request: destination, length, data, length of metadata, metadata, session. */
+static void send_protocol_data(const uint8_t *p, uint8_t len)
+{
+	const uint8_t data_len = p[1];
+	const size_t meta_at = 2 + data_len;
+
+	if (data_len == 0 || len <= meta_at || len < meta_at + 1 + p[meta_at] + 1) {
+		respond_byte(CMD_SEND_PROTOCOL_DATA, STATUS_FAIL);
+		return;
+	}
+	respond_byte(CMD_SEND_PROTOCOL_DATA, STATUS_OK);
+	transmit(CMD_SEND_PROTOCOL_DATA, p[0], &p[2], data_len, TX_OPTIONS_ALL,
+		 p[meta_at + 1 + p[meta_at]]);
+}
+
+/** Request: source, the key it was encrypted with, length, a network command. */
+static void transfer_protocol_cc(const uint8_t *p, uint8_t len)
+{
+	bool ok;
+
+	/* What the command leads to comes after the response. */
+	k_sched_lock();
+	/* A node with NLS says nothing in the clear; that the key is its highest, the host knows.
+	 */
+	ok = len >= 3 + p[2] && p[1] != 0 &&
+	     zwave_nwk_secure_rx_queue(&nwk, p[0], &p[3], p[2]) == 0;
+	respond_byte(CMD_TRANSFER_PROTOCOL_CC, ok ? STATUS_OK : STATUS_FAIL);
+	k_sched_unlock();
+}
+
+/** Request: NodeID. */
+static void enable_nls(const uint8_t *p, uint8_t len)
+{
+	ARG_UNUSED(len);
+
+	respond_byte(CMD_ENABLE_NLS,
+		     zwave_ctl_enable_nls(&ctl, p[0]) == 0 ? STATUS_OK : STATUS_FAIL);
+}
+
+/** Request: NodeID. */
+static void get_nls_state(const uint8_t *p, uint8_t len)
+{
+	const bool own = p[0] == zwave_nwk_node_id(&nwk);
+	bool on = false;
+
+	ARG_UNUSED(len);
+
+	/* Of the module: whether any node has it. */
+	for (int id = own ? 1 : p[0]; id <= (own ? ZWAVE_NODE_ID_MAX : p[0]); id++) {
+		on = on || zwave_ctl_nls(&ctl, id);
+	}
+	/* shortcut: the module does not know that a node could, only that the host turned it on. */
+	respond(CMD_GET_NLS_STATE, (const uint8_t[]){own || on, on}, 2);
+}
+
+/** Request: whether to receive. */
+static void set_receive_mode(const uint8_t *p, uint8_t len)
+{
+	ARG_UNUSED(len);
+
+	respond_byte(CMD_SET_RECEIVE_MODE,
+		     zwave_mac_receive(&nwk.mac, p[0] != 0) == 0 ? STATUS_OK : STATUS_FAIL);
+}
+
+/** Request: time to wait for an ACK and for the rest of a frame, in units of 10 ms. */
+static void set_timeouts(const uint8_t *p, uint8_t len)
+{
+	uint8_t old[2] = {p[0], p[1]};
+
+	ARG_UNUSED(len);
+
+	sapi_link_set_timeouts(&old[0], &old[1]);
+	respond(CMD_SET_TIMEOUTS, old, sizeof(old));
+}
+
+static void clear_tx_timers(const uint8_t *p, uint8_t len)
+{
 	ARG_UNUSED(p);
 	ARG_UNUSED(len);
+
+	(void)zwave_radio_tx_time(config->radio, NULL);
 }
+
+static void get_tx_timers(const uint8_t *p, uint8_t len)
+{
+	uint32_t ms[ZWAVE_RADIO_MAX_CHANNELS] = {0};
+	/* The last channels are of Long Range. */
+	uint8_t res[TIMER_CHANNELS * sizeof(uint32_t)] = {0};
+
+	ARG_UNUSED(p);
+	ARG_UNUSED(len);
+
+	(void)zwave_radio_tx_time(config->radio, ms);
+	ARRAY_FOR_EACH(ms, i) {
+		sys_put_be32(ms[i], &res[i * sizeof(uint32_t)]);
+	}
+	respond(CMD_GET_TX_TIMERS, res, sizeof(res));
+}
+
+static void get_background_rssi(const uint8_t *p, uint8_t len)
+{
+	uint8_t res[RSSI_CHANNELS];
+
+	ARG_UNUSED(p);
+	ARG_UNUSED(len);
+
+	ARRAY_FOR_EACH(res, i) {
+		int8_t dbm;
+
+		res[i] = i < ZWAVE_RADIO_MAX_CHANNELS &&
+					 zwave_radio_get_rssi(config->radio, i, &dbm) == 0
+				 ? (uint8_t)dbm
+				 : DBM_UNKNOWN;
+	}
+	respond(CMD_GET_BACKGROUND_RSSI, res, sizeof(res));
+}
+
+/** Request: channel, RSSI from which on it is busy. */
+static void set_lbt_threshold(const uint8_t *p, uint8_t len)
+{
+	const int8_t dbm = (int8_t)p[1];
+
+	ARG_UNUSED(len);
+
+	respond_byte(CMD_SET_LBT_THRESHOLD,
+		     dbm < RSSI_RESERVED && p[0] < ZWAVE_RADIO_MAX_CHANNELS &&
+				     zwave_radio_set_cca_threshold(config->radio, p[0], dbm) == 0
+			     ? STATUS_OK
+			     : STATUS_FAIL);
+}
+
+/** Request: most calculated routes to try. */
+static void set_max_routing_attempts(const uint8_t *p, uint8_t len)
+{
+	ARG_UNUSED(len);
+
+	zwave_nwk_set_max_calculated(&nwk, p[0]);
+	respond_byte(CMD_SET_MAX_ROUTING_ATTEMPTS, STATUS_OK);
+}
+
+/** Request: whether to keep the last working routes. It has no response. */
+static void lock_last_routes(const uint8_t *p, uint8_t len)
+{
+	ARG_UNUSED(len);
+
+	zwave_nwk_lock_last_routes(&nwk, p[0] == 0);
+}
+
+static void get_protocol_status(const uint8_t *p, uint8_t len)
+{
+	ARG_UNUSED(p);
+	ARG_UNUSED(len);
+
+	respond_byte(CMD_GET_PROTOCOL_STATUS,
+		     zwave_ctl_is_serving(&ctl) ? PROTOCOL_SUC : PROTOCOL_IDLE);
+}
+
+static void shutdown(const uint8_t *p, uint8_t len)
+{
+	ARG_UNUSED(p);
+	ARG_UNUSED(len);
+
+	respond_byte(CMD_SHUTDOWN, zwave_mac_stop(&nwk.mac) == 0 ? STATUS_OK : STATUS_FAIL);
+}
+
+static void get_manufacturer_info(const uint8_t *p, uint8_t len)
+{
+	/* Of the hardware, the protocol and the Host API; then the length of chip info: none. */
+	uint8_t res[3 * sizeof(uint16_t) + 1] = {0};
+
+	ARG_UNUSED(p);
+	ARG_UNUSED(len);
+
+	for (int i = 0; i < 3; i++) {
+		sys_put_be16(config->manufacturer_id, &res[i * sizeof(uint16_t)]);
+	}
+	respond(CMD_GET_MANUFACTURER_INFO, res, sizeof(res));
+}
+
+#ifdef CONFIG_ZWAVE_SERIAL_API_AES
+/** Request: key, block. */
+static void encrypt_aes(const uint8_t *p, uint8_t len)
+{
+	psa_key_attributes_t attributes = PSA_KEY_ATTRIBUTES_INIT;
+	psa_key_id_t key;
+	uint8_t res[AES_LEN] = {0};
+	size_t res_len;
+	psa_status_t status;
+
+	ARG_UNUSED(len);
+
+	psa_set_key_usage_flags(&attributes, PSA_KEY_USAGE_ENCRYPT);
+	psa_set_key_algorithm(&attributes, PSA_ALG_ECB_NO_PADDING);
+	psa_set_key_type(&attributes, PSA_KEY_TYPE_AES);
+	status = psa_crypto_init();
+	if (status == PSA_SUCCESS) {
+		status = psa_import_key(&attributes, p, AES_LEN, &key);
+	}
+	if (status == PSA_SUCCESS) {
+		status = psa_cipher_encrypt(key, PSA_ALG_ECB_NO_PADDING, &p[AES_LEN], AES_LEN, res,
+					    sizeof(res), &res_len);
+		(void)psa_destroy_key(key);
+	}
+	if (status != PSA_SUCCESS) {
+		/* The answer has no status: without one, the host sees a timeout. */
+		LOG_ERR("AES failed: %d", (int)status);
+		return;
+	}
+	respond(CMD_ENCRYPT_AES, res, sizeof(res));
+}
+#endif /* CONFIG_ZWAVE_SERIAL_API_AES */
+
+#ifdef CONFIG_ZWAVE_SERIAL_API_WATCHDOG
+static const struct device *const watchdog = DEVICE_DT_GET(DT_ALIAS(watchdog0));
+static int watchdog_channel;
+
+/** Feed it: this queue and what it needs still run. */
+static void watchdog_fn(struct k_work *work)
+{
+	(void)wdt_feed(watchdog, watchdog_channel);
+	k_work_schedule(k_work_delayable_from_work(work),
+			K_MSEC(CONFIG_ZWAVE_SERIAL_API_WATCHDOG_MS / 4));
+}
+
+static K_WORK_DELAYABLE_DEFINE(watchdog_work, watchdog_fn);
+
+/** It has no response. */
+static void start_watchdog(const uint8_t *p, uint8_t len)
+{
+	const struct wdt_timeout_cfg cfg = {
+		.window.max = CONFIG_ZWAVE_SERIAL_API_WATCHDOG_MS,
+		.flags = WDT_FLAG_RESET_SOC,
+	};
+
+	ARG_UNUSED(p);
+	ARG_UNUSED(len);
+
+	if (k_work_delayable_is_pending(&watchdog_work)) {
+		return;
+	}
+	watchdog_channel = wdt_install_timeout(watchdog, &cfg);
+	if (watchdog_channel < 0 || wdt_setup(watchdog, WDT_OPT_PAUSE_HALTED_BY_DBG) != 0) {
+		LOG_ERR("no watchdog");
+		return;
+	}
+	k_work_schedule(&watchdog_work, K_NO_WAIT);
+}
+
+/** It has no response. */
+static void stop_watchdog(const uint8_t *p, uint8_t len)
+{
+	struct k_work_sync sync;
+
+	ARG_UNUSED(p);
+	ARG_UNUSED(len);
+
+	if (k_work_cancel_delayable_sync(&watchdog_work, &sync)) {
+		(void)wdt_disable(watchdog);
+	}
+}
+#endif /* CONFIG_ZWAVE_SERIAL_API_WATCHDOG */
 
 static void get_library_version(const uint8_t *p, uint8_t len)
 {
@@ -844,6 +1602,31 @@ static void add_node(const uint8_t *p, uint8_t len)
 	}
 }
 
+/** Remove @ref specific_id alone. */
+static int remove_specific(struct zwave_ctl *c, enum zwave_ctl_scope scope)
+{
+	return zwave_ctl_remove_specific(c, scope, specific_id);
+}
+
+/** Request: options and mode, NodeID, session. */
+static void remove_specific_node(const uint8_t *p, uint8_t len)
+{
+	const uint8_t mode_and_session[] = {p[0], p[2]};
+
+	ARG_UNUSED(len);
+
+	specific_id = p[1];
+	run_mode(CMD_REMOVE_SPECIFIC_NODE, remove_specific, mode_and_session);
+}
+
+/** Request: options and mode, session. */
+static void create_primary(const uint8_t *p, uint8_t len)
+{
+	ARG_UNUSED(len);
+
+	run_mode(CMD_CREATE_PRIMARY, zwave_ctl_create_primary, p);
+}
+
 /** Request: options and mode, session. */
 static void add_primary(const uint8_t *p, uint8_t len)
 {
@@ -958,6 +1741,28 @@ static void set_learn_mode(const uint8_t *p, uint8_t len)
 	}
 }
 
+/** Ask through the repeaters in learn mode. Two commands: for which, learn mode knows. */
+static void explore_request(uint8_t cmd)
+{
+	respond_byte(cmd, zwave_nwk_learn_wide(&nwk) == 0 ? STATUS_OK : STATUS_FAIL);
+}
+
+static void explore_inclusion(const uint8_t *p, uint8_t len)
+{
+	ARG_UNUSED(p);
+	ARG_UNUSED(len);
+
+	explore_request(CMD_EXPLORE_INCLUSION);
+}
+
+static void explore_exclusion(const uint8_t *p, uint8_t len)
+{
+	ARG_UNUSED(p);
+	ARG_UNUSED(len);
+
+	explore_request(CMD_EXPLORE_EXCLUSION);
+}
+
 /** Request: NodeID. The Node Information Frame follows as an Application Update. */
 static void request_node_info(const uint8_t *p, uint8_t len)
 {
@@ -976,6 +1781,62 @@ static void request_node_info(const uint8_t *p, uint8_t len)
 	}
 }
 
+/** Whether a node did not take the last frame. */
+static bool has_failed(uint8_t node_id)
+{
+	const uint8_t bit = node_id - 1;
+
+	return IN_RANGE(node_id, 1, ZWAVE_NODE_ID_MAX) &&
+	       (failed[bit / BITS_PER_BYTE] & BIT(bit % BITS_PER_BYTE)) != 0;
+}
+
+/** Answer Remove or Replace Failed Node. Request: NodeID, session; returns whether to go on. */
+static bool failed_node_starts(uint8_t cmd, const uint8_t *p)
+{
+	struct zwave_ctl_role role;
+	uint8_t status = FAILED_STARTED;
+
+	zwave_ctl_get_role(&ctl, &role);
+	if (!role.primary && !role.sis) {
+		status |= FAILED_NOT_PRIMARY;
+	}
+	if (p[1] == 0) {
+		status |= FAILED_NO_SESSION;
+	}
+	if (!has_failed(p[0]) || zwave_ctl_node(&ctl, p[0], NULL) != 0) {
+		status |= FAILED_NOT_IN_LIST;
+	}
+	if (mode.busy) {
+		status |= FAILED_BUSY;
+	}
+	respond_byte(cmd, status);
+
+	return status == FAILED_STARTED;
+}
+
+/** Request: NodeID, session. */
+static void replace_failed_node(const uint8_t *p, uint8_t len)
+{
+	int ret;
+
+	ARG_UNUSED(len);
+
+	if (!failed_node_starts(CMD_REPLACE_FAILED_NODE, p)) {
+		return;
+	}
+	mode.cmd = CMD_REPLACE_FAILED_NODE;
+	mode.session = p[1];
+	mode.node_id = ZWAVE_NODE_ID_UNINIT;
+	ret = zwave_ctl_replace_failed(&ctl, p[0]);
+	if (ret == -EADDRINUSE) {
+		mask_write(failed, p[0], false);
+	}
+	call_back(CMD_REPLACE_FAILED_NODE, p[1],
+		  ret == 0             ? REPLACE_READY
+		  : ret == -EADDRINUSE ? FAILED_NODE_OK
+				       : REPLACE_FAILED);
+}
+
 /** Request: NodeID, session. */
 static void remove_failed_node(const uint8_t *p, uint8_t len)
 {
@@ -983,31 +1844,25 @@ static void remove_failed_node(const uint8_t *p, uint8_t len)
 
 	ARG_UNUSED(len);
 
-	if (p[0] == zwave_nwk_node_id(&nwk) || zwave_ctl_node(&ctl, p[0], NULL) != 0) {
-		respond_byte(CMD_REMOVE_FAILED_NODE, FAILED_NOT_IN_LIST);
+	if (!failed_node_starts(CMD_REMOVE_FAILED_NODE, p)) {
 		return;
 	}
-	respond_byte(CMD_REMOVE_FAILED_NODE, FAILED_STARTED);
 	ret = zwave_ctl_remove_failed(&ctl, p[0]);
-	if (ret == 0) {
+	if (ret == 0 || ret == -EADDRINUSE) {
 		mask_write(failed, p[0], false);
 	}
 	call_back(CMD_REMOVE_FAILED_NODE, p[1],
-		  ret == 0        ? FAILED_REMOVED
-		  : ret == -EBUSY ? FAILED_NODE_OK
-				  : FAILED_NOT_REMOVED);
+		  ret == 0             ? FAILED_REMOVED
+		  : ret == -EADDRINUSE ? FAILED_NODE_OK
+				       : FAILED_NOT_REMOVED);
 }
 
 /** Request: NodeID. */
 static void is_failed_node(const uint8_t *p, uint8_t len)
 {
-	const uint8_t bit = p[0] - 1;
-
 	ARG_UNUSED(len);
 
-	respond_byte(CMD_IS_FAILED_NODE,
-		     IN_RANGE(p[0], 1, ZWAVE_NODE_ID_MAX) &&
-			     (failed[bit / BITS_PER_BYTE] & BIT(bit % BITS_PER_BYTE)) != 0);
+	respond_byte(CMD_IS_FAILED_NODE, has_failed(p[0]));
 }
 
 /** Request: NodeID, destination of the routes, session. */
@@ -1123,22 +1978,178 @@ static void get_priority_route(const uint8_t *p, uint8_t len)
 	respond(CMD_GET_PRIORITY_ROUTE, res, sizeof(res));
 }
 
-/** Request: NodeID, session. It has callbacks but no response. */
-static void request_neighbor_update(const uint8_t *p, uint8_t len)
+/** Have a node look for its neighbours. That has callbacks but no response. */
+static void discover(uint8_t cmd, uint8_t node_id, bool fl_only, uint8_t session)
 {
 	int ret;
 
-	ARG_UNUSED(len);
-
 	/* The end may come before this thread goes on. */
 	k_sched_lock();
-	ret = zwave_ctl_update_neighbours(&ctl, p[0]);
+	ret = zwave_ctl_update_neighbours(&ctl, node_id, fl_only);
 	if (ret == 0) {
-		discovery_session = p[1];
+		discovery_cmd = cmd;
+		discovery_session = session;
 	}
-	call_back(CMD_REQUEST_NEIGHBOR_UPDATE, p[1],
-		  ret == 0 ? DISCOVERY_STARTED : DISCOVERY_FAILED);
+	call_back(cmd, session,
+		  ret == 0          ? DISCOVERY_STARTED
+		  : ret == -ENOTSUP ? DISCOVERY_UNSUPPORTED
+				    : DISCOVERY_FAILED);
 	k_sched_unlock();
+}
+
+/** Request: NodeID, session. */
+static void request_neighbor_update(const uint8_t *p, uint8_t len)
+{
+	ARG_UNUSED(len);
+
+	discover(CMD_REQUEST_NEIGHBOR_UPDATE, p[0], false, p[1]);
+}
+
+/** Request: NodeID, kind of nodes to look for, session. */
+static void request_type_neighbor_update(const uint8_t *p, uint8_t len)
+{
+	ARG_UNUSED(len);
+
+	discover(CMD_REQUEST_TYPE_NEIGHBOR_UPDATE, p[0], p[1] == TYPE_FL, p[2]);
+}
+
+/** Add a route to the answer of @ref get_routing_table. */
+static void put_entry(uint8_t *res, uint8_t kind, const struct zwave_nwk_route *route,
+		      uint16_t wake_up_ms)
+{
+	const uint8_t rate = FIELD_GET(ZWAVE_NWK_ROUTE_RATE, route->flags);
+	/* A calculated one has none: 40 kbit/s, or 100 kbit/s in the plans with three channels. */
+	const uint8_t calculated = zwave_radio_region_channel(nwk.mac.region, 2) != NULL
+					   ? ZWAVE_RADIO_RATE_R3
+					   : ZWAVE_RADIO_RATE_R2;
+	uint8_t *p = &res[1 + res[0] * ENTRY_LEN];
+
+	p[0] = kind;
+	p[1] = FIELD_PREP(ENTRY_SPEED, rate != 0 ? rate - 1 : calculated) |
+	       FIELD_PREP(ENTRY_BEAM, wake_up_ms == ZWAVE_MAC_FL_1000MS  ? ENTRY_BEAM_1000MS
+				      : wake_up_ms == ZWAVE_MAC_FL_250MS ? ENTRY_BEAM_250MS
+									 : 0);
+	memcpy(&p[2], route->repeaters, route->hops);
+	res[0]++;
+}
+
+/** Request: NodeID. */
+static void get_routing_table(const uint8_t *p, uint8_t len)
+{
+	uint8_t res[1 + (2 + ENTRIES_CALCULATED) * ENTRY_LEN] = {0};
+	struct zwave_nwk_route routes[ENTRIES_CALCULATED] = {0};
+	struct zwave_ctl_node node;
+	uint16_t wake_up_ms;
+	uint8_t count;
+
+	ARG_UNUSED(len);
+
+	if (p[0] != zwave_nwk_node_id(&nwk) && zwave_ctl_node(&ctl, p[0], &node) == 0) {
+		wake_up_ms = zwave_ctl_node_fl_interval_ms(&node);
+		if (zwave_ctl_priority_route(&ctl, p[0], &routes[0])) {
+			put_entry(res, ENTRY_PRIORITY, &routes[0], wake_up_ms);
+		}
+		if (zwave_nwk_last_route(&nwk, p[0], &routes[0])) {
+			put_entry(res, ENTRY_LAST, &routes[0], wake_up_ms);
+		}
+		count = zwave_ctl_routes(&ctl, zwave_nwk_node_id(&nwk), p[0], routes,
+					 ARRAY_SIZE(routes));
+		for (int i = 0; i < count; i++) {
+			put_entry(res, ENTRY_CALCULATED, &routes[i], wake_up_ms);
+		}
+	}
+	respond(CMD_GET_ROUTING_TABLE, res, 1 + res[0] * ENTRY_LEN);
+}
+
+/** Restore the routes to a node: number of them, and each as @ref get_routing_table has it. */
+static int restore_routes(uint8_t node_id, const uint8_t *p, uint8_t len)
+{
+	int ret = zwave_ctl_node(&ctl, node_id, NULL);
+
+	if (len < 1 + p[0] * ENTRY_LEN) {
+		return -EINVAL;
+	}
+	for (int i = 0; i < p[0] && ret == 0; i++) {
+		const uint8_t *entry = &p[1 + i * ENTRY_LEN];
+		/* As the other commands have it. */
+		uint8_t raw[ROUTE_LEN];
+		struct zwave_nwk_route route;
+
+		memcpy(raw, &entry[2], ZWAVE_NWK_MAX_REPEATERS);
+		raw[ZWAVE_NWK_MAX_REPEATERS] = FIELD_GET(ENTRY_SPEED, entry[1]) + 1;
+		if (raw[ZWAVE_NWK_MAX_REPEATERS] > ZWAVE_RADIO_RATE_R3 + 1) {
+			return -EINVAL;
+		}
+		route = get_route(raw);
+		if (entry[0] == ENTRY_PRIORITY) {
+			ret = zwave_ctl_set_priority_route(&ctl, node_id, &route);
+		}
+		/* The last working routes are not kept over the restart, others are calculated. */
+	}
+
+	return ret;
+}
+
+/** Request: sub command, its fields, session. */
+static void network_restore(const uint8_t *p, uint8_t len)
+{
+	const uint8_t session = p[len - 1];
+	/* Without sub command and session. */
+	const uint8_t *data = &p[1];
+	const uint8_t data_len = len - 2;
+	struct zwave_ctl_node node = {0};
+	uint8_t status = RESTORE_ERROR;
+
+	switch (p[0]) {
+	case RESTORE_PREPARE:
+		status = RESTORE_OK;
+		break;
+	case RESTORE_HOME:
+		if (data_len >= sizeof(uint32_t) + 1 &&
+		    zwave_ctl_restore_home(&ctl, sys_get_be32(data), data[sizeof(uint32_t)]) == 0) {
+			status = RESTORE_OK;
+		}
+		break;
+	case RESTORE_NODE:
+		if (data_len >= 1 + RESTORE_NODE_LEN) {
+			memcpy(node.capability, &data[1], sizeof(node.capability));
+			node.generic = data[1 + sizeof(node.capability)];
+			node.specific = data[1 + sizeof(node.capability) + 1];
+			/* shortcut: a portable one is not told apart; it counts for no rule here.
+			 */
+			node.basic = (node.capability[1] & CAPABILITY_CONTROLLER) != 0
+					     ? ZWAVE_NWK_BASIC_STATIC_CONTROLLER
+					     : ZWAVE_NWK_BASIC_END_NODE;
+			if (zwave_ctl_restore_node(&ctl, data[0], &node) == 0) {
+				status = RESTORE_OK;
+			}
+		}
+		break;
+	case RESTORE_NEIGHBORS:
+		if (data_len >= 1 + ZWAVE_NWK_NODE_MASK_SIZE &&
+		    zwave_ctl_restore_neighbours(&ctl, data[0], &data[1]) == 0) {
+			status = RESTORE_OK;
+		}
+		break;
+	case RESTORE_ROUTES:
+		if (data_len >= 2 && restore_routes(data[0], &data[1], data_len - 1) == 0) {
+			status = RESTORE_OK;
+		}
+		break;
+	case RESTORE_FINALIZE:
+		/* The highest NodeID and the own neighbours are kept as the nodes come. */
+		status = RESTORE_OK;
+		break;
+	default:
+		status = RESTORE_UNSUPPORTED;
+		break;
+	}
+	respond(CMD_NETWORK_RESTORE, (const uint8_t[]){p[0], status}, 2);
+	call_back(CMD_NETWORK_RESTORE, session, status);
+	if (p[0] == RESTORE_FINALIZE) {
+		memset(failed, 0, sizeof(failed));
+		restart(CALLBACK_DELAY);
+	}
 }
 
 /** Request: NodeID, whether to leave out bad links and nodes that do not repeat. */
@@ -1153,6 +2164,14 @@ static void get_neighbors(const uint8_t *p, uint8_t len)
 	respond(CMD_GET_NEIGHBORS, res, sizeof(res));
 }
 
+/** The host's callback for what @ref on_nwk_secure_send asked: nothing waits for it. */
+static void encryption_done(const uint8_t *p, uint8_t len)
+{
+	if (len >= 2 && p[1] != TX_OK) {
+		LOG_WRN("an encrypted network command was not sent: %u", p[1]);
+	}
+}
+
 static void get_capabilities(const uint8_t *p, uint8_t len);
 
 /** The commands. */
@@ -1161,22 +2180,32 @@ static const struct {
 	uint8_t id;
 	/** Shortest payload; a shorter one is ignored. */
 	uint8_t min_len;
-	/** Runs it, or NULL for a frame that only the module sends. */
+	/** Runs it, or NULL for a frame that only the module sends, or that never gets here. */
 	void (*run)(const uint8_t *payload, uint8_t len);
 } commands[] = {
 	{CMD_GET_INIT_DATA, 0, get_init_data},
 	{CMD_SET_NODE_INFO, 4, set_node_info},
 	{CMD_APPLICATION_COMMAND, 0, NULL},
 	{CMD_GET_CONTROLLER_CAPABILITIES, 0, get_controller_capabilities},
+	{CMD_SET_TIMEOUTS, 2, set_timeouts},
 	{CMD_GET_CAPABILITIES, 0, get_capabilities},
 	{CMD_SOFT_RESET, 0, soft_reset},
 	{CMD_GET_PROTOCOL_VERSION, 0, get_protocol_version},
 	{CMD_API_STARTED, 0, NULL},
 	{CMD_SETUP, 1, setup},
+	{CMD_SET_RECEIVE_MODE, 1, set_receive_mode},
+	{CMD_SEND_NODE_INFO, 3, send_node_info},
 	{CMD_SEND_DATA, 2, send_data},
+	{CMD_SEND_DATA_MULTICAST, 2, send_data_multicast},
 	{CMD_GET_LIBRARY_VERSION, 0, get_library_version},
-	{CMD_SEND_DATA_ABORT, 0, send_data_abort},
+	{CMD_SEND_DATA_ABORT, 0, NULL},
 	{CMD_GET_NETWORK_IDS, 0, get_network_ids},
+	{CMD_NETWORK_RESTORE, 2, network_restore},
+	{CMD_CLEAR_TX_TIMERS, 0, clear_tx_timers},
+	{CMD_GET_TX_TIMERS, 0, get_tx_timers},
+	{CMD_GET_BACKGROUND_RSSI, 0, get_background_rssi},
+	{CMD_SET_LBT_THRESHOLD, 2, set_lbt_threshold},
+	{CMD_REMOVE_SPECIFIC_NODE, 3, remove_specific_node},
 	{CMD_GET_NODE_PROTOCOL_INFO, 1, get_node_protocol_info},
 	{CMD_SET_DEFAULT, 1, set_default},
 	{CMD_ASSIGN_RETURN_ROUTE, 3, assign_return_route},
@@ -1185,6 +2214,7 @@ static const struct {
 	{CMD_APPLICATION_UPDATE, 0, NULL},
 	{CMD_ADD_NODE, 2, add_node},
 	{CMD_REMOVE_NODE, 2, remove_node},
+	{CMD_CREATE_PRIMARY, 2, create_primary},
 	{CMD_ADD_PRIMARY, 2, add_primary},
 	{CMD_ASSIGN_PRIORITY_RETURN_ROUTE, 3 + ROUTE_LEN, assign_priority_return_route},
 	{CMD_SET_LEARN_MODE, 2, set_learn_mode},
@@ -1195,12 +2225,36 @@ static const struct {
 	{CMD_GET_SUC_NODE_ID, 0, get_suc_node_id},
 	{CMD_SEND_SUC_NODE_ID, 3, send_suc_node_id},
 	{CMD_ASSIGN_PRIORITY_SUC_RETURN_ROUTE, 2 + ROUTE_LEN, assign_priority_suc_return_route},
+	{CMD_EXPLORE_INCLUSION, 0, explore_inclusion},
+	{CMD_EXPLORE_EXCLUSION, 0, explore_exclusion},
 	{CMD_REQUEST_NODE_INFO, 1, request_node_info},
 	{CMD_REMOVE_FAILED_NODE, 2, remove_failed_node},
 	{CMD_IS_FAILED_NODE, 1, is_failed_node},
+	{CMD_REPLACE_FAILED_NODE, 2, replace_failed_node},
+#ifdef CONFIG_ZWAVE_SERIAL_API_AES
+	{CMD_ENCRYPT_AES, 2 * AES_LEN, encrypt_aes},
+#endif
+	{CMD_REQUEST_TYPE_NEIGHBOR_UPDATE, 3, request_type_neighbor_update},
+	{CMD_TRANSFER_PROTOCOL_CC, 3, transfer_protocol_cc},
+	{CMD_ENABLE_NLS, 1, enable_nls},
+	{CMD_GET_NLS_STATE, 1, get_nls_state},
+	{CMD_REQUEST_ENCRYPTION, 0, encryption_done},
 	{CMD_GET_NEIGHBORS, 3, get_neighbors},
+	{CMD_GET_ROUTING_TABLE, 1, get_routing_table},
+	{CMD_LOCK_LAST_ROUTES, 1, lock_last_routes},
 	{CMD_GET_PRIORITY_ROUTE, 1, get_priority_route},
 	{CMD_SET_PRIORITY_ROUTE, 1, set_priority_route},
+	{CMD_SEND_PROTOCOL_DATA, 4, send_protocol_data},
+	{CMD_SEND_TEST_FRAME, 3, send_test_frame},
+	{CMD_GET_PROTOCOL_STATUS, 0, get_protocol_status},
+#ifdef CONFIG_ZWAVE_SERIAL_API_WATCHDOG
+	{CMD_START_WATCHDOG, 0, start_watchdog},
+	{CMD_STOP_WATCHDOG, 0, stop_watchdog},
+#endif
+	{CMD_SET_MAX_ROUTING_ATTEMPTS, 1, set_max_routing_attempts},
+	{CMD_SHUTDOWN, 0, shutdown},
+	{CMD_SEND_NOP, 3, send_nop},
+	{CMD_GET_MANUFACTURER_INFO, 0, get_manufacturer_info},
 };
 
 static void get_capabilities(const uint8_t *p, uint8_t len)
@@ -1250,7 +2304,11 @@ static struct k_thread cmd_thread_data;
 
 int zwave_serial_api_start(const struct zwave_serial_api_config *cfg)
 {
-	static const struct zwave_nwk_cb nwk_cb = {.rx = on_nwk_rx, .event = on_nwk_event};
+	static const struct zwave_nwk_cb nwk_cb = {
+		.rx = on_nwk_rx,
+		.event = on_nwk_event,
+		.secure_send = on_nwk_secure_send,
+	};
 	static const struct zwave_ctl_cb ctl_cb = {
 		.event = on_ctl_event,
 		.node_info = on_ctl_node_info,
@@ -1262,7 +2320,17 @@ int zwave_serial_api_start(const struct zwave_serial_api_config *cfg)
 	config = cfg;
 	ret = zwave_ctl_init(&ctl, &nwk, cfg->radio, &node_info, &nwk_cb, &ctl_cb);
 	if (ret == 0) {
-		ret = zwave_ctl_start(&ctl);
+		ret = settings_subsys_init();
+	}
+	if (ret == 0) {
+		ARRAY_FOR_EACH(regions, i) {
+			if (regions[i].region == nwk.mac.region) {
+				radio_config.region = regions[i].code;
+			}
+		}
+		/* Without what the host stored, the defaults stay. */
+		(void)settings_load_one(RADIO_CONFIG_KEY, &radio_config, sizeof(radio_config));
+		ret = start_network();
 	}
 	if (ret == 0) {
 		ret = sapi_link_start(cfg->uart);

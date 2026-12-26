@@ -33,10 +33,12 @@ LOG_MODULE_REGISTER(zwave_serial_api, CONFIG_ZWAVE_SERIAL_API_LOG_LEVEL);
 /** What Length counts beside the payload: itself, Type and Command identifier. */
 #define LENGTH_EXTRA  3
 
-/** Longest reception after SOF (5023 clause 3.4.4). */
-#define RX_TIMEOUT       K_MSEC(1500)
-/** Time to wait for an ACK (5023 clause 3.4.1). */
-#define ACK_TIMEOUT      K_MSEC(1600)
+/** Unit of the timeouts that a host sets, in ms. */
+#define TICK_MS          10
+/** Longest reception after SOF (5023 clause 3.4.4), in ticks. */
+#define RX_TIMEOUT       150
+/** Time to wait for an ACK (5023 clause 3.4.1), in ticks. */
+#define ACK_TIMEOUT      160
 /** Most retransmissions of a frame (5023 clause 3.4.2). */
 #define RETRANSMISSIONS  3
 /** Time before retransmission n, from 0 (5023 clause 3.4.2). */
@@ -67,6 +69,10 @@ enum tx_state {
 };
 
 static const struct device *uart;
+
+/** Timeouts in force, in ticks. */
+static uint8_t rx_timeout = RX_TIMEOUT;
+static uint8_t ack_timeout = ACK_TIMEOUT;
 
 RING_BUF_DECLARE(rx_ring, RX_RING_SIZE);
 /** There are bytes in @c rx_ring or frames in @c tx_queue. */
@@ -145,7 +151,7 @@ static void tx_send(void)
 	checksum ^= put(tx.frame.payload, tx.frame.len);
 	uart_poll_out(uart, checksum);
 	tx.state = TX_WAIT_ACK;
-	tx.end = sys_timepoint_calc(ACK_TIMEOUT);
+	tx.end = sys_timepoint_calc(K_MSEC(ack_timeout * TICK_MS));
 }
 
 /** The host did not take the frame. */
@@ -189,6 +195,8 @@ static void rx_done(uint8_t checksum)
 		answer = CAN;
 	} else if (rx.count > 2 + SAPI_MAX_PAYLOAD) {
 		LOG_WRN("frame 0x%02x is too long", rx.frame.id);
+	} else if (rx.frame.type == SAPI_REQUEST && rx.frame.id == SAPI_ABORT) {
+		sapi_abort();
 	} else if (rx.frame.type == SAPI_REQUEST) {
 		rx.frame.len = rx.count - 2;
 		if (k_msgq_put(&rx_queue, &rx.frame, K_NO_WAIT) != 0) {
@@ -206,7 +214,7 @@ static void rx_byte(uint8_t byte)
 	case RX_SOF:
 		if (byte == SOF) {
 			rx.state = RX_LENGTH;
-			rx.end = sys_timepoint_calc(RX_TIMEOUT);
+			rx.end = sys_timepoint_calc(K_MSEC(rx_timeout * TICK_MS));
 		} else if (byte == ACK && tx.state == TX_WAIT_ACK) {
 			tx.state = TX_IDLE;
 		} else if ((byte == NAK || byte == CAN) && tx.state == TX_WAIT_ACK) {
@@ -295,6 +303,17 @@ int sapi_link_start(const struct device *dev)
 	uart_irq_rx_enable(uart);
 
 	return 0;
+}
+
+void sapi_link_set_timeouts(uint8_t *ack, uint8_t *frame)
+{
+	const uint8_t old_ack = ack_timeout;
+	const uint8_t old_rx = rx_timeout;
+
+	ack_timeout = *ack;
+	rx_timeout = *frame;
+	*ack = old_ack;
+	*frame = old_rx;
 }
 
 void sapi_link_receive(struct sapi_frame *frame)
