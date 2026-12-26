@@ -85,6 +85,9 @@ static void before(void *fixture)
 }
 
 ZTEST_SUITE(zwave_app, NULL, NULL, before, harness_stop, NULL);
+/* Apart, for scripts that run at the same time. */
+ZTEST_SUITE(zwave_s2, NULL, NULL, before, harness_stop, NULL);
+ZTEST_SUITE(zwave_s2_timers, NULL, NULL, before, harness_stop, NULL);
 
 /** The NIF lists Z-Wave Plus Info first, Basic not (5046 clauses 3.2.53.1.1, 2.2.14.1.1). */
 ZTEST(zwave_app, test_nif)
@@ -999,27 +1002,42 @@ ZTEST(zwave_app, test_storage)
 	EXPECT(&ctl, 0x85, 0x03, 0x01, CONFIG_ZWAVE_APP_LIFELINE_NODES, 0x00);
 }
 
-/** Bootstrap the node with S2 Unauthenticated, as the including controller (5046 Figure 4.19). */
-static void s2_bootstrap(void)
+/** The network key the controller has for each S2 class. */
+static void s2_net_key(uint8_t sec, uint8_t key[S2_KEY_LEN])
 {
-	uint8_t priv_a[S2_X25519_LEN], pub_a[S2_X25519_LEN], pub_b[S2_X25519_LEN];
-	uint8_t shared[S2_X25519_LEN], dsk[ZWAVE_DSK_LEN];
-	uint8_t pkr[3 + S2_X25519_LEN] = {0x9F, 0x08, 0x01};
+	memcpy(key, net_key, S2_KEY_LEN);
+	key[0] ^= sec - ZWAVE_SEC_S2_UNAUTH;
+}
+
+/** Ask for the KEX Report and grant @p granted, up to the node's public key @p pub_b. */
+static void s2_grant(uint8_t granted, uint8_t pub_b[S2_X25519_LEN])
+{
 	const struct logged *l;
+	uint8_t dsk[ZWAVE_DSK_LEN];
 
 	memset(&cs, 0, sizeof(cs));
-	zassert_ok(s2_network_key_expand(net_key, &cs.keys[ZWAVE_SEC_S2_UNAUTH]));
 	zwave_s2_included();
-
 	CTL_SEND(0x9F, 0x04);                             /* KEX Get */
 	EXPECT(&ctl, 0x9F, 0x05, 0x04, 0x02, 0x01, 0x03); /* NLS supported */
-	CTL_SEND(0x9F, 0x06, 0x00, 0x02, 0x01, 0x01);     /* KEX Set: S2 Unauthenticated */
+	CTL_SEND(0x9F, 0x06, 0x00, 0x02, 0x01, granted);  /* KEX Set */
 	l = find(&ctl, (const uint8_t[]){0x9F, 0x08, 0x00}, 3);
 	zassert_not_null(l, "no Public Key Report");
 	zassert_equal(l->len, 3 + S2_X25519_LEN);
 	memcpy(pub_b, &l->data[3], S2_X25519_LEN);
 	zassert_ok(zwave_app_dsk(dsk));
+	if (granted & 0x06) {
+		/* The user enters the PIN. */
+		zassert_equal(sys_get_be16(pub_b), 0, "the PIN is not obfuscated");
+		memcpy(pub_b, dsk, 2);
+	}
 	zassert_mem_equal(pub_b, dsk, ZWAVE_DSK_LEN, "public key is not the DSK");
+}
+
+/** Send the controller's public key for that of the node, @p pub_b. */
+static void s2_public_key(const uint8_t pub_b[S2_X25519_LEN])
+{
+	uint8_t priv_a[S2_X25519_LEN], pub_a[S2_X25519_LEN], shared[S2_X25519_LEN];
+	uint8_t pkr[3 + S2_X25519_LEN] = {0x9F, 0x08, 0x01};
 
 	for (size_t i = 0; i < sizeof(priv_a); i++) {
 		priv_a[i] = i + 1;
@@ -1029,34 +1047,65 @@ static void s2_bootstrap(void)
 	zassert_ok(s2_temp_keys(shared, pub_a, pub_b, &cs.keys[ZWAVE_SEC_TEMP]));
 	memcpy(&pkr[3], pub_a, S2_X25519_LEN);
 	send_from(&ctl, DUT, pkr, sizeof(pkr));
+}
 
+/** Bootstrap up to the KEX Set (Echo) with @p granted. */
+static void s2_temp_channel(uint8_t granted)
+{
+	uint8_t pub_b[S2_X25519_LEN];
+
+	s2_grant(granted, pub_b);
+	s2_public_key(pub_b);
 	/* The node needs a nonce for the temporary key, then echoes KEX Set. */
 	zassert_not_null(find(&ctl, (const uint8_t[]){0x9F, 0x01}, 2), "no Nonce Get");
 	cs_nonce_report();
-	CS_EXPECT(ZWAVE_SEC_TEMP, 0x9F, 0x06, 0x01, 0x02, 0x01, 0x01);
+	CS_EXPECT(ZWAVE_SEC_TEMP, 0x9F, 0x06, 0x01, 0x02, 0x01, granted);
+}
 
-	CS_SEND(ZWAVE_SEC_TEMP, 0x9F, 0x05, 0x05, 0x02, 0x01, 0x03); /* KEX Report (Echo) */
-	CS_EXPECT(ZWAVE_SEC_TEMP, 0x9F, 0x09, 0x01);                 /* Network Key Get */
-	{
-		uint8_t nkr[3 + S2_KEY_LEN] = {0x9F, 0x0A, 0x01};
+/** Send the network key of @p sec, up to the node's Network Key Verify. */
+static void s2_send_key(uint8_t sec)
+{
+	uint8_t nkr[3 + S2_KEY_LEN] = {0x9F, 0x0A, BIT(sec - ZWAVE_SEC_S2_UNAUTH)};
 
-		memcpy(&nkr[3], net_key, S2_KEY_LEN);
-		cs_send(ZWAVE_SEC_TEMP, nkr, sizeof(nkr));
-	}
+	s2_net_key(sec, &nkr[3]);
+	zassert_ok(s2_network_key_expand(&nkr[3], &cs.keys[sec]));
+	cs_send(ZWAVE_SEC_TEMP, nkr, sizeof(nkr));
 	/* Network Key Verify with the new key, after a nonce for it. */
 	zassert_not_null(find(&ctl, (const uint8_t[]){0x9F, 0x01}, 2), "no Nonce Get");
 	cs_nonce_report();
-	CS_EXPECT(ZWAVE_SEC_S2_UNAUTH, 0x9F, 0x0B);
+	CS_EXPECT(sec, 0x9F, 0x0B);
+}
 
-	CS_SEND(ZWAVE_SEC_TEMP, 0x9F, 0x0C, 0x02);   /* Transfer End: key verified */
+/** Bootstrap the node with @p granted, as the including controller (5046 Figure 4.19). */
+static void s2_bootstrap_keys(uint8_t granted)
+{
+	s2_temp_channel(granted);
+	CS_SEND(ZWAVE_SEC_TEMP, 0x9F, 0x05, 0x05, 0x02, 0x01, 0x03); /* KEX Report (Echo) */
+	/* The keys one by one, highest first. */
+	for (uint8_t sec = ZWAVE_SEC_S2_ACCESS; sec >= ZWAVE_SEC_S2_UNAUTH; sec--) {
+		uint8_t bit = BIT(sec - ZWAVE_SEC_S2_UNAUTH);
+
+		if (!(granted & bit)) {
+			continue;
+		}
+		CS_EXPECT(ZWAVE_SEC_TEMP, 0x9F, 0x09, bit); /* Network Key Get */
+		s2_send_key(sec);
+		CS_SEND(ZWAVE_SEC_TEMP, 0x9F, 0x0C, 0x02); /* Transfer End: key verified */
+	}
 	CS_EXPECT(ZWAVE_SEC_TEMP, 0x9F, 0x0C, 0x01); /* Transfer End: key request complete */
+}
+
+/** Bootstrap the node with S2 Unauthenticated. */
+static void s2_bootstrap(void)
+{
+	s2_bootstrap_keys(0x01);
 	zassert_equal(zwave_s2_highest(), ZWAVE_SEC_S2_UNAUTH);
 }
 
 /** S2 bootstrapping, then commands only at the granted class (5046 clauses 4.2.6.6.4,
  * 4.2.6.1.3 and 4.2.6.8).
  */
-ZTEST(zwave_app, test_s2_bootstrap)
+ZTEST(zwave_s2, test_bootstrap)
 {
 	const struct logged *l;
 
@@ -1112,9 +1161,8 @@ static void reset_work_fn(struct k_work *work)
 	(void)zwave_app_reset_locally();
 }
 
-/** The reset notification asks for a nonce first: the controller may have restarted. */
 /** A repeated frame is dropped, readable or not: no second nonce (5046 clause 4.2.6.5). */
-ZTEST(zwave_app, test_s2_duplicate)
+ZTEST(zwave_s2, test_duplicate)
 {
 	uint8_t bad[ZWAVE_RADIO_MAX_FRAME_SIZE];
 
@@ -1141,7 +1189,8 @@ ZTEST(zwave_app, test_s2_duplicate)
 	EXPECT_NONE(&ctl, 0x9F, 0x02);
 }
 
-ZTEST(zwave_app, test_s2_reset_locally)
+/** The reset notification asks for a nonce first: the controller may have restarted. */
+ZTEST(zwave_s2, test_reset_locally)
 {
 	static K_WORK_DEFINE(reset_work, reset_work_fn);
 
@@ -1161,7 +1210,7 @@ ZTEST(zwave_app, test_s2_reset_locally)
 #define REPEATED K_MSEC(1100)
 
 /** With S2, a Lifeline report is repeated until a Supervision Report confirms it. */
-ZTEST(zwave_app, test_s2_lifeline_supervised)
+ZTEST(zwave_s2, test_lifeline_supervised)
 {
 	uint8_t sid, next;
 
@@ -1186,7 +1235,7 @@ ZTEST(zwave_app, test_s2_lifeline_supervised)
 }
 
 /** A controller that restarted has no SPAN: the repetition reaches it. */
-ZTEST(zwave_app, test_s2_lifeline_controller_restart)
+ZTEST(zwave_s2, test_lifeline_controller_restart)
 {
 	uint8_t sid;
 
@@ -1205,7 +1254,7 @@ ZTEST(zwave_app, test_s2_lifeline_controller_restart)
 }
 
 /** A newer report replaces the unconfirmed one, which is given up after three repetitions. */
-ZTEST(zwave_app, test_s2_lifeline_unconfirmed)
+ZTEST(zwave_s2, test_lifeline_unconfirmed)
 {
 	s2_bootstrap();
 	CS_SEND(ZWAVE_SEC_S2_UNAUTH, 0x85, 0x01, 0x01, CTL);
@@ -1228,7 +1277,7 @@ ZTEST(zwave_app, test_s2_lifeline_unconfirmed)
 }
 
 /** Bad KEX Sets are refused; an authenticated grant obfuscates the DSK (5046 4.2.6.6.5). */
-ZTEST(zwave_app, test_s2_kex_checks)
+ZTEST(zwave_s2, test_kex_checks)
 {
 	const struct logged *l;
 
@@ -1257,6 +1306,162 @@ ZTEST(zwave_app, test_s2_kex_checks)
 	EXPECT_NONE(&ctl, 0x9F, 0x05);
 }
 
+/** Two keys: the command classes answer at the highest only (5046 4.2.6.1.3, 4.2.6.8.1). */
+ZTEST(zwave_s2, test_two_keys)
+{
+	uint8_t pt[ZWAVE_RADIO_MAX_FRAME_SIZE];
+
+	s2_bootstrap_keys(0x03);
+	zassert_equal(zwave_s2_highest(), ZWAVE_SEC_S2_AUTH);
+
+	CS_SEND(ZWAVE_SEC_S2_AUTH, 0x9F, 0x0D); /* Commands Supported Get */
+	zassert_true(cs_decrypt(ZWAVE_SEC_S2_AUTH, pt) > 2);
+	CS_SEND(ZWAVE_SEC_S2_AUTH, 0x25, 0x01, 0xFF);
+	zassert_equal(switch_cb_state, 1);
+
+	/* At the lower class: an empty list, no Binary Switch, but Z-Wave Plus Info. */
+	CS_SEND(ZWAVE_SEC_S2_UNAUTH, 0x9F, 0x0D);
+	CS_EXPECT(ZWAVE_SEC_S2_UNAUTH, 0x9F, 0x0E);
+	CS_SEND(ZWAVE_SEC_S2_UNAUTH, 0x25, 0x01, 0x00);
+	zassert_equal(switch_cb_state, 1);
+	CS_SEND(ZWAVE_SEC_S2_UNAUTH, 0x5E, 0x01);
+	zassert_true(cs_decrypt(ZWAVE_SEC_S2_UNAUTH, pt) > 2);
+	zassert_equal(pt[1], 0x02);
+	/* Nor NLS. */
+	CS_SEND(ZWAVE_SEC_S2_UNAUTH, 0x6C, 0x01, 0x01, 0x03, 0x9F, 0x13, 0x01);
+	CS_EXPECT(ZWAVE_SEC_S2_UNAUTH, 0x6C, 0x02, 0x01, 0x00, 0x00);
+	CS_SEND(ZWAVE_SEC_S2_AUTH, 0x9F, 0x11);
+	CS_EXPECT(ZWAVE_SEC_S2_AUTH, 0x9F, 0x12, 0x01);
+}
+
+/** No key granted: the node ends the bootstrapping and works non-securely (step 19). */
+ZTEST(zwave_s2, test_no_keys)
+{
+	s2_bootstrap_keys(0x00);
+	zassert_equal(zwave_s2_highest(), ZWAVE_SEC_NONE);
+	CTL_SEND(0x25, 0x01, 0xFF);
+	zassert_equal(switch_cb_state, 1);
+}
+
+/** The echo flag in the first KEX Set ends the bootstrapping (5046 clause 4.2.6.7.3). */
+ZTEST(zwave_s2, test_kex_set_echo)
+{
+	zwave_s2_included();
+	CTL_SEND(0x9F, 0x04);
+	CTL_SEND(0x9F, 0x06, 0x01, 0x02, 0x01, 0x01);
+	CTL_SEND(0x9F, 0x06, 0x00, 0x02, 0x01, 0x01);
+	EXPECT_NONE(&ctl, 0x9F, 0x08);
+}
+
+/** Reserved bits of the granted keys are ignored, and echoed (5046 Table 4.19). */
+ZTEST(zwave_s2, test_kex_set_reserved)
+{
+	s2_temp_channel(0x09);
+}
+
+/** The interrupt points B1, B3 and B4 (5046 Table 4.15), and a key not verified. */
+ZTEST(zwave_s2, test_interrupts)
+{
+	uint8_t report[3 + S2_KEY_LEN] = {0x9F, 0x0A, 0x02};
+
+	zwave_s2_included();
+	CTL_SEND(0x9F, 0x04);
+	CTL_SEND(0x9F, 0x06, 0x02, 0x02, 0x01, 0x01); /* CSA, not requested */
+	EXPECT(&ctl, 0x9F, 0x07, 0x01);
+
+	s2_temp_channel(0x01);
+	CS_SEND(ZWAVE_SEC_TEMP, 0x9F, 0x05, 0x05, 0x02, 0x01, 0x01); /* fewer keys */
+	CS_EXPECT(ZWAVE_SEC_TEMP, 0x9F, 0x07, 0x07);
+
+	s2_temp_channel(0x01);
+	CS_SEND(ZWAVE_SEC_TEMP, 0x9F, 0x05, 0x05, 0x02, 0x01, 0x03);
+	CS_EXPECT(ZWAVE_SEC_TEMP, 0x9F, 0x09, 0x01);
+	cs_send(ZWAVE_SEC_TEMP, report, sizeof(report)); /* another key */
+	CS_EXPECT(ZWAVE_SEC_TEMP, 0x9F, 0x07, 0x0A);
+
+	s2_temp_channel(0x01);
+	CS_SEND(ZWAVE_SEC_TEMP, 0x9F, 0x05, 0x05, 0x02, 0x01, 0x03);
+	CS_EXPECT(ZWAVE_SEC_TEMP, 0x9F, 0x09, 0x01);
+	s2_send_key(ZWAVE_SEC_S2_UNAUTH);
+	CS_SEND(ZWAVE_SEC_TEMP, 0x9F, 0x0C, 0x00);
+	EXPECT_NONE(&ctl, 0x9F, 0x03);
+	zassert_equal(zwave_s2_highest(), ZWAVE_SEC_NONE);
+}
+
+/* The time-outs of the joining node, with their tolerance (5046 Table 4.16). */
+
+/** TB2, for KEX Set: 230 to 250 s. */
+ZTEST(zwave_s2_timers, test_kex_set)
+{
+	zwave_s2_included();
+	CTL_SEND(0x9F, 0x04);
+	k_sleep(K_SECONDS(229));
+	CTL_SEND(0x9F, 0x06, 0x00, 0x02, 0x01, 0x01);
+	zassert_not_null(find(&ctl, (const uint8_t[]){0x9F, 0x08}, 2), "too short");
+	CTL_SEND(0x9F, 0x07, 0x06);
+
+	zwave_s2_included();
+	CTL_SEND(0x9F, 0x04);
+	k_sleep(K_SECONDS(250));
+	CTL_SEND(0x9F, 0x06, 0x00, 0x02, 0x01, 0x01);
+	EXPECT_NONE(&ctl, 0x9F);
+}
+
+/** KEX Set (Echo): every 10 s for 240 s (5046 clause 4.2.6.6.4 step 16). */
+ZTEST(zwave_s2_timers, test_echo)
+{
+	s2_temp_channel(0x01);
+	for (int i = 1; i < 24; i++) {
+		ctl.log_len = 0;
+		k_sleep(K_SECONDS(10));
+		CS_EXPECT(ZWAVE_SEC_TEMP, 0x9F, 0x06, 0x01, 0x02, 0x01, 0x01);
+	}
+	ctl.log_len = 0;
+	k_sleep(K_SECONDS(20));
+	EXPECT_NONE(&ctl, 0x9F);
+	CS_SEND(ZWAVE_SEC_TEMP, 0x9F, 0x05, 0x05, 0x02, 0x01, 0x03);
+	EXPECT_NONE(&ctl, 0x9F, 0x03);
+}
+
+/** TB1, for KEX Get: 25 to 35 s. TB3 to TB5: 8 to 12 s. */
+ZTEST(zwave_s2_timers, test_short)
+{
+	uint8_t pub_b[S2_X25519_LEN];
+
+	zwave_s2_included();
+	k_sleep(K_MSEC(24500));
+	CTL_SEND(0x9F, 0x04);
+	EXPECT(&ctl, 0x9F, 0x05, 0x04, 0x02, 0x01, 0x03);
+	CTL_SEND(0x9F, 0x07, 0x06);
+	zwave_s2_included();
+	k_sleep(K_SECONDS(35));
+	CTL_SEND(0x9F, 0x04);
+	EXPECT_NONE(&ctl, 0x9F);
+
+	/* TB3, for the public key. */
+	s2_grant(0x01, pub_b);
+	k_sleep(K_MSEC(7500));
+	s2_public_key(pub_b);
+	zassert_not_null(find(&ctl, (const uint8_t[]){0x9F, 0x01}, 2), "TB3 too short");
+	CTL_SEND(0x9F, 0x07, 0x06);
+	s2_grant(0x01, pub_b);
+	k_sleep(K_SECONDS(12));
+	s2_public_key(pub_b);
+	EXPECT_NONE(&ctl, 0x9F);
+
+	/* TB4, for the key. */
+	s2_temp_channel(0x01);
+	CS_SEND(ZWAVE_SEC_TEMP, 0x9F, 0x05, 0x05, 0x02, 0x01, 0x03);
+	CS_EXPECT(ZWAVE_SEC_TEMP, 0x9F, 0x09, 0x01);
+	k_sleep(K_MSEC(7500));
+	s2_send_key(ZWAVE_SEC_S2_UNAUTH);
+	/* TB5, for Transfer End. */
+	k_sleep(K_SECONDS(12));
+	CS_SEND(ZWAVE_SEC_TEMP, 0x9F, 0x0C, 0x02);
+	EXPECT_NONE(&ctl, 0x9F, 0x03);
+	zassert_equal(zwave_s2_highest(), ZWAVE_SEC_NONE);
+}
+
 /** The controller's inner MPAN state of its S2 Multicast group. */
 static uint8_t mpan_state[S2_KEY_LEN];
 
@@ -1283,7 +1488,7 @@ static void cs_multicast(uint8_t group, const uint8_t *cmd, uint8_t len)
 }
 
 /** S2 Multicast: MPAN delivery, multicast frames, follow-ups and MOS (5046 4.2.6.5.3). */
-ZTEST(zwave_app, test_s2_multicast)
+ZTEST(zwave_s2, test_multicast)
 {
 	static const uint8_t on[] = {0x25, 0x01, 0xFF};
 	static const uint8_t off[] = {0x25, 0x01, 0x00};
@@ -1335,8 +1540,55 @@ ZTEST(zwave_app, test_s2_multicast)
 	}
 }
 
+/** Give the node the MPAN of @p group. */
+static void cs_mpan(uint8_t group)
+{
+	uint8_t ext[19] = {19, 0x42, group};
+
+	memset(mpan_state, group, sizeof(mpan_state));
+	memcpy(&ext[3], mpan_state, S2_KEY_LEN);
+	cs_send_ext(ZWAVE_SEC_S2_UNAUTH, NULL, 0, ext, sizeof(ext), NULL, 0);
+}
+
+/** Five groups at a time, whatever other groups are heard (5046 clause 4.2.6.5.3). */
+ZTEST(zwave_s2, test_multicast_groups)
+{
+	static const uint8_t on[] = {0x25, 0x01, 0xFF};
+
+	s2_bootstrap();
+	for (uint8_t group = 1; group <= 5; group++) {
+		cs_mpan(group);
+	}
+	for (uint8_t group = 11; group <= 15; group++) {
+		cs_multicast(group, on, sizeof(on));
+	}
+	zassert_equal(switch_cb_state, -1);
+	for (uint8_t group = 1; group <= 5; group++) {
+		switch_cb_state = -1;
+		zwave_app_switch_update(false);
+		memset(mpan_state, group, sizeof(mpan_state));
+		cs_multicast(group, on, sizeof(on));
+		zassert_equal(switch_cb_state, 1, "group %u lost", group);
+	}
+}
+
+/** A group reported MOS and given no MPAN is forgotten: it can be joined again (4.2.6.5.6). */
+ZTEST(zwave_s2, test_multicast_forget)
+{
+	static const uint8_t on[] = {0x25, 0x01, 0xFF};
+	const uint8_t grp[] = {3, 0x43, 9};
+
+	s2_bootstrap();
+	cs_send_ext(ZWAVE_SEC_S2_UNAUTH, grp, sizeof(grp), NULL, 0, on, sizeof(on));
+	zassert_not_null(find(&ctl, (const uint8_t[]){0x9F, 0x02}, 2), "no Nonce Report");
+	CS_SEND(ZWAVE_SEC_S2_UNAUTH, 0x25, 0x01, 0x00);
+	EXPECT_NONE(&ctl, 0x9F, 0x02);
+	cs_send_ext(ZWAVE_SEC_S2_UNAUTH, grp, sizeof(grp), NULL, 0, on, sizeof(on));
+	zassert_not_null(find(&ctl, (const uint8_t[]){0x9F, 0x02}, 2), "group not forgotten");
+}
+
 /** Supervised follow-up for an unknown group: the Supervision Report carries MOS. */
-ZTEST(zwave_app, test_s2_multicast_supervised_mos)
+ZTEST(zwave_s2, test_multicast_supervised_mos)
 {
 	const uint8_t grp[] = {3, 0x43, 11};
 	static const uint8_t sup[] = {0x6C, 0x01, 0x03, 0x03, 0x25, 0x01, 0xFF};
@@ -1494,7 +1746,7 @@ ZTEST(zwave_app, test_inclusion_interrupted)
 }
 
 /** A bootstrapping command at the wrong Security Class gets KEX Fail AUTH (5046 4.2.6.6.5). */
-ZTEST(zwave_app, test_s2_kex_wrong_class)
+ZTEST(zwave_s2, test_kex_wrong_class)
 {
 	zwave_s2_included();
 	CTL_SEND(0x9F, 0x04);
@@ -1506,7 +1758,7 @@ ZTEST(zwave_app, test_s2_kex_wrong_class)
 }
 
 /** Network Layer Security: state, then network commands only S2 encrypted (5046 4.2.7). */
-ZTEST(zwave_app, test_s2_nls)
+ZTEST(zwave_s2, test_nls)
 {
 	const struct zwave_nwk_route *r;
 
@@ -1550,6 +1802,25 @@ ZTEST(zwave_app, test_s2_nls)
 	reboot();
 	CTL_SEND(0x01, 0x05);
 	EXPECT_NONE(&ctl, 0x01, 0x06);
+}
+
+/** NLS State Set in a Supervision Get: its status (5046 clause 4.2.7.11). */
+ZTEST(zwave_s2, test_nls_supervised)
+{
+	s2_bootstrap();
+	CS_SEND(ZWAVE_SEC_S2_UNAUTH, 0x6C, 0x01, 0x01, 0x03, 0x9F, 0x13, 0x01);
+	CS_EXPECT(ZWAVE_SEC_S2_UNAUTH, 0x6C, 0x02, 0x01, 0xFF, 0x00);
+	/* Reserved: refused, and NLS stays on. */
+	CS_SEND(ZWAVE_SEC_S2_UNAUTH, 0x6C, 0x01, 0x02, 0x03, 0x9F, 0x13, 0x00);
+	CS_EXPECT(ZWAVE_SEC_S2_UNAUTH, 0x6C, 0x02, 0x02, 0x02, 0x00);
+	CS_SEND(ZWAVE_SEC_S2_UNAUTH, 0x9F, 0x11);
+	CS_EXPECT(ZWAVE_SEC_S2_UNAUTH, 0x9F, 0x12, 0x03);
+
+	/* A covered network command, supervised: Assign Return Route. */
+	CS_SEND(ZWAVE_SEC_S2_UNAUTH, 0x6C, 0x01, 0x03, 0x09, 0x01, 0x0C, OTHER, 0x01, CTL, 0, 0, 0,
+		0x10);
+	CS_EXPECT(ZWAVE_SEC_S2_UNAUTH, 0x6C, 0x02, 0x03, 0xFF, 0x00);
+	zassert_not_null(zwave_nwk_return_route(zwave_app_nwk(), OTHER, 0));
 }
 
 /** Firmware Update Meta Data. */

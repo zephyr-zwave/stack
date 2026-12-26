@@ -251,6 +251,9 @@ void zwave_assoc_restore(const struct zwave_assoc_dest *d, size_t n);
 /** The NIF content depends on the keys granted: rebuild it. */
 void zwave_app_security_changed(void);
 
+/** NLS State Set, the only Security 2 command that Supervision may carry. */
+#define ZWAVE_S2_NLS_STATE_SET 0x13
+
 /** Security 2 state kept across reboots. */
 struct zwave_s2_stored {
 	/** Private key of the learn mode key pair. */

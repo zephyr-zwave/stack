@@ -16,6 +16,9 @@ tests:
       bsim_exe_name: tests_bsim_zwave_app_prj_conf
       tests_scripts:
         - tests_scripts/app.sh
+        - tests_scripts/s2.sh
+        - tests_scripts/s2_timers.sh
+        - tests_scripts/s2_kex_set_timer.sh
   bsim.zwave.app.door_lock:
     extra_configs:
       - CONFIG_ZWAVE_APP_DOOR_LOCK=y

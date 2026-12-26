@@ -338,11 +338,13 @@ enum zwave_cc_status zwave_cc_dispatch(const struct zwave_cc_ctx *ctx, const uin
 	return cc->handle(ctx, data, len);
 }
 
-/** Whether a command class encapsulates commands. */
-static bool is_encapsulation(uint8_t cc)
+/** Whether a command is one of an encapsulation, or prepares it. */
+static bool is_encapsulation(const uint8_t *cmd, uint8_t len)
 {
-	return cc == ZWAVE_CC_SUPERVISION || cc == ZWAVE_CC_TRANSPORT_SERVICE ||
-	       cc == ZWAVE_CC_SECURITY_0 || cc == ZWAVE_CC_SECURITY_2;
+	return cmd[0] == ZWAVE_CC_SUPERVISION || cmd[0] == ZWAVE_CC_TRANSPORT_SERVICE ||
+	       cmd[0] == ZWAVE_CC_SECURITY_0 ||
+	       (cmd[0] == ZWAVE_CC_SECURITY_2 &&
+		(len < 2 || cmd[1] != ZWAVE_S2_NLS_STATE_SET));
 }
 
 /**
@@ -384,7 +386,7 @@ static enum zwave_cc_status supervision_handle(const struct zwave_cc_ctx *ctx, c
 			held.len = 0;
 		}
 		/* No other encapsulation goes inside, nor Supervision again (5046 4.1.3.5). */
-		status = is_encapsulation(data[SUPERVISION_GET_HDR_LEN])
+		status = is_encapsulation(&data[SUPERVISION_GET_HDR_LEN], inner_len)
 				 ? ZWAVE_CC_NO_SUPPORT
 				 : zwave_cc_dispatch(ctx, &data[SUPERVISION_GET_HDR_LEN],
 						     inner_len);

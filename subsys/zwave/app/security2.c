@@ -41,7 +41,7 @@ enum s2_cmd {
 	S2_COMMANDS_SUPPORTED_REPORT = 0x0E,
 	S2_NLS_STATE_GET = 0x11,
 	S2_NLS_STATE_REPORT = 0x12,
-	S2_NLS_STATE_SET = 0x13,
+	S2_NLS_STATE_SET = ZWAVE_S2_NLS_STATE_SET,
 };
 
 /** KEX Fail Types (5046 Table 4.20). */
@@ -121,6 +121,8 @@ enum kex_fail {
 #define TE_KEY_VERIFIED     BIT(1)
 /** Security Classes that need authentication (5046 Table 4.19). */
 #define AUTH_KEYS           (BIT(ZWAVE_SEC_S2_AUTH - 1) | BIT(ZWAVE_SEC_S2_ACCESS - 1))
+/** Requested Keys bits that are not reserved: the S2 classes and S0 (5046 Table 4.19). */
+#define KNOWN_KEYS          (S2_KEYS | BIT(7))
 /** Keys this node can be granted: the S2 classes. */
 #define S2_KEYS             GENMASK(ZWAVE_SEC_S2_ACCESS - 1, 0)
 /** SPAN table entries: at least 5 for an always listening node (5046 clause 4.2.6.5.2). */
@@ -200,6 +202,8 @@ K_MUTEX_DEFINE(zwave_s2_lock);
 
 /** What is kept across reboots. */
 static struct zwave_s2_stored st;
+/* With another size, stored state is not loaded and an update would change the DSK. */
+BUILD_ASSERT(sizeof(struct zwave_s2_stored) == 81);
 /** Network Layer Security enabled (5046 clause 4.2.7.1). */
 static uint8_t nls;
 /** Keys derived per Security Class, by enum zwave_sec; ZWAVE_SEC_TEMP holds the temporary keys. */
@@ -587,6 +591,23 @@ static bool mpan_follow_up(uint8_t owner, uint8_t group)
 	return true;
 }
 
+/**
+ * @brief After a frame from @p owner, forget its groups reported MOS that got no MPAN with it,
+ *	  so that they can be joined again (5046 clause 4.2.6.5.6). Lock held.
+ *
+ * @param owner The sender.
+ * @param just_reported Group reported for this very frame, or -1.
+ */
+static void mpan_forget(uint8_t owner, int just_reported)
+{
+	ARRAY_FOR_EACH_PTR(mpans, e) {
+		if (e->in_table && e->owner == owner && e->mos_reported &&
+		    e->group != just_reported) {
+			memset(e, 0, sizeof(*e));
+		}
+	}
+}
+
 /** S2 Multicast frame: decrypt with the group's MPAN and dispatch (5046 4.2.6.5.3). */
 static void mc_decap(const struct zwave_cc_ctx *ctx, const uint8_t *data, uint8_t len, uint8_t off,
 		     uint8_t group)
@@ -599,7 +620,11 @@ static void mc_decap(const struct zwave_cc_ctx *ctx, const uint8_t *data, uint8_
 	size_t aad_len, pt_len = len - off - S2_TAG_LEN;
 	bool ok = false;
 
-	if (e == NULL || !e->synced || e->mos || !(have_keys & BIT(e->sec)) ||
+	if (e == NULL) {
+		/* Often another node's group: it must not take the place of one of ours. */
+		return;
+	}
+	if (!e->synced || e->mos || !(have_keys & BIT(e->sec)) ||
 	    (data[3] & ENCAP_ENC_EXT)) {
 		mpan_out_of_sync(ctx->src, group);
 		return;
@@ -762,6 +787,7 @@ static void decap(const struct zwave_cc_ctx *ctx, const uint8_t *data, uint8_t l
 
 	/* A singlecast follow-up; MOS goes in the Supervision Report if there is one. */
 	mos = has_group && mpan_follow_up(ctx->src, group);
+	mpan_forget(ctx->src, mos ? group : -1);
 	supervised = pt_len - off >= 2 && pt[off] == ZWAVE_CC_SUPERVISION &&
 		     pt[off + 1] == SUPERVISION_GET;
 	if (mos && supervised) {
@@ -881,9 +907,10 @@ static void boot_timeout(struct k_work *work)
 static void kex_set(const uint8_t *data, uint8_t len)
 {
 	uint8_t rsp[3 + S2_X25519_LEN] = {ZWAVE_CC_SECURITY_2, S2_PUBLIC_KEY_REPORT, 0};
-	uint8_t granted = data[5];
+	uint8_t granted = data[5] & KNOWN_KEYS;
 
 	if (data[2] & KEX_ECHO) {
+		boot_abort();
 		return;
 	}
 	if (data[3] != KEX_SCHEME_1) {
@@ -1066,6 +1093,8 @@ static void commands_supported(const struct zwave_cc_ctx *ctx)
 
 static enum zwave_cc_status handle(const struct zwave_cc_ctx *ctx, const uint8_t *data, uint8_t len)
 {
+	enum zwave_cc_status status = ZWAVE_CC_SUCCESS;
+
 	if (!started) {
 		return ZWAVE_CC_NO_SUPPORT;
 	}
@@ -1112,8 +1141,11 @@ static enum zwave_cc_status handle(const struct zwave_cc_ctx *ctx, const uint8_t
 		break;
 	case S2_NLS_STATE_SET:
 		/* Once enabled it stays until the node leaves the network (5046 4.2.7.1). */
-		if (ctx->sec != ZWAVE_SEC_NONE && ctx->sec == zwave_s2_highest() && len > 2 &&
-		    data[2] == NLS_STATE_ENABLE && !nls) {
+		if (ctx->sec == ZWAVE_SEC_NONE || ctx->sec != zwave_s2_highest()) {
+			status = ZWAVE_CC_NO_SUPPORT;
+		} else if (len < 3 || data[2] != NLS_STATE_ENABLE) {
+			status = ZWAVE_CC_FAIL;
+		} else if (!nls) {
 			nls = 1;
 			zwave_nwk_set_nls(zwave_app_nwk(), true);
 			zwave_store_s2();
@@ -1132,7 +1164,7 @@ static enum zwave_cc_status handle(const struct zwave_cc_ctx *ctx, const uint8_t
 	}
 	k_mutex_unlock(&zwave_s2_lock);
 
-	return ZWAVE_CC_SUCCESS;
+	return status;
 }
 
 void zwave_s2_flush(void)
@@ -1176,8 +1208,11 @@ int zwave_s2_start(void)
 	k_mutex_lock(&zwave_s2_lock, K_FOREVER);
 	ret = s2_crypto_init();
 	if (ret == 0 && !started) {
-		sys_csrand_get(entropy, sizeof(entropy));
-		ret = s2_drbg_init(&prng, entropy, zero);
+		/* No key without true randomness (5046 clause 4.2.6.4.8). */
+		ret = sys_csrand_get(entropy, sizeof(entropy));
+		if (ret == 0) {
+			ret = s2_drbg_init(&prng, entropy, zero);
+		}
 	}
 	if (ret == 0) {
 		started = true;
