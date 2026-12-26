@@ -33,3 +33,13 @@ function run_zwave_test(){
     -argschannel -at=${ATTENUATION} ${CHANNEL_ARGS} -argsdefmodem -RSSI_offset_std=0 -RSSI_meas_noisedB_std=0
   wait_for_background_jobs
 }
+
+# run_zwave_case <image name> <number of devices> <suite>::<test> [options of the image...]
+# One test case as a simulation of its own; several of them can run at once.
+function run_zwave_case(){
+  local image=$1 count=$2 case=$3
+  shift 3
+
+  SIM_ID=${case/::test_/_}
+  run_zwave_test ${image} ${count} "-test=${case}" "$@"
+}

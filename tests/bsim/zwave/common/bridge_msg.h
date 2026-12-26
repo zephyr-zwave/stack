@@ -25,8 +25,8 @@
 
 /** Time between sending a message and its effect. */
 #define BRIDGE_LATENCY_US 1000
-/** How often a device looks for messages. */
-#define BRIDGE_POLL_US    200
+/** How often a device looks for messages; with that offset, less than @ref BRIDGE_LATENCY_US. */
+#define BRIDGE_POLL_US    400
 /** Device number of the test. */
 #define BRIDGE_TEST_DEV   0
 
