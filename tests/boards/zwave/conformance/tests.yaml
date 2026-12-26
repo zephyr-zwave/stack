@@ -1,0 +1,9 @@
+tests:
+  boards.zwave.conformance:
+    # The tester only: README.md tells how to run the tests
+    build_only: true
+    platform_allow:
+      - zgm230_rb4205b
+    integration_platforms:
+      - zgm230_rb4205b
+    tags: zwave

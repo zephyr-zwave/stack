@@ -177,6 +177,8 @@ __subsystem struct zwave_radio_driver_api {
 	/* Optional */
 	int (*tx_stream)(const struct device *dev, uint8_t channel, enum zwave_radio_rate rate,
 			 enum zwave_radio_stream stream);
+	int (*tx_raw)(const struct device *dev, uint8_t channel, enum zwave_radio_rate rate,
+		      const uint8_t *data, uint8_t len);
 };
 /** @endcond */
 
@@ -328,7 +330,7 @@ static inline int zwave_radio_tx_beam(const struct device *dev, uint8_t channel,
  * @brief Transmit without a pause until @ref zwave_radio_stop, for measurements in a laboratory.
  *
  * The radio must be stopped. There is no CCA, and no rule on when to transmit is followed: only
- * for a shielded or cabled setup. Drivers have it with @kconfig{CONFIG_ZWAVE_RADIO_SHELL}.
+ * for a shielded or cabled setup. Drivers have it with @kconfig{CONFIG_ZWAVE_RADIO_TEST}.
  *
  * @param dev The radio.
  * @param channel Channel index, 0 for F1.
@@ -348,6 +350,33 @@ static inline int zwave_radio_tx_stream(const struct device *dev, uint8_t channe
 	}
 
 	return DEVICE_API_GET(zwave_radio, dev)->tx_stream(dev, channel, rate, stream);
+}
+
+/**
+ * @brief Transmit a preamble, a start of frame and @p data as it is, for tests of a receiver.
+ *
+ * Nothing is checked or added: a frame must bring its FCS, right or wrong. The radio must be
+ * started. There is no CCA. Drivers have it with @kconfig{CONFIG_ZWAVE_RADIO_TEST}.
+ *
+ * @param dev The radio.
+ * @param channel Channel index, 0 for F1.
+ * @param rate Data rate; the plan must have it on @p channel.
+ * @param data What to send.
+ * @param len Its length, 1 or more.
+ * @retval 0 Sent.
+ * @retval -EINVAL Bad channel, rate or length.
+ * @retval -ENETDOWN The radio is stopped.
+ * @retval -ENOSYS The driver does not have it.
+ * @retval -EIO The radio failed.
+ */
+static inline int zwave_radio_tx_raw(const struct device *dev, uint8_t channel,
+				     enum zwave_radio_rate rate, const uint8_t *data, uint8_t len)
+{
+	if (DEVICE_API_GET(zwave_radio, dev)->tx_raw == NULL) {
+		return -ENOSYS;
+	}
+
+	return DEVICE_API_GET(zwave_radio, dev)->tx_raw(dev, channel, rate, data, len);
 }
 
 /**

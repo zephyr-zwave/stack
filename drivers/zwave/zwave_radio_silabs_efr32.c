@@ -457,7 +457,7 @@ static int efr32_stop(const struct device *dev)
 
 	k_mutex_lock(&data->lock, K_FOREVER);
 	data->started = false;
-#ifdef CONFIG_ZWAVE_RADIO_SHELL
+#ifdef CONFIG_ZWAVE_RADIO_TEST
 	if (data->stream) {
 		(void)sl_rail_stop_tx_stream(data->handle);
 		data->stream = false;
@@ -745,7 +745,7 @@ out:
 	return ret;
 }
 
-#ifdef CONFIG_ZWAVE_RADIO_SHELL
+#ifdef CONFIG_ZWAVE_RADIO_TEST
 /** @copydoc zwave_radio_tx_stream */
 static int efr32_tx_stream(const struct device *dev, uint8_t channel, enum zwave_radio_rate rate,
 			   enum zwave_radio_stream stream)
@@ -776,6 +776,47 @@ static int efr32_tx_stream(const struct device *dev, uint8_t channel, enum zwave
 
 	return ret;
 }
+
+/** @copydoc zwave_radio_tx_raw */
+static int efr32_tx_raw(const struct device *dev, uint8_t channel, enum zwave_radio_rate rate,
+			const uint8_t *raw, uint8_t len)
+{
+	struct efr32_data *data = dev->data;
+	int ret = -EIO;
+
+	k_mutex_lock(&data->lock, K_FOREVER);
+	if (!data->started) {
+		ret = -ENETDOWN;
+		goto out;
+	}
+	if (channel >= ZWAVE_RADIO_MAX_CHANNELS || rate >= ZWAVE_RADIO_RATE_COUNT || len == 0 ||
+	    data->rail_channel[channel][rate] == NO_RAIL_CHANNEL) {
+		ret = -EINVAL;
+		goto out;
+	}
+
+	k_sem_reset(&data->tx_sem);
+	data->tx_left = 1;
+	(void)sl_rail_idle(data->handle, SL_RAIL_IDLE_ABORT, true);
+	if (sl_rail_write_tx_fifo(data->handle, raw, len, true) == len &&
+	    sl_rail_set_fixed_length(data->handle, len) == len &&
+	    sl_rail_start_tx(data->handle, data->rail_channel[channel][rate],
+			     SL_RAIL_TX_OPTION_REMOVE_CRC, NULL) == SL_RAIL_STATUS_NO_ERROR &&
+	    k_sem_take(&data->tx_sem, K_MSEC(TX_TIMEOUT_MS)) == 0) {
+		ret = data->tx_status;
+	}
+
+	/* RAIL went back to receiving by itself, with the wrong length. */
+	(void)sl_rail_idle(data->handle, SL_RAIL_IDLE_ABORT, true);
+	(void)sl_rail_set_fixed_length(data->handle, SL_RAIL_SET_FIXED_LENGTH_INVALID);
+	if (sl_rail_start_rx(data->handle, 0, NULL) != SL_RAIL_STATUS_NO_ERROR) {
+		LOG_ERR("RX restart failed");
+	}
+out:
+	k_mutex_unlock(&data->lock);
+
+	return ret;
+}
 #endif
 
 /** Driver API of the EFR32 radio. */
@@ -787,8 +828,9 @@ static DEVICE_API(zwave_radio, efr32_api) = {
 	.tx = efr32_tx,
 	.receive_beam = efr32_receive_beam,
 	.tx_beam = efr32_tx_beam,
-#ifdef CONFIG_ZWAVE_RADIO_SHELL
+#ifdef CONFIG_ZWAVE_RADIO_TEST
 	.tx_stream = efr32_tx_stream,
+	.tx_raw = efr32_tx_raw,
 #endif
 };
 

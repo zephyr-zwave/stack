@@ -948,6 +948,72 @@ ZTEST(zwave_nwk, test_return_route)
 	zassert_equal(acks, 1);
 }
 
+/**
+ * 5012 3.43.2 and 3.37.3: a return route command may leave out the unused Repeater fields, and
+ * one for the SUC with NodeID 0 erases that route only.
+ */
+ZTEST(zwave_nwk, test_return_route_forms)
+{
+	const uint8_t brief[] = {ZWAVE_CC_PROTOCOL, ZWAVE_CMD_ASSIGN_RETURN_ROUTE, CTL, 0x01,
+				 NODE_B};
+	const uint8_t cut[] = {ZWAVE_CC_PROTOCOL, ZWAVE_CMD_ASSIGN_RETURN_ROUTE, CTL, 0x12, NODE_B};
+	uint8_t suc[] = {ZWAVE_CC_PROTOCOL,
+			 ZWAVE_CMD_ASSIGN_SUC_RETURN_ROUTE,
+			 CTL,
+			 0x01,
+			 NODE_B,
+			 0,
+			 0,
+			 0,
+			 0x10};
+	const struct zwave_nwk_route *route;
+
+	zassert_ok(ctl_send(NODE_C, brief, sizeof(brief), true));
+	zassert_ok(ctl_send(NODE_C, cut, sizeof(cut), true));
+	k_sleep(SETTLE);
+	route = zwave_nwk_return_route(&nwk_c, CTL, 0);
+	zassert_not_null(route);
+	zassert_equal(route->hops, 1);
+	zassert_equal(route->repeaters[0], NODE_B);
+	zassert_is_null(zwave_nwk_return_route(&nwk_c, CTL, 1), "a repeater is missing");
+
+	zassert_ok(ctl_send(NODE_C, suc, sizeof(suc), true));
+	suc[3] = 0x11;
+	zassert_ok(ctl_send(NODE_C, suc, sizeof(suc), true));
+	suc[2] = 0;
+	suc[3] = 0x10;
+	zassert_ok(ctl_send(NODE_C, suc, sizeof(suc), true));
+	k_sleep(SETTLE);
+	zassert_not_null(zwave_nwk_return_route(&nwk_c, CTL, 0));
+	zassert_is_null(zwave_nwk_return_route(&nwk_c, CTL, 1), "not erased");
+}
+
+/** 5011 3.8: a multicast reaches the application of the nodes in its mask, and no other. */
+ZTEST(zwave_nwk, test_multicast)
+{
+	static const uint8_t on[] = {0x25, 0x01, 0xFF};
+	uint8_t mask[ZWAVE_MAC_MCAST_MASK_SIZE] = {BIT(NODE_C - 1)};
+	struct zwave_mac_tx tx = {
+		.seq = 1,
+		.channel = EU_CH_R3,
+		.rate = ZWAVE_RADIO_RATE_R3,
+		.mcast_mask = mask,
+		.payload = on,
+		.payload_len = sizeof(on),
+	};
+
+	zassert_ok(zwave_mac_send(&ctl, &tx));
+	k_sleep(SETTLE);
+	zassert_equal(app_c_count, 1);
+	zassert_mem_equal(app_c.data, on, sizeof(on));
+
+	mask[0] = BIT(NODE_B - 1);
+	tx.seq++;
+	zassert_ok(zwave_mac_send(&ctl, &tx));
+	k_sleep(SETTLE);
+	zassert_equal(app_c_count, 1, "a multicast for others arrived");
+}
+
 /** The first frame at the controller from node C since @ref ctl_log_len was reset, or NULL. */
 static const struct logged *first_from_c(void)
 {

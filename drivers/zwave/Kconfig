@@ -48,9 +48,16 @@ config ZWAVE_RADIO_SILABS_EFR32_TX_POWER_DBM
 
 endif # ZWAVE_RADIO_SILABS_EFR32
 
+config ZWAVE_RADIO_TEST
+	bool "Functions for tests of a radio or a receiver"
+	help
+	  zwave_radio_tx_stream() and zwave_radio_tx_raw(), which send what no
+	  Z-Wave device may.
+
 config ZWAVE_RADIO_SHELL
 	bool "Z-Wave radio shell"
 	depends on SHELL
+	select ZWAVE_RADIO_TEST
 	help
 	  The zwave_radio shell command: frequency plan, transmit power,
 	  receiver on/off with a dump or a count of the received frames,

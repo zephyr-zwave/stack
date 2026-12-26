@@ -98,7 +98,8 @@ config ZWAVE_NWK_TEST_LINK_CUT
 	help
 	  Drops the frames heard from the node whose NodeID a debugger writes
 	  into zwave_nwk_test_link_cut, as if it were out of range, though not
-	  those of that node that a repeater passes on. For testing routes
+	  those of that node that a repeater passes on. A node that has no
+	  NodeID yet is out of range too, to test joining. For testing routes
 	  with boards that are on one bench. Never for a product.
 
 config ZWAVE_NWK_SHELL

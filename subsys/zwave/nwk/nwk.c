@@ -670,25 +670,51 @@ static void forget_other_sucs(struct zwave_nwk *nwk, uint8_t suc)
 	}
 }
 
-/** Store an Assign (SUC) Return Route (5006 clauses 4.3.2.12.3 and 4.3.2.20.3). */
+/** Forget return route @p number to the SUC. */
+static void erase_suc_route(struct zwave_nwk *nwk, uint8_t number)
+{
+	k_mutex_lock(&nwk->lock, K_FOREVER);
+	for (int i = 0; i < CONFIG_ZWAVE_NWK_RETURN_ROUTE_DESTS; i++) {
+		if ((nwk->routes[i][number].flags & ZWAVE_NWK_ROUTE_SUC) != 0) {
+			memset(&nwk->routes[i][number], 0, sizeof(nwk->routes[i][number]));
+		}
+	}
+	k_mutex_unlock(&nwk->lock);
+}
+
+/**
+ * @brief Store an Assign (SUC) Return Route (5006 clauses 4.3.2.12.3 and 4.3.2.20.3).
+ *
+ * It may have no more Repeater fields than the route has repeaters (5012 clauses 3.43.2 and
+ * 3.44.2), and one for the SUC with NodeID 0 erases the route (5012 clause 3.37.3).
+ */
 static void assign_return_route(struct zwave_nwk *nwk, const uint8_t *p, uint8_t len)
 {
 	uint8_t dst;
 	uint8_t number;
 	uint8_t hops;
 	uint8_t suc;
+	uint8_t info;
 	int slot = -1;
 
-	if (len < ARR_LEN) {
+	if (len < ARR_REPEATERS) {
 		return;
 	}
 	dst = p[ARR_DST];
 	number = FIELD_GET(ARR_ROUTE_NUMBER, p[ARR_ROUTE]);
 	hops = FIELD_GET(ARR_HOPS, p[ARR_ROUTE]);
 	if (number >= CONFIG_ZWAVE_NWK_RETURN_ROUTES || hops > ZWAVE_NWK_MAX_REPEATERS ||
-	    dst == ZWAVE_NODE_ID_UNINIT || dst > ZWAVE_NODE_ID_MAX) {
+	    len < ARR_REPEATERS + hops || dst > ZWAVE_NODE_ID_MAX) {
 		return;
 	}
+	if (dst == ZWAVE_NODE_ID_UNINIT) {
+		if (p[DL_CMD] == ZWAVE_CMD_ASSIGN_SUC_RETURN_ROUTE) {
+			erase_suc_route(nwk, number);
+			goto changed;
+		}
+		return;
+	}
+	info = len > ARR_REPEATERS + hops ? p[MIN(len - 1, ARR_DST_INFO)] : 0;
 
 	k_mutex_lock(&nwk->lock, K_FOREVER);
 	if (p[DL_CMD] == ZWAVE_CMD_ASSIGN_SUC_RETURN_ROUTE) {
@@ -724,7 +750,7 @@ static void assign_return_route(struct zwave_nwk *nwk, const uint8_t *p, uint8_t
 	if (dst == suc) {
 		nwk->routes[slot][number].flags |= ZWAVE_NWK_ROUTE_SUC;
 	}
-	switch (FIELD_GET(ARR_DST_WAKE_UP, p[ARR_DST_INFO])) {
+	switch (FIELD_GET(ARR_DST_WAKE_UP, info)) {
 	case ARR_WAKE_UP_250MS:
 		nwk->routes[slot][number].wake_up_ms = ZWAVE_MAC_FL_250MS;
 		break;
@@ -735,9 +761,11 @@ static void assign_return_route(struct zwave_nwk *nwk, const uint8_t *p, uint8_t
 		nwk->routes[slot][number].wake_up_ms = 0;
 		break;
 	}
-	memcpy(nwk->routes[slot][number].repeaters, &p[ARR_REPEATERS], ZWAVE_NWK_MAX_REPEATERS);
+	memset(nwk->routes[slot][number].repeaters, 0, ZWAVE_NWK_MAX_REPEATERS);
+	memcpy(nwk->routes[slot][number].repeaters, &p[ARR_REPEATERS], hops);
 	k_mutex_unlock(&nwk->lock);
 
+changed:
 	if (nwk->cb->event != NULL) {
 		nwk->cb->event(nwk, ZWAVE_NWK_EVT_ROUTES_CHANGED);
 	}
@@ -1487,7 +1515,7 @@ static void rx_work_fn(struct k_work *work)
 			nwk->last_rate[f->src] = f->rate + 1;
 		}
 		if (f->header_type == ZWAVE_MAC_HDR_MULTICAST) {
-			for_us = zwave_mac_mcast_has(f, nwk->node_id);
+			for_us = f->dst != ZWAVE_NODE_ID_UNINIT && f->dst == nwk->node_id;
 		} else {
 			for_us = f->dst == nwk->node_id || f->dst == ZWAVE_NODE_ID_BROADCAST;
 			if (f->home_id == nwk->home_id && f->dst == nwk->node_id) {
@@ -1568,6 +1596,12 @@ static void mac_rx(struct zwave_mac *mac, const struct zwave_mac_frame *f, void 
 		}
 	}
 
+	if (f->header_type == ZWAVE_MAC_HDR_MULTICAST) {
+		/* The mask is gone when the queue is read. */
+		item.f.mcast_mask = NULL;
+		item.f.dst =
+			zwave_mac_mcast_has(f, nwk->node_id) ? nwk->node_id : ZWAVE_NODE_ID_UNINIT;
+	}
 	memcpy(item.payload, f->payload, f->payload_len);
 	if (k_msgq_put(&nwk->rxq, &item, K_NO_WAIT) != 0) {
 		LOG_WRN("RX queue full, frame dropped");
