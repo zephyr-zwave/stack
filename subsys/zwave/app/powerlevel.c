@@ -35,6 +35,12 @@
 #define TEST_SUCCESS                0x01
 /** Test status: in progress. */
 #define TEST_IN_PROGRESS            0x02
+/**
+ * Pause after a test frame, in ms: aMacMaxRetransmitDelay (G.9959 Table 8-19), so that a node that
+ * waits for a clear channel finds it. Without it the only gap is the one before the ACK, and what
+ * that node sends there collides with the ACK.
+ */
+#define TEST_PAUSE_MS               40
 
 /** Power level set by a controller. */
 static uint8_t level;
@@ -64,7 +70,7 @@ static K_MUTEX_DEFINE(test_lock);
 static void test_run(struct k_work *work);
 
 /** Sends the test frames. */
-static K_WORK_DEFINE(test_work, test_run);
+static K_WORK_DELAYABLE_DEFINE(test_work, test_run);
 
 /** Current power level, back to NormalPower once its timeout passed. */
 static uint8_t current_level(void)
@@ -87,8 +93,8 @@ static void test_report(uint8_t report[6])
 }
 
 /**
- * Send one test frame and queue the next, so that a long test keeps nothing else waiting; after the
- * last, report the result to the requester.
+ * Send one test frame and schedule the next, so that a long test keeps nothing else waiting, here
+ * or on air; after the last, report the result to the requester.
  */
 static void test_run(struct k_work *work)
 {
@@ -118,7 +124,7 @@ static void test_run(struct k_work *work)
 	test.acked += acked;
 	if (--test.count > 0) {
 		k_mutex_unlock(&test_lock);
-		k_work_submit_to_queue(&zwave_app_workq, &test_work);
+		k_work_schedule_for_queue(&zwave_app_workq, &test_work, K_MSEC(TEST_PAUSE_MS));
 		return;
 	}
 	test.status = test.acked > 0 ? TEST_SUCCESS : TEST_FAILED;
@@ -167,7 +173,7 @@ static enum zwave_cc_status handle(const struct zwave_cc_ctx *ctx, const uint8_t
 		test.acked = 0;
 		test.status = TEST_IN_PROGRESS;
 		k_mutex_unlock(&test_lock);
-		k_work_submit_to_queue(&zwave_app_workq, &test_work);
+		k_work_schedule_for_queue(&zwave_app_workq, &test_work, K_NO_WAIT);
 		return ZWAVE_CC_SUCCESS;
 	case POWERLEVEL_TEST_NODE_GET: {
 		uint8_t report[6];

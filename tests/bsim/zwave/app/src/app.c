@@ -503,7 +503,10 @@ ZTEST(zwave_app, test_powerlevel)
 	EXPECT(&ctl, 0x73, 0x06, CTL, 0x01, 0x00, 0x03);
 }
 
-/** A long power level test keeps nothing else waiting, and a reset ends it. */
+/** Commands sent to the node while it tests the power level. */
+#define TEST_GETS 10
+
+/** A long power level test keeps nothing else waiting, here or on air, and a reset ends it. */
 ZTEST(zwave_app, test_powerlevel_long)
 {
 	int64_t start;
@@ -518,8 +521,11 @@ ZTEST(zwave_app, test_powerlevel_long)
 	zwave_app_switch_update(true);
 	k_sleep(SETTLE);
 	EXPECT(&ctl, 0x25, 0x03, 0xFF, 0xFF, 0x00);
-	CTL_SEND(0x73, 0x05);
-	zassert_not_null(find(&ctl, (const uint8_t[]){0x73, 0x06, OTHER, 0x02}, 4));
+	/* Others reach it all the time. */
+	for (int i = 0; i < TEST_GETS; i++) {
+		CTL_SEND(0x73, 0x05);
+		zassert_not_null(find(&ctl, (const uint8_t[]){0x73, 0x06, OTHER, 0x02}, 4));
+	}
 
 	start = k_uptime_get();
 	zassert_ok(zwave_app_reset_locally());
