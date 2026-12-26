@@ -7,8 +7,9 @@
  * @brief Z-Wave MAC layer.
  *
  * The MAC of ITU-T G.9959 clause 8.1, as amended by the Z-Wave Alliance errata (5004): MPDU
- * format, CCA, acknowledgement and retransmission, and receive filtering. Channel
- * configurations 1 and 2 (G.9959 Table 7-3) are supported.
+ * format, CCA, acknowledgement and retransmission, and receive filtering, in all channel
+ * configurations (G.9959 Table 7-3). And that of Z-Wave Long Range (5009 clause 6), for frames at
+ * @ref ZWAVE_RADIO_RATE_LR1. A MAC on a plan with both, a controller's, does both at once.
  */
 
 #ifndef ZEPHYR_INCLUDE_ZWAVE_MAC_H_
@@ -44,6 +45,21 @@ extern "C" {
 /** Source NodeID some joining nodes use instead of 0 (5006 clause 4.5.4.1). */
 #define ZWAVE_NODE_ID_JOINING 0xEF
 
+/** NodeID of the controller, also in Long Range (5006 clause 6), whose nodes talk to no other. */
+#define ZWAVE_NODE_ID_CONTROLLER 0x001
+
+/** Lowest NodeID of Long Range (5009 Table 6.15), but that of the controller. */
+#define ZWAVE_NODE_ID_LR_MIN 0x100
+
+/** Highest NodeID of a node in Long Range. */
+#define ZWAVE_NODE_ID_LR_MAX 0xFA0
+
+/** Highest NodeID in use in Long Range: that of a virtual node. */
+#define ZWAVE_NODE_ID_LR_VIRTUAL_MAX 0xFA5
+
+/** Broadcast NodeID in Long Range (5009 Table 6.17). */
+#define ZWAVE_NODE_ID_LR_BROADCAST 0xFFF
+
 /** Bytes of a multicast bit mask (G.9959 Figure 8-14). */
 #define ZWAVE_MAC_MCAST_MASK_SIZE 29
 
@@ -64,9 +80,9 @@ struct zwave_mac_frame {
 	/** HomeID. */
 	uint32_t home_id;
 	/** Source NodeID. */
-	uint8_t src;
+	uint16_t src;
 	/** Destination NodeID; not meaningful for multicast. */
-	uint8_t dst;
+	uint16_t dst;
 	/** Header type, @ref zwave_mac_header_type or a value higher layers interpret. */
 	uint8_t header_type;
 	/** The MPDU has the format of channel configuration 3 (G.9959 clause 8.1.3). */
@@ -99,6 +115,12 @@ struct zwave_mac_frame {
 	enum zwave_radio_rate rate;
 	/** Received signal strength, in dBm. */
 	int8_t rssi_dbm;
+	/** Long Range: noise the sender hears, in dBm, or @ref ZWAVE_MAC_DBM_UNKNOWN. */
+	int8_t noise_dbm;
+	/** Long Range: power it was sent with, in dBm. */
+	int8_t tx_power_dbm;
+	/** ACK of Long Range: signal strength of what it acknowledges, or as @ref noise_dbm. */
+	int8_t acked_rssi_dbm;
 };
 
 /** An RSSI or a transmit power that is not known. */
@@ -118,13 +140,16 @@ struct zwave_mac_tx_info {
 
 /** A transmit request (MD-DATA.request). */
 struct zwave_mac_tx {
-	/** Destination NodeID, or @ref ZWAVE_NODE_ID_BROADCAST; ignored for multicast. */
-	uint8_t dst;
+	/**
+	 * Destination NodeID, @ref ZWAVE_NODE_ID_BROADCAST or @ref ZWAVE_NODE_ID_LR_BROADCAST;
+	 * ignored for multicast.
+	 */
+	uint16_t dst;
 	/** Multicast bit mask of @ref ZWAVE_MAC_MCAST_MASK_SIZE bytes, or NULL for singlecast. */
 	const uint8_t *mcast_mask;
 	/**
 	 * Sequence number, given by higher layers (G.9959 clause 8.1.3.3.7): 0x1..0xF, or
-	 * any value in channel configuration 3.
+	 * any value in channel configuration 3 and Long Range.
 	 */
 	uint8_t seq;
 	/** Ask for an ACK; singlecast to a NodeID, 0 and 0xEF of joining nodes included. */
@@ -140,7 +165,7 @@ struct zwave_mac_tx {
 	/** Send with @ref src as source NodeID: a repeater keeps the original source. */
 	bool keep_src;
 	/** Source NodeID used when @ref keep_src is set. */
-	uint8_t src;
+	uint16_t src;
 	/**
 	 * NodeID of the repeater, or the destination, that is to take a routed frame, or 0. Instead
 	 * of asking for an ACK, wait for @ref zwave_mac_silent_ack or an ACK of that node, and
@@ -149,8 +174,8 @@ struct zwave_mac_tx {
 	uint8_t next_hop;
 	/**
 	 * Wake Up Interval of an FL destination to wake with a beam first, @ref ZWAVE_MAC_FL_250MS
-	 * or @ref ZWAVE_MAC_FL_1000MS, or 0. In channel configuration 3 the beam is the same for
-	 * both and ends early if the destination answers.
+	 * or @ref ZWAVE_MAC_FL_1000MS, or 0. In channel configuration 3 and Long Range the beam is
+	 * the same for both and ends early if the destination answers.
 	 */
 	uint16_t wake_up_ms;
 	/** Send as an Explore MPDU: once, without waiting even if @c ack_req is set. */
@@ -164,9 +189,15 @@ struct zwave_mac_tx {
 	 * its own (5006 Figure 4.30).
 	 */
 	uint32_t ack_home_id;
-	/** Channel index; in configuration 3 another is taken if it stays busy. */
+	/**
+	 * Channel index; in configuration 3 another is taken if it stays busy. Ignored in Long
+	 * Range, where the MAC chooses it (5009 clause 6.5.1.4).
+	 */
 	uint8_t channel;
-	/** Data rate to use. */
+	/**
+	 * Data rate to use. Long Range has singlecasts and broadcasts only: neither @c mcast_mask,
+	 * @c explore, @c routed nor @c next_hop.
+	 */
 	enum zwave_radio_rate rate;
 	/** Data payload (MSDU). */
 	const uint8_t *payload;
@@ -204,7 +235,7 @@ struct zwave_mac {
 	zwave_mac_rx_cb_t cb;
 	void *user_data;
 	uint32_t home_id;
-	uint8_t node_id;
+	uint16_t node_id;
 	bool promiscuous;
 	bool ack_any_home;
 	enum zwave_radio_region region;
@@ -216,8 +247,8 @@ struct zwave_mac {
 	struct k_sem ack_sem;
 	atomic_t ack_wanted;
 	bool ack_beam;
-	uint8_t ack_src;
-	uint8_t ack_dst;
+	uint16_t ack_src;
+	uint16_t ack_dst;
 	uint8_t ack_seq;
 	uint32_t ack_home_id[2];
 	uint8_t ack_channel;
@@ -227,6 +258,16 @@ struct zwave_mac {
 	bool asleep;
 	atomic_t awake_until;
 	struct k_work_delayable fl_work;
+	bool lr_fl_broadcast;
+	uint8_t lr_primary;
+	uint16_t lr_peer;
+	int16_t lr_loss_db;
+	int8_t lr_peer_noise_dbm;
+	int16_t lr_peer_seq;
+	bool lr_heard;
+	int8_t lr_noise_sample[ZWAVE_RADIO_MAX_CHANNELS];
+	int16_t lr_noise[ZWAVE_RADIO_MAX_CHANNELS];
+	struct k_work_delayable noise_work;
 	/** @endcond */
 };
 
@@ -276,11 +317,12 @@ int zwave_mac_receive(struct zwave_mac *mac, bool on);
  *
  * @param mac The MAC.
  * @param home_id HomeID.
- * @param node_id NodeID, @ref ZWAVE_NODE_ID_UNINIT up to @ref ZWAVE_NODE_ID_MAX.
+ * @param node_id NodeID, @ref ZWAVE_NODE_ID_UNINIT up to @ref ZWAVE_NODE_ID_MAX, or
+ *		  @ref ZWAVE_NODE_ID_LR_MIN up to @ref ZWAVE_NODE_ID_LR_MAX.
  * @retval 0 Done.
  * @retval -EINVAL Reserved NodeID.
  */
-int zwave_mac_set_address(struct zwave_mac *mac, uint32_t home_id, uint8_t node_id);
+int zwave_mac_set_address(struct zwave_mac *mac, uint32_t home_id, uint16_t node_id);
 
 /**
  * @brief Set macPromiscuousMode (G.9959 Table 8-20): accept every frame.
@@ -314,6 +356,15 @@ void zwave_mac_set_ack_any_home(struct zwave_mac *mac, bool on);
  * @retval -EBUSY Started.
  */
 int zwave_mac_set_fl(struct zwave_mac *mac, uint16_t interval_ms);
+
+/**
+ * @brief Set macLRenableFLBroadcast (5009 Table 6.34): whether a sleeping FL node takes a beam to
+ *	  all nodes in Long Range. Not until set.
+ *
+ * @param mac The MAC.
+ * @param on Whether to.
+ */
+void zwave_mac_set_lr_fl_broadcast(struct zwave_mac *mac, bool on);
 
 /**
  * @brief Let an FL node turn its radio off between beam checks.
@@ -377,7 +428,7 @@ void zwave_mac_silent_ack(struct zwave_mac *mac);
 void zwave_mac_ack(struct zwave_mac *mac, const struct zwave_mac_frame *frame);
 
 /**
- * @brief Encode an MPDU, without FCS, in the format its @c ch3 tells.
+ * @brief Encode an MPDU, without FCS, in the format its @c ch3 or @p rate tells.
  *
  * The Length field counts the FCS the radio appends at @p rate.
  *
@@ -395,7 +446,8 @@ int zwave_mac_encode(const struct zwave_mac_frame *frame, enum zwave_radio_rate 
 /**
  * @brief Decode an MPDU received without FCS.
  *
- * Applies the length checks of G.9959 clause 8.1.5.1.3.1.
+ * Applies the length checks of G.9959 clause 8.1.5.1.3.1. A header extension of Long Range, all
+ * types of which are reserved, is skipped (5009 clause 6.3.5).
  *
  * @param psdu The PSDU without FCS.
  * @param len Its length.
@@ -415,7 +467,7 @@ int zwave_mac_decode(const uint8_t *psdu, uint8_t len, enum zwave_radio_rate rat
  * @param node_id NodeID.
  * @return true if its bit is set.
  */
-bool zwave_mac_mcast_has(const struct zwave_mac_frame *frame, uint8_t node_id);
+bool zwave_mac_mcast_has(const struct zwave_mac_frame *frame, uint16_t node_id);
 
 /** @} */
 

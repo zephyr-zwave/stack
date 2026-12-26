@@ -27,6 +27,12 @@ static inline bool zwave_mac_ch3(const struct zwave_mac *mac)
 	return zwave_mac_region_ch3(mac->region);
 }
 
+/** Whether a frequency plan has Long Range only: channel configuration 3 of 5009 Table 5.3. */
+static inline bool zwave_mac_region_lr(enum zwave_radio_region region)
+{
+	return region == ZWAVE_RADIO_REGION_US_LR || region == ZWAVE_RADIO_REGION_EU_LR;
+}
+
 /**
  * @brief Size of the FCS the radio appends at @p rate (G.9959 clauses 8.1.3.8, 8.1.3.9).
  *
@@ -36,7 +42,7 @@ static inline bool zwave_mac_ch3(const struct zwave_mac *mac)
 uint8_t zwave_mac_fcs_size(enum zwave_radio_rate rate);
 
 /**
- * @brief aMacMaxMSDUSizeX (G.9959 Table 8-18).
+ * @brief aMacMaxMSDUSizeX (G.9959 Table 8-18), or what fits in a frame of Long Range.
  *
  * @param rate Data rate.
  * @param multicast Whether the MPDU is multicast.

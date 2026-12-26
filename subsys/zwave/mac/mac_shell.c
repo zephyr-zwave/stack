@@ -44,6 +44,7 @@ static const char *const rate_names[ZWAVE_RADIO_RATE_COUNT] = {
 	[ZWAVE_RADIO_RATE_R1] = "r1",
 	[ZWAVE_RADIO_RATE_R2] = "r2",
 	[ZWAVE_RADIO_RATE_R3] = "r3",
+	[ZWAVE_RADIO_RATE_LR1] = "lr1",
 };
 
 /** Print an accepted frame on @ref rx_shell. */
@@ -88,13 +89,28 @@ static int cmd_addr(const struct shell *sh, size_t argc, char **argv)
 
 	if (ret == 0) {
 		ret = zwave_mac_set_address(&mac, strtoul(argv[1], NULL, HOME_ID_BASE),
-					    (uint8_t)strtoul(argv[2], NULL, 0));
+					    (uint16_t)strtoul(argv[2], NULL, 0));
 	}
 	if (ret != 0) {
 		shell_error(sh, "failed: %d", ret);
 	}
 
 	return ret;
+}
+
+/** zwave_mac region <name>, with the receiver off */
+static int cmd_region(const struct shell *sh, size_t argc, char **argv)
+{
+	int ret = ensure_mac(sh);
+
+	for (int i = 0; ret == 0 && i < ZWAVE_RADIO_REGION_COUNT; i++) {
+		if (strcasecmp(argv[1], zwave_radio_region_names[i]) == 0) {
+			return zwave_mac_set_region(&mac, i);
+		}
+	}
+	shell_error(sh, "no such region");
+
+	return -EINVAL;
 }
 
 /** zwave_mac promisc on|off */
@@ -130,7 +146,7 @@ static int cmd_send(const struct shell *sh, size_t argc, char **argv)
 {
 	uint8_t payload[ZWAVE_RADIO_MAX_FRAME_SIZE];
 	struct zwave_mac_tx tx = {
-		.dst = (uint8_t)strtoul(argv[1], NULL, 0),
+		.dst = (uint16_t)strtoul(argv[1], NULL, 0),
 		.channel = (uint8_t)strtoul(argv[2], NULL, 0),
 		.seq = next_seq,
 		.payload = payload,
@@ -145,7 +161,7 @@ static int cmd_send(const struct shell *sh, size_t argc, char **argv)
 		}
 	}
 	if (rate < 0) {
-		shell_error(sh, "rate: r1, r2 or r3");
+		shell_error(sh, "rate: r1, r2, r3 or lr1");
 		return -EINVAL;
 	}
 	tx.rate = rate;
@@ -166,10 +182,12 @@ static int cmd_send(const struct shell *sh, size_t argc, char **argv)
 
 SHELL_STATIC_SUBCMD_SET_CREATE(
 	zwave_mac_cmds, SHELL_CMD_ARG(addr, NULL, "Set <homeid hex> <nodeid>", cmd_addr, 3, 0),
+	SHELL_CMD_ARG(region, NULL, "Set the frequency plan, with the receiver off", cmd_region, 2,
+		      0),
 	SHELL_CMD_ARG(promisc, NULL, "Promiscuous on|off", cmd_promisc, 2, 0),
 	SHELL_CMD_ARG(start, NULL, "Receiver on; prints accepted frames", cmd_start, 1, 0),
 	SHELL_CMD_ARG(stop, NULL, "Radio off", cmd_start, 1, 0),
-	SHELL_CMD_ARG(send, NULL, "Send <dst> <channel> <r1|r2|r3> <hex payload> [ack] [lp]",
+	SHELL_CMD_ARG(send, NULL, "Send <dst> <channel> <r1|r2|r3|lr1> <hex payload> [ack] [lp]",
 		      cmd_send, 5, 2),
 	SHELL_SUBCMD_SET_END);
 

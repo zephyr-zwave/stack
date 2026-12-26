@@ -4,7 +4,7 @@
 
 /**
  * @file
- * @brief Z-Wave MPDU encoding and decoding (G.9959 clause 8.1.3).
+ * @brief Z-Wave MPDU encoding and decoding (G.9959 clause 8.1.3, 5009 clause 6.3).
  */
 
 #include <errno.h>
@@ -58,6 +58,40 @@
 /** Channel configuration 3: header type of a routed singlecast MPDU (5006 Table 4.3). */
 #define CH3_HDR_TYPE_ROUTED 0x8
 
+/** Long Range: offset of the high bits of the source NodeID (5009 clause 6.3.1)... */
+#define OFF_LR_SRC      4
+/** ...of its low bits and the high ones of the destination NodeID... */
+#define OFF_LR_SRC_DST  5
+/** ...of the low bits of the latter... */
+#define OFF_LR_DST      6
+/** ...of the frame control byte... */
+#define OFF_LR_FC       8
+/** ...of the sequence number... */
+#define OFF_LR_SEQ      9
+/** ...of the noise floor... */
+#define OFF_LR_NOISE    10
+/** ...of the transmit power... */
+#define OFF_LR_TX_POWER 11
+/** ...and of the Received RSSI of an ACK, or of the control byte of a header extension. */
+#define OFF_LR_EXTRA    12
+/** Bits of the source NodeID in the byte it shares. */
+#define LR_SRC_LOW      GENMASK(7, 4)
+/** Bits of the destination NodeID in it. */
+#define LR_DST_HIGH     GENMASK(3, 0)
+/** Bits in either. */
+#define LR_NIBBLE       4
+
+/** Long Range, frame control: Ack Req. */
+#define LR_FC_ACK_REQ  BIT(7)
+/** Long Range, frame control: Extended. */
+#define LR_FC_EXTENDED BIT(6)
+/** Long Range, frame control: Header type. */
+#define LR_FC_HDR_TYPE GENMASK(2, 0)
+/** Long Range, extension control: Discard unknown. */
+#define LR_EXT_DISCARD BIT(3)
+/** Long Range, extension control: length of what follows. */
+#define LR_EXT_LEN     GENMASK(2, 0)
+
 /** Multicast control: Address offset code (G.9959 Figure 8-14). */
 #define MCAST_CTRL_OFFSET     GENMASK(7, 5)
 /** Multicast control: Number of mask bytes. */
@@ -78,19 +112,100 @@
 #define MAX_MSDU_R3          158
 /** aMacMaxMSDUSizeMultiR3. */
 #define MAX_MSDU_MULTI_R3    129
+/** The largest frame of Long Range less its header and FCS. */
+#define MAX_MSDU_LR1 (ZWAVE_RADIO_MAX_FRAME_SIZE_LR1 - OFF_LR_EXTRA - ZWAVE_RADIO_FCS_SIZE_R3)
 
 uint8_t zwave_mac_fcs_size(enum zwave_radio_rate rate)
 {
-	return rate == ZWAVE_RADIO_RATE_R3 ? ZWAVE_RADIO_FCS_SIZE_R3 : ZWAVE_RADIO_FCS_SIZE_R1_R2;
+	return rate >= ZWAVE_RADIO_RATE_R3 ? ZWAVE_RADIO_FCS_SIZE_R3 : ZWAVE_RADIO_FCS_SIZE_R1_R2;
 }
 
 uint8_t zwave_mac_max_msdu(enum zwave_radio_rate rate, bool multicast)
 {
+	if (rate == ZWAVE_RADIO_RATE_LR1) {
+		return MAX_MSDU_LR1;
+	}
 	if (rate == ZWAVE_RADIO_RATE_R3) {
 		return multicast ? MAX_MSDU_MULTI_R3 : MAX_MSDU_R3;
 	}
 
 	return multicast ? MAX_MSDU_MULTI_R1_R2 : MAX_MSDU_R1_R2;
+}
+
+/** @ref zwave_mac_encode for Long Range. */
+static int encode_lr(const struct zwave_mac_frame *frame, uint8_t *buf, size_t size)
+{
+	const bool ack = frame->header_type == ZWAVE_MAC_HDR_ACK;
+	const size_t mhr = OFF_LR_EXTRA + (ack ? 1 : 0);
+	const size_t len = mhr + frame->payload_len;
+
+	if (frame->payload_len > MAX_MSDU_LR1 || len > size) {
+		return -EMSGSIZE;
+	}
+	sys_put_be32(frame->home_id, &buf[OFF_HOME_ID]);
+	buf[OFF_LR_SRC] = frame->src >> LR_NIBBLE;
+	buf[OFF_LR_SRC_DST] = FIELD_PREP(LR_SRC_LOW, frame->src) |
+			      FIELD_PREP(LR_DST_HIGH, frame->dst >> BITS_PER_BYTE);
+	buf[OFF_LR_DST] = (uint8_t)frame->dst;
+	buf[OFF_LEN] = len + ZWAVE_RADIO_FCS_SIZE_R3;
+	buf[OFF_LR_FC] = (frame->ack_req ? LR_FC_ACK_REQ : 0) |
+			 FIELD_PREP(LR_FC_HDR_TYPE, frame->header_type);
+	buf[OFF_LR_SEQ] = frame->seq;
+	buf[OFF_LR_NOISE] = (uint8_t)frame->noise_dbm;
+	buf[OFF_LR_TX_POWER] = (uint8_t)frame->tx_power_dbm;
+	if (ack) {
+		buf[OFF_LR_EXTRA] = (uint8_t)frame->acked_rssi_dbm;
+	}
+	memcpy(&buf[mhr], frame->payload, frame->payload_len);
+
+	return len;
+}
+
+/** @ref zwave_mac_decode for Long Range. */
+static int decode_lr(const uint8_t *psdu, uint8_t len, struct zwave_mac_frame *frame)
+{
+	size_t mhr = OFF_LR_EXTRA;
+
+	if (len < mhr || len > ZWAVE_RADIO_MAX_FRAME_SIZE_LR1 - ZWAVE_RADIO_FCS_SIZE_R3 ||
+	    psdu[OFF_LEN] != len + ZWAVE_RADIO_FCS_SIZE_R3) {
+		return -EBADMSG;
+	}
+	*frame = (struct zwave_mac_frame){
+		.home_id = sys_get_be32(&psdu[OFF_HOME_ID]),
+		.src = psdu[OFF_LR_SRC] << LR_NIBBLE | FIELD_GET(LR_SRC_LOW, psdu[OFF_LR_SRC_DST]),
+		.dst = FIELD_GET(LR_DST_HIGH, psdu[OFF_LR_SRC_DST]) << BITS_PER_BYTE |
+		       psdu[OFF_LR_DST],
+		.header_type = FIELD_GET(LR_FC_HDR_TYPE, psdu[OFF_LR_FC]),
+		.ack_req = (psdu[OFF_LR_FC] & LR_FC_ACK_REQ) != 0,
+		.seq = psdu[OFF_LR_SEQ],
+		.rate = ZWAVE_RADIO_RATE_LR1,
+		.noise_dbm = (int8_t)psdu[OFF_LR_NOISE],
+		.tx_power_dbm = (int8_t)psdu[OFF_LR_TX_POWER],
+		.acked_rssi_dbm = ZWAVE_MAC_DBM_UNKNOWN,
+	};
+	if (frame->header_type == ZWAVE_MAC_HDR_ACK) {
+		if (len <= OFF_LR_EXTRA) {
+			return -EBADMSG;
+		}
+		frame->acked_rssi_dbm = (int8_t)psdu[OFF_LR_EXTRA];
+		mhr++;
+	} else if (frame->header_type != ZWAVE_MAC_HDR_SINGLECAST) {
+		/* Reserved (5009 Table 6.20). */
+		return -EBADMSG;
+	} else if ((psdu[OFF_LR_FC] & LR_FC_EXTENDED) != 0) {
+		/* Every type is unknown (5009 Table 6.29). */
+		if (len <= OFF_LR_EXTRA || (psdu[OFF_LR_EXTRA] & LR_EXT_DISCARD) != 0) {
+			return -EBADMSG;
+		}
+		mhr += 1 + FIELD_GET(LR_EXT_LEN, psdu[OFF_LR_EXTRA]);
+	}
+	if (len < mhr) {
+		return -EBADMSG;
+	}
+	frame->payload = &psdu[mhr];
+	frame->payload_len = len - mhr;
+
+	return 0;
 }
 
 int zwave_mac_encode(const struct zwave_mac_frame *frame, enum zwave_radio_rate rate, uint8_t *buf,
@@ -102,6 +217,9 @@ int zwave_mac_encode(const struct zwave_mac_frame *frame, enum zwave_radio_rate 
 		     (multicast ? OFF_MCAST_MASK + ZWAVE_MAC_MCAST_MASK_SIZE : MHR_LEN_SINGLECAST);
 	size_t len = mhr + frame->payload_len;
 
+	if (rate == ZWAVE_RADIO_RATE_LR1) {
+		return encode_lr(frame, buf, size);
+	}
 	if (frame->payload_len > zwave_mac_max_msdu(rate, multicast) || len > size) {
 		return -EMSGSIZE;
 	}
@@ -143,6 +261,9 @@ int zwave_mac_decode(const uint8_t *psdu, uint8_t len, enum zwave_radio_rate rat
 	size_t shift = ch3 ? CH3_SEQ_SIZE : 0;
 	size_t mhr = shift + MHR_LEN_SINGLECAST;
 
+	if (rate == ZWAVE_RADIO_RATE_LR1) {
+		return decode_lr(psdu, len, frame);
+	}
 	if (len < mhr || psdu[OFF_LEN] < MIN_LENGTH_FIELD ||
 	    psdu[OFF_LEN] != len + zwave_mac_fcs_size(rate)) {
 		return -EBADMSG;
@@ -207,7 +328,7 @@ int zwave_mac_decode(const uint8_t *psdu, uint8_t len, enum zwave_radio_rate rat
 	return 0;
 }
 
-bool zwave_mac_mcast_has(const struct zwave_mac_frame *frame, uint8_t node_id)
+bool zwave_mac_mcast_has(const struct zwave_mac_frame *frame, uint16_t node_id)
 {
 	/* Dst NodeID = bit address offset + mask byte number * 8 + mask bit number + 1 */
 	int bit = (int)node_id - 1 - frame->mcast_offset;
