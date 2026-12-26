@@ -581,6 +581,39 @@ def network_restore(h):
     assert h.ask(0x85, ABSENT) == bytes([1, 0x00, 0x01, 0, 0, 0, 0])
 
 
+def firmware_update(h):
+    """An image for MCUboot, in chunks. That it gets installed is for a board to show."""
+
+    def update(status, sub, *fields):
+        assert h.ask(0x3E, sub, *fields, OTHER) == bytes([sub, status])
+        h.expect(REQ, 0x3E, OTHER, status, timeout=1000)
+
+    def write(status, offset, data):
+        update(status, 0x01, *offset.to_bytes(4, "big"), *len(data).to_bytes(2, "big"), *data)
+
+    # Not prepared; no such sub command, target; no bootloader
+    write(0x0B, 0, b"\0")
+    update(0x0B, 0x02, 0x01)
+    update(0xFF, 0x03)
+    update(0x0A, 0x02, 0x03)
+    update(0x03, 0x02, 0x02)
+
+    # Not an image
+    update(0x00, 0x00)
+    write(0x00, 0, bytes(100))
+    update(0x05, 0x02, 0x01)
+
+    update(0x00, 0x00)
+    image = (0x96F3B83D).to_bytes(4, "little") + bytes(range(251)) * 5
+    for i in range(0, len(image), 101):
+        write(0x00, i, image[i : i + 101])
+    # A gap, and one that is shorter than it says
+    write(0x01, len(image) + 1, b"\0")
+    update(0x01, 0x01, *len(image).to_bytes(4, "big"), 0, 9, 1)
+    update(0x00, 0x02, 0x01)
+    h.expect(REQ, 0x0A, timeout=1000)
+
+
 def security(h):
     """Network Layer Security: the host encrypts what the network says to a node."""
     add_light(h)

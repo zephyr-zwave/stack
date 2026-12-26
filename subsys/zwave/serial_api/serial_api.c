@@ -30,6 +30,13 @@
 #include <psa/crypto.h>
 #endif
 
+#ifdef CONFIG_ZWAVE_SERIAL_API_FIRMWARE_UPDATE
+#include <bootutil/image.h>
+#include <zephyr/dfu/flash_img.h>
+#include <zephyr/dfu/mcuboot.h>
+#include <zephyr/storage/flash_map.h>
+#endif
+
 #include "link.h"
 
 LOG_MODULE_DECLARE(zwave_serial_api, CONFIG_ZWAVE_SERIAL_API_LOG_LEVEL);
@@ -58,6 +65,7 @@ enum sapi_cmd {
 	CMD_GET_TX_TIMERS = 0x38,
 	CMD_GET_BACKGROUND_RSSI = 0x3B,
 	CMD_SET_LBT_THRESHOLD = 0x3C,
+	CMD_FIRMWARE_UPDATE = 0x3E,
 	CMD_REMOVE_SPECIFIC_NODE = 0x3F,
 	CMD_GET_NODE_PROTOCOL_INFO = 0x41,
 	CMD_SET_DEFAULT = 0x42,
@@ -240,6 +248,31 @@ enum setup_cmd {
 #define ENTRY_SPEED        GENMASK(1, 0)
 /** Most calculated routes to tell. */
 #define ENTRIES_CALCULATED 4
+
+/** Firmware Update: sub commands (5023 clause 4.6.1). */
+enum firmware_cmd {
+	FIRMWARE_PREPARE = 0x00,
+	FIRMWARE_WRITE = 0x01,
+	FIRMWARE_PERFORM = 0x02,
+};
+
+/** Its targets. */
+#define FIRMWARE_TARGET_APPLICATION 0x01
+#define FIRMWARE_TARGET_BOOTLOADER  0x02
+/** Offset and length before the data of a chunk. */
+#define FIRMWARE_CHUNK_HDR          (sizeof(uint32_t) + sizeof(uint16_t))
+
+/** Its statuses. */
+enum firmware_status {
+	FIRMWARE_OK = 0x00,
+	/** The chunk is not the next one, or cannot be stored. */
+	FIRMWARE_TOO_BIG = 0x01,
+	FIRMWARE_NO_BOOTLOADER = 0x03,
+	FIRMWARE_BAD_HEADER = 0x05,
+	FIRMWARE_BAD_TARGET = 0x0A,
+	FIRMWARE_NOT_PREPARED = 0x0B,
+	FIRMWARE_UNSUPPORTED = 0xFF,
+};
 
 /** Network Restore sub commands. */
 enum restore_cmd {
@@ -2152,6 +2185,119 @@ static void network_restore(const uint8_t *p, uint8_t len)
 	}
 }
 
+#ifdef CONFIG_ZWAVE_SERIAL_API_FIRMWARE_UPDATE
+/** The new image. */
+static struct {
+	/** Into MCUboot's upload slot. */
+	struct flash_img_context flash;
+	/** Bytes of it received. */
+	uint32_t len;
+	/** The host announced it. */
+	bool prepared;
+} firmware;
+
+/** Get ready for an image, from its start. */
+static uint8_t firmware_prepare(void)
+{
+	/* Until the running image is confirmed, the slot has the one that MCUboot would go back to.
+	 */
+	firmware.len = 0;
+	firmware.prepared = boot_is_img_confirmed() && flash_img_init(&firmware.flash) == 0;
+
+	return firmware.prepared ? FIRMWARE_OK : FIRMWARE_NOT_PREPARED;
+}
+
+/** Store a chunk: offset, length, data. */
+static uint8_t firmware_write(const uint8_t *p, uint8_t len)
+{
+	const uint32_t offset = len >= FIRMWARE_CHUNK_HDR ? sys_get_be32(p) : UINT32_MAX;
+	const uint16_t n = len >= FIRMWARE_CHUNK_HDR ? sys_get_be16(&p[sizeof(offset)]) : 0;
+
+	if (!firmware.prepared) {
+		return FIRMWARE_NOT_PREPARED;
+	}
+	/* shortcut: one chunk after the other; write them anywhere if a host sends them mixed. */
+	if (offset != firmware.len || n > len - FIRMWARE_CHUNK_HDR ||
+	    flash_img_buffered_write(&firmware.flash, &p[FIRMWARE_CHUNK_HDR], n, false) != 0) {
+		return FIRMWARE_TOO_BIG;
+	}
+	firmware.len += n;
+
+	return FIRMWARE_OK;
+}
+
+/**
+ * @brief Have MCUboot install the image at the next start.
+ *
+ * MCUboot checks its hash and signature then, and keeps the running image if they are bad.
+ * shortcut: an image for another product with the same key passes; give each a key of its own.
+ */
+static uint8_t firmware_perform(uint8_t target)
+{
+	const struct flash_area *fa;
+	uint8_t slot = flash_img_get_upload_slot();
+	uint32_t magic = 0;
+
+	if (target != FIRMWARE_TARGET_APPLICATION) {
+		return target == FIRMWARE_TARGET_BOOTLOADER ? FIRMWARE_NO_BOOTLOADER
+							    : FIRMWARE_BAD_TARGET;
+	}
+	if (!firmware.prepared) {
+		return FIRMWARE_NOT_PREPARED;
+	}
+	firmware.prepared = false;
+	if (flash_img_buffered_write(&firmware.flash, NULL, 0, true) != 0) {
+		return FIRMWARE_TOO_BIG;
+	}
+	if (flash_area_open(slot, &fa) != 0) {
+		return FIRMWARE_BAD_HEADER;
+	}
+	(void)flash_area_read(fa, boot_get_image_start_offset(slot), &magic, sizeof(magic));
+	flash_area_close(fa);
+	if (firmware.len < sizeof(struct image_header) || magic != IMAGE_MAGIC) {
+		return FIRMWARE_BAD_HEADER;
+	}
+
+	return boot_request_upgrade(BOOT_UPGRADE_TEST) == 0 ? FIRMWARE_OK : FIRMWARE_TOO_BIG;
+}
+
+/** Request: sub command, its fields, session. */
+static void firmware_update(const uint8_t *p, uint8_t len)
+{
+	const uint8_t session = p[len - 1];
+	uint8_t status = FIRMWARE_UNSUPPORTED;
+
+	switch (p[0]) {
+	case FIRMWARE_PREPARE:
+		status = firmware_prepare();
+		break;
+	case FIRMWARE_WRITE:
+		status = firmware_write(&p[1], len - 2);
+		break;
+	case FIRMWARE_PERFORM:
+		if (len > 2) {
+			status = firmware_perform(p[1]);
+		}
+		break;
+	default:
+		break;
+	}
+	respond(CMD_FIRMWARE_UPDATE, (const uint8_t[]){p[0], status}, 2);
+	call_back(CMD_FIRMWARE_UPDATE, session, status);
+	if (p[0] == FIRMWARE_PERFORM && status == FIRMWARE_OK) {
+		restart(CALLBACK_DELAY);
+	}
+}
+
+/** Keep a new image that a host gets through to: else MCUboot goes back to the old one. */
+static void firmware_confirm(void)
+{
+	if (!boot_is_img_confirmed() && boot_write_img_confirmed() != 0) {
+		LOG_ERR("cannot confirm the new firmware");
+	}
+}
+#endif
+
 /** Request: NodeID, whether to leave out bad links and nodes that do not repeat. */
 static void get_neighbors(const uint8_t *p, uint8_t len)
 {
@@ -2205,6 +2351,9 @@ static const struct {
 	{CMD_GET_TX_TIMERS, 0, get_tx_timers},
 	{CMD_GET_BACKGROUND_RSSI, 0, get_background_rssi},
 	{CMD_SET_LBT_THRESHOLD, 2, set_lbt_threshold},
+#ifdef CONFIG_ZWAVE_SERIAL_API_FIRMWARE_UPDATE
+	{CMD_FIRMWARE_UPDATE, 2, firmware_update},
+#endif
 	{CMD_REMOVE_SPECIFIC_NODE, 3, remove_specific_node},
 	{CMD_GET_NODE_PROTOCOL_INFO, 1, get_node_protocol_info},
 	{CMD_SET_DEFAULT, 1, set_default},
@@ -2290,6 +2439,9 @@ static void cmd_thread(void *p1, void *p2, void *p3)
 			if (commands[i].id == frame.id && commands[i].run != NULL &&
 			    frame.len >= commands[i].min_len) {
 				known = true;
+#ifdef CONFIG_ZWAVE_SERIAL_API_FIRMWARE_UPDATE
+				firmware_confirm();
+#endif
 				commands[i].run(frame.payload, frame.len);
 			}
 		}

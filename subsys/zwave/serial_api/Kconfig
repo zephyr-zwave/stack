@@ -39,6 +39,16 @@ config ZWAVE_SERIAL_API_AES
 	help
 	  Lets the host use this device's AES-128 for one block at a time.
 
+config ZWAVE_SERIAL_API_FIRMWARE_UPDATE
+	bool "Firmware Update command"
+	default y if BOOTLOADER_MCUBOOT
+	depends on MCUBOOT_IMG_MANAGER
+	depends on IMG_ERASE_PROGRESSIVELY
+	help
+	  Lets the host store a new image, which MCUboot installs. The image
+	  is kept once a command from the host reaches it; MCUboot reverts
+	  one that is reset before.
+
 config ZWAVE_SERIAL_API_WATCHDOG
 	bool "Watchdog commands"
 	default y
