@@ -187,8 +187,7 @@ static k_timeout_t backoff(uint8_t pause_ms)
 /** Set the transmit power to @p damping_db below the normal or low one, if it is another. */
 static void set_power(struct zwave_mac *mac, bool low_power, uint8_t damping_db)
 {
-	int8_t dbm = (low_power ? CONFIG_ZWAVE_MAC_TX_POWER_LOW_DBM
-				: CONFIG_ZWAVE_MAC_TX_POWER_NORMAL_DBM) -
+	int8_t dbm = (low_power ? CONFIG_ZWAVE_MAC_TX_POWER_LOW_DBM : mac->normal_power_dbm) -
 		     damping_db;
 
 	if (dbm != mac->tx_power_dbm && zwave_radio_set_tx_power(mac->radio, dbm) == 0) {
@@ -367,6 +366,8 @@ static void radio_rx(const struct device *dev, const struct zwave_radio_rx_frame
 
 	if (f.header_type == ZWAVE_MAC_HDR_ACK && ack_matches(mac, &f) &&
 	    atomic_cas(&mac->ack_wanted, true, false)) {
+		mac->ack_channel = f.channel;
+		mac->ack_rssi_dbm = f.rssi_dbm;
 		stay_awake(mac);
 		k_sem_give(&mac->ack_sem);
 	}
@@ -540,6 +541,7 @@ int zwave_mac_init(struct zwave_mac *mac, const struct device *radio, zwave_mac_
 		.region = DEFAULT_REGION,
 		/* Unknown until the first transmission sets it. */
 		.tx_power_dbm = INT8_MIN,
+		.normal_power_dbm = CONFIG_ZWAVE_MAC_TX_POWER_NORMAL_DBM,
 	};
 	k_mutex_init(&mac->tx_lock);
 	k_sem_init(&mac->ack_sem, 0, 1);
@@ -560,6 +562,38 @@ int zwave_mac_set_region(struct zwave_mac *mac, enum zwave_radio_region region)
 	if (ret == 0) {
 		mac->region = region;
 	}
+
+	return ret;
+}
+
+void zwave_mac_set_tx_power(struct zwave_mac *mac, int8_t dbm)
+{
+	mac->normal_power_dbm = dbm;
+}
+
+/** Turn the radio off after a frame if @ref zwave_mac_receive asked for it; @c tx_lock held. */
+static int rest(struct zwave_mac *mac)
+{
+	int ret = 0;
+
+	if (mac->rx_off && !mac->asleep) {
+		ret = zwave_radio_stop(mac->radio);
+		mac->asleep = ret == 0;
+	}
+
+	return ret;
+}
+
+int zwave_mac_receive(struct zwave_mac *mac, bool on)
+{
+	int ret = -ENETDOWN;
+
+	k_mutex_lock(&mac->tx_lock, K_FOREVER);
+	if (mac->started) {
+		mac->rx_off = !on;
+		ret = on ? wake(mac) : rest(mac);
+	}
+	k_mutex_unlock(&mac->tx_lock);
 
 	return ret;
 }
@@ -633,6 +667,7 @@ int zwave_mac_stop(struct zwave_mac *mac)
 	k_mutex_lock(&mac->tx_lock, K_FOREVER);
 	mac->started = false;
 	mac->asleep = false;
+	mac->rx_off = false;
 	(void)k_work_cancel_delayable(&mac->fl_work);
 	ret = zwave_radio_stop(mac->radio);
 	k_mutex_unlock(&mac->tx_lock);
@@ -657,6 +692,7 @@ int zwave_mac_stop(struct zwave_mac *mac)
 static int tx_with_cca(struct zwave_mac *mac, const struct zwave_mac_tx *tx, const uint8_t *psdu,
 		       uint8_t len, const struct zwave_radio_beam *beam)
 {
+	uint8_t channel = tx->channel;
 	const int64_t start = k_uptime_get();
 	const int64_t deadline = start + CCA_RETRY_DURATION_MS;
 	uint8_t channels = 1;
@@ -666,9 +702,13 @@ static int tx_with_cca(struct zwave_mac *mac, const struct zwave_mac_tx *tx, con
 		if (psdu != NULL) {
 			ret = -EBUSY;
 			for (uint8_t i = 0; i < channels && ret == -EBUSY; i++) {
-				ret = radio_tx(mac, (tx->channel + i) % ZWAVE_RADIO_MAX_CHANNELS,
-					       tx->rate, psdu, len, tx->low_power, tx->damping_db,
-					       ZWAVE_RADIO_TX_CCA);
+				channel = (tx->channel + i) % ZWAVE_RADIO_MAX_CHANNELS;
+				ret = radio_tx(mac, channel, tx->rate, psdu, len, tx->low_power,
+					       tx->damping_db, ZWAVE_RADIO_TX_CCA);
+			}
+			if (tx->info != NULL) {
+				tx->info->channel = channel;
+				tx->info->power_dbm = mac->tx_power_dbm;
 			}
 		} else {
 			set_power(mac, tx->low_power, tx->damping_db);
@@ -780,6 +820,7 @@ int zwave_mac_send(struct zwave_mac *mac, const struct zwave_mac_tx *tx)
 	}
 
 	k_mutex_lock(&mac->tx_lock, K_FOREVER);
+	mac->ack_rssi_dbm = ZWAVE_MAC_DBM_UNKNOWN;
 	ret = mac->started ? wake(mac) : -ENETDOWN;
 	if (ret != 0) {
 		goto out;
@@ -822,6 +863,11 @@ int zwave_mac_send(struct zwave_mac *mac, const struct zwave_mac_tx *tx)
 	atomic_set(&mac->ack_wanted, false);
 	stay_awake(mac);
 out:
+	if (tx->info != NULL) {
+		tx->info->ack_channel = mac->ack_channel;
+		tx->info->ack_rssi_dbm = ret == 0 ? mac->ack_rssi_dbm : ZWAVE_MAC_DBM_UNKNOWN;
+	}
+	(void)rest(mac);
 	k_mutex_unlock(&mac->tx_lock);
 
 	return ret;

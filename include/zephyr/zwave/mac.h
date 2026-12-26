@@ -101,6 +101,21 @@ struct zwave_mac_frame {
 	int8_t rssi_dbm;
 };
 
+/** An RSSI or a transmit power that is not known. */
+#define ZWAVE_MAC_DBM_UNKNOWN 127
+
+/** What became of a frame that was sent. */
+struct zwave_mac_tx_info {
+	/** Channel it went out on last. */
+	uint8_t channel;
+	/** Transmit power, in dBm. */
+	int8_t power_dbm;
+	/** Channel the ACK came on. */
+	uint8_t ack_channel;
+	/** Signal strength of the ACK, in dBm, or @ref ZWAVE_MAC_DBM_UNKNOWN if none came. */
+	int8_t ack_rssi_dbm;
+};
+
 /** A transmit request (MD-DATA.request). */
 struct zwave_mac_tx {
 	/** Destination NodeID, or @ref ZWAVE_NODE_ID_BROADCAST; ignored for multicast. */
@@ -157,6 +172,8 @@ struct zwave_mac_tx {
 	const uint8_t *payload;
 	/** Length of @ref payload. */
 	uint8_t payload_len;
+	/** Filled in once it was sent, or NULL. */
+	struct zwave_mac_tx_info *info;
 };
 
 /** Wake Up Interval of a 250 ms frequently listening (FL) node. */
@@ -193,6 +210,8 @@ struct zwave_mac {
 	enum zwave_radio_region region;
 	bool started;
 	int8_t tx_power_dbm;
+	int8_t normal_power_dbm;
+	bool rx_off;
 	struct k_mutex tx_lock;
 	struct k_sem ack_sem;
 	atomic_t ack_wanted;
@@ -201,6 +220,8 @@ struct zwave_mac {
 	uint8_t ack_dst;
 	uint8_t ack_seq;
 	uint32_t ack_home_id[2];
+	uint8_t ack_channel;
+	int8_t ack_rssi_dbm;
 	uint16_t fl_interval_ms;
 	bool sleep_allowed;
 	bool asleep;
@@ -231,6 +252,24 @@ int zwave_mac_init(struct zwave_mac *mac, const struct device *radio, zwave_mac_
  * @retval -EBUSY Started.
  */
 int zwave_mac_set_region(struct zwave_mac *mac, enum zwave_radio_region region);
+
+/**
+ * @brief Set another usual transmit power than CONFIG_ZWAVE_MAC_TX_POWER_NORMAL_DBM.
+ *
+ * @param mac The MAC.
+ * @param dbm The power, in dBm.
+ */
+void zwave_mac_set_tx_power(struct zwave_mac *mac, int8_t dbm);
+
+/**
+ * @brief Turn the receiver of an always listening node off when it does not send, or on again
+ *	  (macRxOnWhenIdle, G.9959 Table 8-20).
+ *
+ * @param mac The MAC; started.
+ * @param on Whether to receive.
+ * @return 0, -ENETDOWN if the MAC is stopped, or the error of the radio.
+ */
+int zwave_mac_receive(struct zwave_mac *mac, bool on);
 
 /**
  * @brief Set macHomeID and macNodeID (G.9959 Table 8-20).

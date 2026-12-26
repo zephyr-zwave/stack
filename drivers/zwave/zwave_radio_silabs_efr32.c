@@ -37,6 +37,9 @@ LOG_MODULE_REGISTER(zwave_radio_efr32, CONFIG_ZWAVE_RADIO_LOG_LEVEL);
 /** RAIL power unit: deci-dBm per dBm. */
 #define DDBM_PER_DBM 10
 
+/** RAIL RSSI unit: a quarter of a dBm. */
+#define RSSI_PER_DBM 4
+
 /**
  * Words of RAIL's RX channel hopping buffer. Measured: RAIL needs 1050 for the 3 channels of
  * the EU plan, and writes the size it needs into buffer_words when given less.
@@ -141,6 +144,10 @@ struct efr32_data {
 	/** Time each channel may still be used for, in µs, as of @ref airtime_at; may be below 0.
 	 */
 	int32_t airtime_us[ZWAVE_RADIO_MAX_CHANNELS];
+	/** Time spent transmitting on each channel, in µs. */
+	uint64_t tx_us[ZWAVE_RADIO_MAX_CHANNELS];
+	/** CCA threshold of each channel, in dBm. */
+	int8_t cca_dbm[ZWAVE_RADIO_MAX_CHANNELS];
 	/** When @ref airtime_us was last topped up, in ms of uptime. */
 	int64_t airtime_at;
 	/** A beam check is running. */
@@ -471,12 +478,12 @@ static int efr32_stop(const struct device *dev)
 	return 0;
 }
 
-/** The CCA of G.9959 clause 7.1.2.5.4. Its threshold also meets the rules of JP and KR. */
-static sl_rail_lbt_config_t cca(const struct efr32_data *data)
+/** The CCA of G.9959 clause 7.1.2.5.4. Its default threshold also meets the rules of JP and KR. */
+static sl_rail_lbt_config_t cca(const struct efr32_data *data, uint8_t channel)
 {
 	return (sl_rail_lbt_config_t){
 		.lbt_tries = 1,
-		.lbt_threshold_dbm = ZWAVE_RADIO_CCA_THRESHOLD_DBM,
+		.lbt_threshold_dbm = data->cca_dbm[channel],
 		.lbt_duration_us = zwave_radio_region_access(data->region)->listen_us,
 	};
 }
@@ -524,10 +531,12 @@ static int efr32_access(struct efr32_data *data, uint8_t channel, bool wait)
 static void efr32_sent(struct efr32_data *data, uint8_t channel, sl_rail_time_t start, bool answer)
 {
 	const struct zwave_radio_access *access = zwave_radio_region_access(data->region);
+	const uint32_t us = sl_rail_get_time(data->handle) - start;
 
 	data->pause_end = sys_timepoint_calc(K_MSEC(access->pause_ms));
+	data->tx_us[channel] += us;
 	if (access->airtime_s != 0 && !answer) {
-		data->airtime_us[channel] -= (int32_t)(sl_rail_get_time(data->handle) - start);
+		data->airtime_us[channel] -= (int32_t)us;
 	}
 }
 
@@ -605,7 +614,7 @@ static int efr32_tx(const struct device *dev, uint8_t channel, enum zwave_radio_
 	}
 	start = sl_rail_get_time(data->handle);
 	if (!answer) {
-		lbt = cca(data);
+		lbt = cca(data, channel);
 		status = sl_rail_start_cca_lbt_tx(data->handle, rail_channel,
 						  SL_RAIL_TX_OPTIONS_DEFAULT, &lbt, NULL);
 	} else {
@@ -678,6 +687,9 @@ static int efr32_tx_beam(const struct device *dev, uint8_t channel,
 	for (uint8_t ch = 0; ch < ZWAVE_RADIO_MAX_CHANNELS && rail_channel == NO_RAIL_CHANNEL;
 	     ch++) {
 		rail_channel = data->rail_channel[ch][ZWAVE_RADIO_RATE_R2];
+		if (rail_channel != NO_RAIL_CHANNEL) {
+			channel = ch;
+		}
 	}
 	if (rail_channel == NO_RAIL_CHANNEL && channel < ZWAVE_RADIO_MAX_CHANNELS) {
 		/* Channel configuration 3 (G.9959 clause 8.1.3.14). */
@@ -695,7 +707,6 @@ static int efr32_tx_beam(const struct device *dev, uint8_t channel,
 		goto out;
 	}
 	repeat.iterations = count - 1;
-	/* No plan with rules has the one channel for beams, so there it is a valid one. */
 	ret = efr32_access(data, channel, true);
 	if (ret == 0 && !data->started) {
 		ret = -ENETDOWN;
@@ -703,7 +714,7 @@ static int efr32_tx_beam(const struct device *dev, uint8_t channel,
 	if (ret != 0) {
 		goto out;
 	}
-	lbt = cca(data);
+	lbt = cca(data, channel);
 
 	/*
 	 * RAIL takes the length of a frame from its 8th byte, which a beam frame lacks. The
@@ -819,6 +830,66 @@ out:
 }
 #endif
 
+/** @copydoc zwave_radio_get_rssi */
+static int efr32_get_rssi(const struct device *dev, uint8_t channel, int8_t *dbm)
+{
+	struct efr32_data *data = dev->data;
+	uint8_t rail_channel = NO_RAIL_CHANNEL;
+	int16_t rssi;
+	int ret = 0;
+
+	k_mutex_lock(&data->lock, K_FOREVER);
+	/* RAIL cannot tell at R1, which shares its channel with R2 in all plans. */
+	for (int r = ZWAVE_RADIO_RATE_COUNT - 1;
+	     channel < ZWAVE_RADIO_MAX_CHANNELS && r >= 0 && rail_channel == NO_RAIL_CHANNEL; r--) {
+		rail_channel = data->rail_channel[channel][r];
+	}
+	if (!data->started) {
+		ret = -ENETDOWN;
+	} else if (rail_channel == NO_RAIL_CHANNEL) {
+		ret = -EINVAL;
+	} else {
+		rssi = sl_rail_get_channel_hopping_rssi(data->handle, rail_channel);
+		if (rssi == SL_RAIL_RSSI_INVALID) {
+			ret = -EAGAIN;
+		} else {
+			*dbm = CLAMP(rssi / RSSI_PER_DBM, INT8_MIN, INT8_MAX);
+		}
+	}
+	k_mutex_unlock(&data->lock);
+
+	return ret;
+}
+
+/** @copydoc zwave_radio_set_cca_threshold */
+static int efr32_set_cca_threshold(const struct device *dev, uint8_t channel, int8_t dbm)
+{
+	struct efr32_data *data = dev->data;
+
+	if (channel >= ZWAVE_RADIO_MAX_CHANNELS) {
+		return -EINVAL;
+	}
+	data->cca_dbm[channel] = dbm;
+
+	return 0;
+}
+
+/** @copydoc zwave_radio_tx_time */
+static void efr32_tx_time(const struct device *dev, uint32_t *ms)
+{
+	struct efr32_data *data = dev->data;
+
+	k_mutex_lock(&data->lock, K_FOREVER);
+	for (int i = 0; i < ZWAVE_RADIO_MAX_CHANNELS; i++) {
+		if (ms != NULL) {
+			ms[i] = data->tx_us[i] / USEC_PER_MSEC;
+		} else {
+			data->tx_us[i] = 0;
+		}
+	}
+	k_mutex_unlock(&data->lock);
+}
+
 /** Driver API of the EFR32 radio. */
 static DEVICE_API(zwave_radio, efr32_api) = {
 	.set_region = efr32_set_region,
@@ -828,6 +899,9 @@ static DEVICE_API(zwave_radio, efr32_api) = {
 	.tx = efr32_tx,
 	.receive_beam = efr32_receive_beam,
 	.tx_beam = efr32_tx_beam,
+	.get_rssi = efr32_get_rssi,
+	.set_cca_threshold = efr32_set_cca_threshold,
+	.tx_time = efr32_tx_time,
 #ifdef CONFIG_ZWAVE_RADIO_TEST
 	.tx_stream = efr32_tx_stream,
 	.tx_raw = efr32_tx_raw,
@@ -873,6 +947,7 @@ static int efr32_init(const struct device *dev)
 	data->dev = dev;
 	/* All the time on the air of a node that was silent for an hour. */
 	data->airtime_at = -HOUR_MS;
+	memset(data->cca_dbm, ZWAVE_RADIO_CCA_THRESHOLD_DBM, sizeof(data->cca_dbm));
 	k_mutex_init(&data->lock);
 	k_sem_init(&data->tx_sem, 0, 1);
 	k_sem_init(&data->beam_sem, 0, 1);

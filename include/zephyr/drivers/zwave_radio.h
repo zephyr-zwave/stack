@@ -87,7 +87,7 @@ enum zwave_radio_region {
 /** FCS size at R3: a 16-bit CRC. */
 #define ZWAVE_RADIO_FCS_SIZE_R3 2
 
-/** Clear channel assessment threshold, in dBm (G.9959 clause 7.1.2.5.4). */
+/** Clear channel assessment threshold until another is set, in dBm (G.9959 clause 7.1.2.5.4). */
 #define ZWAVE_RADIO_CCA_THRESHOLD_DBM (-80)
 
 /** @ref zwave_radio_tx flag: transmit only if a CCA finds the channel clear. */
@@ -175,6 +175,9 @@ __subsystem struct zwave_radio_driver_api {
 	int (*tx_beam)(const struct device *dev, uint8_t channel,
 		       const struct zwave_radio_beam *beam, uint32_t duration_ms);
 	/* Optional */
+	int (*get_rssi)(const struct device *dev, uint8_t channel, int8_t *dbm);
+	int (*set_cca_threshold)(const struct device *dev, uint8_t channel, int8_t dbm);
+	void (*tx_time)(const struct device *dev, uint32_t *ms);
 	int (*tx_stream)(const struct device *dev, uint8_t channel, enum zwave_radio_rate rate,
 			 enum zwave_radio_stream stream);
 	int (*tx_raw)(const struct device *dev, uint8_t channel, enum zwave_radio_rate rate,
@@ -324,6 +327,68 @@ static inline int zwave_radio_tx_beam(const struct device *dev, uint8_t channel,
 				      const struct zwave_radio_beam *beam, uint32_t duration_ms)
 {
 	return DEVICE_API_GET(zwave_radio, dev)->tx_beam(dev, channel, beam, duration_ms);
+}
+
+/**
+ * @brief Measure the signal strength on a channel now, with or without a frame on it.
+ *
+ * @param dev The radio.
+ * @param channel Channel index, 0 for F1.
+ * @param dbm Set to the signal strength.
+ * @retval 0 Done.
+ * @retval -EINVAL The plan has no such channel.
+ * @retval -ENETDOWN The radio is stopped.
+ * @retval -EAGAIN There is no measurement yet.
+ * @retval -ENOSYS The driver does not have it.
+ */
+static inline int zwave_radio_get_rssi(const struct device *dev, uint8_t channel, int8_t *dbm)
+{
+	if (DEVICE_API_GET(zwave_radio, dev)->get_rssi == NULL) {
+		return -ENOSYS;
+	}
+
+	return DEVICE_API_GET(zwave_radio, dev)->get_rssi(dev, channel, dbm);
+}
+
+/**
+ * @brief Set the signal strength from which on a channel is busy, in every plan, until a reset.
+ *
+ * Another than @ref ZWAVE_RADIO_CCA_THRESHOLD_DBM may break the rules of JP and KR.
+ *
+ * @param dev The radio.
+ * @param channel Channel index, 0 for F1.
+ * @param dbm The threshold.
+ * @retval 0 Done.
+ * @retval -EINVAL No such channel.
+ * @retval -ENOSYS The driver does not have it.
+ */
+static inline int zwave_radio_set_cca_threshold(const struct device *dev, uint8_t channel,
+						int8_t dbm)
+{
+	if (DEVICE_API_GET(zwave_radio, dev)->set_cca_threshold == NULL) {
+		return -ENOSYS;
+	}
+
+	return DEVICE_API_GET(zwave_radio, dev)->set_cca_threshold(dev, channel, dbm);
+}
+
+/**
+ * @brief Read or clear how long the radio has transmitted.
+ *
+ * @param dev The radio.
+ * @param ms Set to the time on each of @ref ZWAVE_RADIO_MAX_CHANNELS channels, in ms, or NULL to
+ *	     start again from 0.
+ * @retval 0 Done.
+ * @retval -ENOSYS The driver does not have it.
+ */
+static inline int zwave_radio_tx_time(const struct device *dev, uint32_t *ms)
+{
+	if (DEVICE_API_GET(zwave_radio, dev)->tx_time == NULL) {
+		return -ENOSYS;
+	}
+	DEVICE_API_GET(zwave_radio, dev)->tx_time(dev, ms);
+
+	return 0;
 }
 
 /**
