@@ -11,5 +11,11 @@ The UART is the one chosen as ``zephyr,zwave-serial-api``, at 115200 baud. On th
 board it is the only one to the host, so the sample has no console there. The network is kept in
 the storage partition. Building with ``-DEXTRA_CONF_FILE=debug.conf`` adds logging, over RTT.
 
+Built with ``--sysbuild`` it comes with MCUboot, and the host can update the firmware (command 0x3E):
+it sends ``zephyr.signed.bin`` in chunks, MCUboot installs it, and the new firmware is kept once the
+host gets through to it. ``sysbuild.conf`` chooses MCUboot's public example key: a product needs its own.
+
+The host chooses the RF region and the transmit power, which are kept, and used after a Soft Reset.
+
 In simulation (``efr32zg23_bsim``) the UART is a pseudoterminal, whose name the sample prints
 when it starts. ``tests/bsim/zwave/serial_api`` shows how to run zwave-js on simulated time.
