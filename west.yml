@@ -47,31 +47,31 @@ manifest:
         - babblesim
     - name: ext_SubG_device_script
       remote: yagoor
-      revision: c795f070159f54d1088b58e4466e9c898e584227
+      revision: 734356c5c1cd66415cdab5862752cf30fbd30d58
       path: tools/bsim/components/ext_SubG_device_script
       groups:
         - babblesim
     - name: ext_SubG_libPhyComv1
       remote: yagoor
-      revision: 1009f2cf0bf9b463c884e211886c8db7b1ae4156
+      revision: b18c61ff05388abde1c2ad9e868823ef2356114a
       path: tools/bsim/components/ext_SubG_libPhyComv1
       groups:
         - babblesim
     - name: ext_SubG_modem_ZWave_simple
       remote: yagoor
-      revision: 23d805b503204c18f8c444d0c5c8b59b13a3265e
+      revision: 26d99a99a46fa35f11c19c81c91ec2d82207cc32
       path: tools/bsim/components/ext_SubG_modem_ZWave_simple
       groups:
         - babblesim
     - name: ext_SubG_phy_v1
       remote: yagoor
-      revision: 04bf60263a3d62174625ac5d4334cd5cbfeffd25
+      revision: 06ce01041278201292a1700e2e522a37f0fc1850
       path: tools/bsim/components/ext_SubG_phy_v1
       groups:
         - babblesim
     - name: ext_rail_hw_models
       remote: yagoor
-      revision: 8c03e9f29834ccbadb2198aee5faa0b2c9929ea2
+      revision: d99ae90e1d910bde8854107c66540dc5c8e78834
       path: modules/bsim_hw_models/rail_hw_models
       groups:
         - babblesim

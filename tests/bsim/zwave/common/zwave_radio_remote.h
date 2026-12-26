@@ -42,4 +42,12 @@ void zwave_radio_remote_set_busy(const struct device *dev, uint8_t channels);
  */
 void zwave_radio_remote_set_deaf(const struct device *dev, uint8_t rates);
 
+/**
+ * @brief Set the noise a remote radio measures on its channels.
+ *
+ * @param dev A remote radio.
+ * @param dbm The noise, in dBm; 0 for a radio that cannot measure it.
+ */
+void zwave_radio_remote_set_noise(const struct device *dev, int8_t dbm);
+
 #endif /* ZWAVE_TESTS_BSIM_ZWAVE_RADIO_REMOTE_H_ */

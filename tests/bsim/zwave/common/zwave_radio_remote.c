@@ -63,6 +63,8 @@ struct remote_data {
 	uint8_t busy;
 	/** Data rates it cannot hear, as a bit mask. */
 	uint8_t deaf;
+	/** Noise it measures, in dBm, or 0 if it cannot. */
+	int8_t noise_dbm;
 };
 
 static struct remote_data remotes[REMOTE_COUNT];
@@ -230,7 +232,7 @@ static int remote_tx(const struct device *dev, uint8_t channel, enum zwave_radio
 }
 
 /** @copydoc zwave_radio_receive_beam */
-static int remote_receive_beam(const struct device *dev, uint8_t node_id,
+static int remote_receive_beam(const struct device *dev, uint16_t node_id,
 			       struct zwave_radio_beam *beam)
 {
 	struct remote_data *data = dev->data;
@@ -269,6 +271,25 @@ static int remote_tx_beam(const struct device *dev, uint8_t channel,
 	return ret;
 }
 
+/** @copydoc zwave_radio_get_rssi */
+static int remote_get_rssi(const struct device *dev, uint8_t channel, int8_t *dbm)
+{
+	const struct remote_data *data = dev->data;
+
+	ARG_UNUSED(channel);
+
+	*dbm = data->noise_dbm;
+
+	return data->noise_dbm == 0 ? -EAGAIN : 0;
+}
+
+void zwave_radio_remote_set_noise(const struct device *dev, int8_t dbm)
+{
+	struct remote_data *data = dev->data;
+
+	data->noise_dbm = dbm;
+}
+
 void zwave_radio_remote_set_busy(const struct device *dev, uint8_t channels)
 {
 	struct remote_data *data = dev->data;
@@ -302,6 +323,7 @@ static DEVICE_API(zwave_radio, remote_api) = {
 	.tx = remote_tx,
 	.receive_beam = remote_receive_beam,
 	.tx_beam = remote_tx_beam,
+	.get_rssi = remote_get_rssi,
 };
 
 /** Set up one radio, and with the last one the links to all; does nothing in a bridge. */

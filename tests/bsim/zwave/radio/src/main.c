@@ -31,10 +31,19 @@ static const struct device *const b = DEVICE_DT_GET(DT_NODELABEL(radio_b));
 #define MIN_PSDU 8
 
 /** Longest PSDU without FCS at R3. */
-#define MAX_PSDU_R3 (ZWAVE_RADIO_MAX_FRAME_SIZE - ZWAVE_RADIO_FCS_SIZE_R3)
+#define MAX_PSDU_R3 (ZWAVE_RADIO_MAX_FRAME_SIZE_R3 - ZWAVE_RADIO_FCS_SIZE_R3)
 
 /** Longest PSDU without FCS at R1 and R2. */
 #define MAX_PSDU_R1_R2 (ZWAVE_RADIO_MAX_FRAME_SIZE_R1_R2 - ZWAVE_RADIO_FCS_SIZE_R1_R2)
+
+/** Longest PSDU without FCS in Long Range. */
+#define MAX_PSDU_LR1 (ZWAVE_RADIO_MAX_FRAME_SIZE_LR1 - ZWAVE_RADIO_FCS_SIZE_R3)
+
+/** Channel of Long Range in the plans that have two classic ones too. */
+#define LR_CH 2
+
+/** A NodeID of Long Range. */
+#define LR_NODE 0x123
 
 /** aPhyTurnaroundTimeRXTX, in µs (G.9959 Table 7-27). */
 #define TURNAROUND_US 1000
@@ -187,30 +196,37 @@ static void answer_cb(const struct device *dev, const struct zwave_radio_rx_fram
 ZTEST(zwave_radio, test_turnaround)
 {
 	static const struct {
+		enum zwave_radio_region region;
 		uint8_t channel;
 		enum zwave_radio_rate rate;
 		/** Preamble (G.9959 Table 7-10), start of frame, PSDU and FCS, in bytes. */
 		uint32_t bytes;
 		uint32_t bit_rate;
 	} cases[] = {
-		{EU_CH_R3, ZWAVE_RADIO_RATE_R3, 40 + 1 + MIN_PSDU + ZWAVE_RADIO_FCS_SIZE_R3,
-		 KHZ(100)},
-		{EU_CH_R1_R2, ZWAVE_RADIO_RATE_R2, 10 + 1 + MIN_PSDU + ZWAVE_RADIO_FCS_SIZE_R1_R2,
-		 KHZ(40)},
-		{EU_CH_R1_R2, ZWAVE_RADIO_RATE_R1, 10 + 1 + MIN_PSDU + ZWAVE_RADIO_FCS_SIZE_R1_R2,
-		 9600},
+		{ZWAVE_RADIO_REGION_EU, EU_CH_R3, ZWAVE_RADIO_RATE_R3,
+		 40 + 1 + MIN_PSDU + ZWAVE_RADIO_FCS_SIZE_R3, KHZ(100)},
+		{ZWAVE_RADIO_REGION_EU, EU_CH_R1_R2, ZWAVE_RADIO_RATE_R2,
+		 10 + 1 + MIN_PSDU + ZWAVE_RADIO_FCS_SIZE_R1_R2, KHZ(40)},
+		{ZWAVE_RADIO_REGION_EU, EU_CH_R1_R2, ZWAVE_RADIO_RATE_R1,
+		 10 + 1 + MIN_PSDU + ZWAVE_RADIO_FCS_SIZE_R1_R2, 9600},
+		{ZWAVE_RADIO_REGION_US_LR, 0, ZWAVE_RADIO_RATE_LR1,
+		 40 + 1 + MIN_PSDU + ZWAVE_RADIO_FCS_SIZE_R3, KHZ(100)},
 	};
 	static const uint8_t psdu[MIN_PSDU] = {0x01};
 
-	zassert_ok(zwave_radio_start(a, answer_cb, NULL));
-	zassert_ok(zwave_radio_start(b, NULL, NULL));
 	ARRAY_FOR_EACH_PTR(cases, c) {
 		uint32_t air_us = c->bytes * BITS_PER_BYTE * USEC_PER_SEC / c->bit_rate;
 
+		zassert_ok(zwave_radio_set_region(a, c->region));
+		zassert_ok(zwave_radio_set_region(b, c->region));
+		zassert_ok(zwave_radio_start(a, answer_cb, NULL));
+		zassert_ok(zwave_radio_start(b, NULL, NULL));
 		zassert_ok(zwave_radio_tx(b, c->channel, c->rate, psdu, sizeof(psdu), 0));
 		zassert_ok(k_sem_take(&rx_sem, RX_WAIT));
 		TC_PRINT("R%d: %u us after the frame\n", c->rate + 1, answer_us - air_us);
 		zassert_within(answer_us, air_us + TURNAROUND_US, TURNAROUND_SLACK_US);
+		zassert_ok(zwave_radio_stop(a));
+		zassert_ok(zwave_radio_stop(b));
 	}
 }
 
@@ -390,6 +406,88 @@ ZTEST(zwave_radio, test_airtime)
 			      AIRTIME_MS / 2 / SEC_PER_HOUR * AIRTIME_WAIT_MS / MSEC_PER_SEC +
 				      2 * LONG_FRAME_MS),
 		     "%lld ms", ms);
+}
+
+/** Long Range: the channels of 5009 Table 5.1 and 5005 clause 4, and the length of a frame. */
+ZTEST(zwave_radio, test_lr_plan)
+{
+	static const struct {
+		enum zwave_radio_region region;
+		uint8_t channel;
+		uint32_t freq_hz;
+	} cases[] = {
+		{ZWAVE_RADIO_REGION_US_LR_A, LR_CH, MHZ(912)},
+		{ZWAVE_RADIO_REGION_US_LR_B, LR_CH, MHZ(920)},
+		{ZWAVE_RADIO_REGION_US_LR, 0, MHZ(912)},
+		{ZWAVE_RADIO_REGION_US_LR, 1, MHZ(920)},
+		{ZWAVE_RADIO_REGION_EU_LR_A, LR_CH, MHZ(864)},
+		{ZWAVE_RADIO_REGION_EU_LR_B, LR_CH, MHZ(866)},
+		{ZWAVE_RADIO_REGION_EU_LR, 0, MHZ(864)},
+		{ZWAVE_RADIO_REGION_EU_LR, 1, MHZ(866)},
+	};
+	static uint8_t psdu[ZWAVE_RADIO_MAX_FRAME_SIZE_LR1];
+
+	ARRAY_FOR_EACH_PTR(cases, c) {
+		const struct zwave_radio_channel *plan =
+			zwave_radio_region_channel(c->region, c->channel);
+
+		zassert_equal(plan->freq_hz, c->freq_hz);
+		zassert_equal(plan->rates, BIT(ZWAVE_RADIO_RATE_LR1));
+	}
+	zassert_ok(zwave_radio_set_region(a, ZWAVE_RADIO_REGION_US_LR_A));
+	zassert_ok(zwave_radio_set_region(b, ZWAVE_RADIO_REGION_US_LR));
+	zassert_ok(zwave_radio_start(a, rx_cb, NULL));
+	zassert_ok(zwave_radio_start(b, rx_cb, NULL));
+	zassert_equal(zwave_radio_tx(a, 0, ZWAVE_RADIO_RATE_LR1, psdu, sizeof(psdu), 0), -EINVAL);
+	zassert_equal(zwave_radio_tx(a, LR_CH, ZWAVE_RADIO_RATE_LR1, psdu, MAX_PSDU_LR1 + 1, 0),
+		      -EINVAL);
+	zassert_ok(zwave_radio_tx(a, LR_CH, ZWAVE_RADIO_RATE_LR1, psdu, MAX_PSDU_LR1, 0));
+	zassert_ok(k_sem_take(&rx_sem, RX_WAIT));
+	zassert_equal(last.len, MAX_PSDU_LR1);
+	zassert_equal(last.channel, 0);
+}
+
+/** The beam @ref lr_beam_fn sends. */
+static const struct zwave_radio_beam lr_beam = {
+	.node_id = LR_NODE, .home_id_hash = 0x55, .tx_power = 9};
+/** Its channel. */
+static uint8_t lr_beam_channel;
+
+/** A beam of Long Range from B. */
+static void lr_beam_fn(struct k_work *work)
+{
+	ARG_UNUSED(work);
+
+	zassert_ok(zwave_radio_tx_beam(b, lr_beam_channel, &lr_beam, LONG_TX_MS));
+}
+
+/** Runs @ref lr_beam_fn. */
+static K_WORK_DEFINE(lr_beam_work, lr_beam_fn);
+
+/** Long Range: a beam is found on either channel, with all its fields (5009 clause 6.3.6). */
+ZTEST(zwave_radio, test_lr_beam)
+{
+	zassert_ok(zwave_radio_set_region(a, ZWAVE_RADIO_REGION_US_LR));
+	zassert_ok(zwave_radio_set_region(b, ZWAVE_RADIO_REGION_US_LR));
+	zassert_ok(zwave_radio_start(b, rx_cb, NULL));
+	/* A radio checks for beams once it was on, as that of a node was. */
+	zassert_ok(zwave_radio_start(a, rx_cb, NULL));
+	zassert_ok(zwave_radio_stop(a));
+	for (lr_beam_channel = 0; lr_beam_channel < 2; lr_beam_channel++) {
+		struct zwave_radio_beam beam;
+		struct k_work_sync sync;
+
+		zassert_equal(zwave_radio_receive_beam(a, LR_NODE, &beam), -ENOMSG);
+		k_work_submit(&lr_beam_work);
+		k_msleep(LONG_TX_MS / 4);
+		zassert_equal(zwave_radio_receive_beam(a, LR_NODE + 1, &beam), -ENOMSG);
+		zassert_ok(zwave_radio_receive_beam(a, LR_NODE, &beam));
+		zassert_equal(beam.node_id, lr_beam.node_id);
+		zassert_equal(beam.home_id_hash, lr_beam.home_id_hash);
+		zassert_equal(beam.tx_power, lr_beam.tx_power);
+		zassert_equal(beam.channel, lr_beam_channel);
+		k_work_flush(&lr_beam_work, &sync);
+	}
 }
 
 ZTEST_SUITE(zwave_radio, NULL, NULL, before, NULL, NULL);

@@ -24,20 +24,12 @@ static const struct device *const radio = DEVICE_DT_GET(DT_CHOSEN(zephyr_zwave_r
 /** Shell that turned the receiver on; received frames are printed there. */
 static const struct shell *rx_shell;
 
-/** Names of @ref zwave_radio_region values, as typed. */
-static const char *const region_names[ZWAVE_RADIO_REGION_COUNT] = {
-	[ZWAVE_RADIO_REGION_ANZ] = "anz", [ZWAVE_RADIO_REGION_CN] = "cn",
-	[ZWAVE_RADIO_REGION_EU] = "eu",   [ZWAVE_RADIO_REGION_HK] = "hk",
-	[ZWAVE_RADIO_REGION_IL] = "il",   [ZWAVE_RADIO_REGION_IN] = "in",
-	[ZWAVE_RADIO_REGION_JP] = "jp",   [ZWAVE_RADIO_REGION_KR] = "kr",
-	[ZWAVE_RADIO_REGION_RU] = "ru",   [ZWAVE_RADIO_REGION_US] = "us",
-};
-
 /** Names of @ref zwave_radio_rate values, as typed and printed. */
 static const char *const rate_names[ZWAVE_RADIO_RATE_COUNT] = {
 	[ZWAVE_RADIO_RATE_R1] = "r1",
 	[ZWAVE_RADIO_RATE_R2] = "r2",
 	[ZWAVE_RADIO_RATE_R3] = "r3",
+	[ZWAVE_RADIO_RATE_LR1] = "lr1",
 };
 
 /** Names of @ref zwave_radio_stream values, as typed. */
@@ -101,7 +93,7 @@ static void print_frame(const struct device *dev, const struct zwave_radio_rx_fr
 /** zwave_radio region <name> */
 static int cmd_region(const struct shell *sh, size_t argc, char **argv)
 {
-	int region = find_name(region_names, ARRAY_SIZE(region_names), argv[1]);
+	int region = find_name(zwave_radio_region_names, ZWAVE_RADIO_REGION_COUNT, argv[1]);
 	int ret;
 
 	if (region < 0) {
@@ -170,7 +162,7 @@ static int cmd_stream(const struct shell *sh, size_t argc, char **argv)
 	int ret;
 
 	if (rate < 0 || stream < 0) {
-		shell_error(sh, "usage: stream <channel> <r1|r2|r3> <carrier|10|1000>");
+		shell_error(sh, "usage: stream <channel> <r1|r2|r3|lr1> <carrier|10|1000>");
 		return -EINVAL;
 	}
 	ret = zwave_radio_tx_stream(radio, (uint8_t)strtoul(argv[1], NULL, 0), rate, stream);
@@ -191,7 +183,7 @@ static int cmd_tx(const struct shell *sh, size_t argc, char **argv)
 	int ret;
 
 	if (rate < 0 || len == 0) {
-		shell_error(sh, "usage: tx <channel> <r1|r2|r3> <hex> [cca]");
+		shell_error(sh, "usage: tx <channel> <r1|r2|r3|lr1> <hex> [cca]");
 		return -EINVAL;
 	}
 	ret = zwave_radio_tx(radio, (uint8_t)strtoul(argv[1], NULL, 0), rate, psdu, len, flags);
@@ -212,10 +204,10 @@ SHELL_STATIC_SUBCMD_SET_CREATE(
 		      2, 0),
 	SHELL_CMD_ARG(count, NULL, "Frames received since the last time", cmd_count, 1, 0),
 	SHELL_CMD_ARG(stream, NULL,
-		      "Transmit without a pause <channel> <r1|r2|r3> <carrier|10|1000>, in a "
+		      "Transmit without a pause <channel> <r1|r2|r3|lr1> <carrier|10|1000>, in a "
 		      "shielded or cabled setup only",
 		      cmd_stream, 4, 0),
-	SHELL_CMD_ARG(tx, NULL, "Transmit <channel> <r1|r2|r3> <hex psdu> [cca]", cmd_tx, 4, 1),
+	SHELL_CMD_ARG(tx, NULL, "Transmit <channel> <r1|r2|r3|lr1> <hex psdu> [cca]", cmd_tx, 4, 1),
 	SHELL_SUBCMD_SET_END);
 
 SHELL_CMD_REGISTER(zwave_radio, &zwave_radio_cmds, "Z-Wave radio", NULL);

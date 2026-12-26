@@ -173,7 +173,8 @@ static int cmd_region(char **arg, int count)
 	(void)zwave_radio_stop(radio);
 	ret = zwave_radio_set_region(radio, region);
 	ch3 = zwave_radio_region_channel(region, ZWAVE_RADIO_MAX_CHANNELS - 1) != NULL &&
-	      zwave_radio_region_channel(region, ZWAVE_RADIO_MAX_CHANNELS - 1)->freq_hz != 0;
+	      zwave_radio_region_channel(region, ZWAVE_RADIO_MAX_CHANNELS - 1)->rates ==
+		      BIT(ZWAVE_RADIO_RATE_R3);
 
 	return ret != 0 ? ret : zwave_radio_start(radio, received, NULL);
 }

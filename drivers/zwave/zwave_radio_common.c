@@ -19,13 +19,16 @@
 /** R3 only. */
 #define RATES_R3 BIT(ZWAVE_RADIO_RATE_R3)
 
+/** Long Range only. */
+#define RATES_LR1 BIT(ZWAVE_RADIO_RATE_LR1)
+
 /** A channel at @p khz kHz carrying @p r. */
 #define CH(khz, r) {.freq_hz = (khz) * 1000U, .rates = (r)}
 
 /** How long a CCA listens, in µs: aPhyTurnaroundTimeRXTX (G.9959 Table 7-27). */
 #define CCA_US 1000
 
-/** Frequency plans, 5005 Table 3.1: channels F1, F2, F3. */
+/** Frequency plans, 5005 Table 3.1: channels F1, F2, F3; and Tables 4.1 and 4.2. */
 static const struct zwave_radio_channel plans[ZWAVE_RADIO_REGION_COUNT][ZWAVE_RADIO_MAX_CHANNELS] =
 	{
 		[ZWAVE_RADIO_REGION_ANZ] = {CH(919800, RATES_R3), CH(921400, RATES_R1_R2)},
@@ -40,6 +43,27 @@ static const struct zwave_radio_channel plans[ZWAVE_RADIO_REGION_COUNT][ZWAVE_RA
 					   CH(923100, RATES_R3)},
 		[ZWAVE_RADIO_REGION_RU] = {CH(869000, RATES_ALL)},
 		[ZWAVE_RADIO_REGION_US] = {CH(916000, RATES_R3), CH(908400, RATES_R1_R2)},
+		[ZWAVE_RADIO_REGION_US_LR_A] = {CH(916000, RATES_R3), CH(908400, RATES_R1_R2),
+						CH(912000, RATES_LR1)},
+		[ZWAVE_RADIO_REGION_US_LR_B] = {CH(916000, RATES_R3), CH(908400, RATES_R1_R2),
+						CH(920000, RATES_LR1)},
+		[ZWAVE_RADIO_REGION_US_LR] = {CH(912000, RATES_LR1), CH(920000, RATES_LR1)},
+		[ZWAVE_RADIO_REGION_EU_LR_A] = {CH(869850, RATES_R3), CH(868400, RATES_R1_R2),
+						CH(864000, RATES_LR1)},
+		[ZWAVE_RADIO_REGION_EU_LR_B] = {CH(869850, RATES_R3), CH(868400, RATES_R1_R2),
+						CH(866000, RATES_LR1)},
+		[ZWAVE_RADIO_REGION_EU_LR] = {CH(864000, RATES_LR1), CH(866000, RATES_LR1)},
+};
+
+const char *const zwave_radio_region_names[ZWAVE_RADIO_REGION_COUNT] = {
+	[ZWAVE_RADIO_REGION_ANZ] = "anz",         [ZWAVE_RADIO_REGION_CN] = "cn",
+	[ZWAVE_RADIO_REGION_EU] = "eu",           [ZWAVE_RADIO_REGION_HK] = "hk",
+	[ZWAVE_RADIO_REGION_IL] = "il",           [ZWAVE_RADIO_REGION_IN] = "in",
+	[ZWAVE_RADIO_REGION_JP] = "jp",           [ZWAVE_RADIO_REGION_KR] = "kr",
+	[ZWAVE_RADIO_REGION_RU] = "ru",           [ZWAVE_RADIO_REGION_US] = "us",
+	[ZWAVE_RADIO_REGION_US_LR_A] = "us_lr_a", [ZWAVE_RADIO_REGION_US_LR_B] = "us_lr_b",
+	[ZWAVE_RADIO_REGION_US_LR] = "us_lr",     [ZWAVE_RADIO_REGION_EU_LR_A] = "eu_lr_a",
+	[ZWAVE_RADIO_REGION_EU_LR_B] = "eu_lr_b", [ZWAVE_RADIO_REGION_EU_LR] = "eu_lr",
 };
 
 const struct zwave_radio_channel *zwave_radio_region_channel(enum zwave_radio_region region,
@@ -75,12 +99,17 @@ int zwave_radio_check_tx(enum zwave_radio_region region, uint8_t channel,
 			 enum zwave_radio_rate rate, uint8_t len)
 {
 	const struct zwave_radio_channel *ch = zwave_radio_region_channel(region, channel);
-	unsigned int max = (rate == ZWAVE_RADIO_RATE_R3)
-				   ? ZWAVE_RADIO_MAX_FRAME_SIZE - ZWAVE_RADIO_FCS_SIZE_R3
-				   : ZWAVE_RADIO_MAX_FRAME_SIZE_R1_R2 - ZWAVE_RADIO_FCS_SIZE_R1_R2;
+	static const uint8_t max[ZWAVE_RADIO_RATE_COUNT] = {
+		[ZWAVE_RADIO_RATE_R1] =
+			ZWAVE_RADIO_MAX_FRAME_SIZE_R1_R2 - ZWAVE_RADIO_FCS_SIZE_R1_R2,
+		[ZWAVE_RADIO_RATE_R2] =
+			ZWAVE_RADIO_MAX_FRAME_SIZE_R1_R2 - ZWAVE_RADIO_FCS_SIZE_R1_R2,
+		[ZWAVE_RADIO_RATE_R3] = ZWAVE_RADIO_MAX_FRAME_SIZE_R3 - ZWAVE_RADIO_FCS_SIZE_R3,
+		[ZWAVE_RADIO_RATE_LR1] = ZWAVE_RADIO_MAX_FRAME_SIZE_LR1 - ZWAVE_RADIO_FCS_SIZE_R3,
+	};
 
 	if (ch == NULL || rate >= ZWAVE_RADIO_RATE_COUNT || (ch->rates & BIT(rate)) == 0 ||
-	    len == 0 || len > max) {
+	    len == 0 || len > max[rate]) {
 		return -EINVAL;
 	}
 

@@ -628,7 +628,7 @@ static void find_nodes_in_range(struct zwave_nwk *nwk, uint8_t src, const uint8_
 		uint8_t code = FIELD_GET(FIND_DATA_RATE, p[speed_byte]);
 
 		/* 5006 Table 4.34: 1 = 9.6, 2 = 40, 3 = 100 kbit/s, above that reserved. */
-		if (code > ZWAVE_RADIO_RATE_COUNT) {
+		if (code > ZWAVE_RADIO_RATE_R3 + 1) {
 			return;
 		}
 		if (code >= 1) {

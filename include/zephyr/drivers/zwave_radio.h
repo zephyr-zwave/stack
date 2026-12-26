@@ -9,7 +9,8 @@
  * The PHY of ITU-T G.9959 clause 7.1: the PD service (PD-DATA, clause 7.1.4.1) and the parts
  * of the PLME service (clause 7.1.4.2) that a MAC needs: TRX mode, channel and transmit
  * power. Frequency plans are those of the Z-Wave Alliance Frequency Region Allocation (5005),
- * Table 3.1.
+ * Table 3.1, and those of Z-Wave Long Range its Tables 4.1 and 4.2, with the PHY of the Z-Wave
+ * Long Range PHY and MAC Layer Specification (5009).
  *
  * A PSDU here is an MPDU without its frame check sequence: the driver, or its hardware,
  * appends the FCS on transmission and drops received frames whose FCS is wrong.
@@ -34,7 +35,7 @@ extern "C" {
  * @{
  */
 
-/** Data rates (G.9959 Table 7-2). */
+/** Data rates (G.9959 Table 7-2, 5009 clause 5.2). */
 enum zwave_radio_rate {
 	/** R1: 9.6 kbit/s, FSK, Manchester. */
 	ZWAVE_RADIO_RATE_R1,
@@ -42,11 +43,16 @@ enum zwave_radio_rate {
 	ZWAVE_RADIO_RATE_R2,
 	/** R3: 100 kbit/s, GFSK, NRZ. */
 	ZWAVE_RADIO_RATE_R3,
+	/** LR1, Long Range: 100 kbit/s, DSSS O-QPSK. */
+	ZWAVE_RADIO_RATE_LR1,
 	/** Number of data rates. */
 	ZWAVE_RADIO_RATE_COUNT,
 };
 
-/** Frequency plans (5005 Table 3.1). */
+/**
+ * Frequency plans (5005 Tables 3.1, 4.1 and 4.2). A controller has one channel of Long Range next
+ * to the others, an end device that is in a network over Long Range has both and no other.
+ */
 enum zwave_radio_region {
 	/** Australia and New Zealand. */
 	ZWAVE_RADIO_REGION_ANZ,
@@ -68,6 +74,18 @@ enum zwave_radio_region {
 	ZWAVE_RADIO_REGION_RU,
 	/** United States. */
 	ZWAVE_RADIO_REGION_US,
+	/** United States, with Long Range channel A too. */
+	ZWAVE_RADIO_REGION_US_LR_A,
+	/** United States, with Long Range channel B too. */
+	ZWAVE_RADIO_REGION_US_LR_B,
+	/** United States, Long Range only. */
+	ZWAVE_RADIO_REGION_US_LR,
+	/** Europe, with Long Range channel A too. */
+	ZWAVE_RADIO_REGION_EU_LR_A,
+	/** Europe, with Long Range channel B too. */
+	ZWAVE_RADIO_REGION_EU_LR_B,
+	/** Europe, Long Range only. */
+	ZWAVE_RADIO_REGION_EU_LR,
 	/** Number of frequency plans. */
 	ZWAVE_RADIO_REGION_COUNT,
 };
@@ -75,8 +93,14 @@ enum zwave_radio_region {
 /** Most channels in a frequency plan: F1, F2 and F3 of 5005 Table 3.1. */
 #define ZWAVE_RADIO_MAX_CHANNELS 3
 
-/** Largest PSDU, with its FCS: aPhyMaxFrameSizeR3 (G.9959 Table 7-27). */
-#define ZWAVE_RADIO_MAX_FRAME_SIZE 170
+/** Largest PSDU at LR1, with its FCS: aPhyMaxFrameSizeLR1 (5009 Table 5.27). */
+#define ZWAVE_RADIO_MAX_FRAME_SIZE_LR1 190
+
+/** Largest PSDU of all, with its FCS. */
+#define ZWAVE_RADIO_MAX_FRAME_SIZE ZWAVE_RADIO_MAX_FRAME_SIZE_LR1
+
+/** Largest PSDU at R3, with its FCS: aPhyMaxFrameSizeR3 (G.9959 Table 7-27). */
+#define ZWAVE_RADIO_MAX_FRAME_SIZE_R3 170
 
 /** Largest PSDU at R1 and R2, with its FCS: aPhyMaxFrameSizeR1/R2 (G.9959 Table 7-27). */
 #define ZWAVE_RADIO_MAX_FRAME_SIZE_R1_R2 64
@@ -84,11 +108,17 @@ enum zwave_radio_region {
 /** FCS size at R1 and R2: an 8-bit checksum. */
 #define ZWAVE_RADIO_FCS_SIZE_R1_R2 1
 
-/** FCS size at R3: a 16-bit CRC. */
+/** FCS size at R3 and LR1: a 16-bit CRC. */
 #define ZWAVE_RADIO_FCS_SIZE_R3 2
 
 /** Clear channel assessment threshold until another is set, in dBm (G.9959 clause 7.1.2.5.4). */
 #define ZWAVE_RADIO_CCA_THRESHOLD_DBM (-80)
+
+/** The same at LR1 (5009 clause 5.2). */
+#define ZWAVE_RADIO_CCA_THRESHOLD_LR_DBM (-60)
+
+/** Highest NodeID outside of Long Range; a beam to one above it is of Long Range. */
+#define ZWAVE_RADIO_NODE_ID_MAX 0xFF
 
 /** @ref zwave_radio_tx flag: transmit only if a CCA finds the channel clear. */
 #define ZWAVE_RADIO_TX_CCA BIT(0)
@@ -144,12 +174,17 @@ enum zwave_radio_stream {
 	ZWAVE_RADIO_STREAM_COUNT,
 };
 
-/** A received beam frame (G.9959 clause 8.1.3.10). */
+/** A beam frame (G.9959 clause 8.1.3.10, 5009 clause 6.3). */
 struct zwave_radio_beam {
-	/** NodeID the beam wakes, 0xFF for all. */
-	uint8_t node_id;
-	/** HomeID hash, or 0x0A, 0x4A or 0x55 if the beam has none. */
+	/** NodeID the beam wakes; 0xFF for all, 0xFFF for all in Long Range. */
+	uint16_t node_id;
+	/** HomeID hash, or 0x0A, 0x4A or 0x55 if the beam has none, which one of Long Range does.
+	 */
 	uint8_t home_id_hash;
+	/** Long Range: code of the transmit power, 0 to 15 (5009 Table 6.31). */
+	uint8_t tx_power;
+	/** Channel a received beam came on; not for one to send. */
+	uint8_t channel;
 };
 
 /**
@@ -170,7 +205,7 @@ __subsystem struct zwave_radio_driver_api {
 	int (*stop)(const struct device *dev);
 	int (*tx)(const struct device *dev, uint8_t channel, enum zwave_radio_rate rate,
 		  const uint8_t *psdu, uint8_t len, uint32_t flags);
-	int (*receive_beam)(const struct device *dev, uint8_t node_id,
+	int (*receive_beam)(const struct device *dev, uint16_t node_id,
 			    struct zwave_radio_beam *beam);
 	int (*tx_beam)(const struct device *dev, uint8_t channel,
 		       const struct zwave_radio_beam *beam, uint32_t duration_ms);
@@ -185,8 +220,11 @@ __subsystem struct zwave_radio_driver_api {
 };
 /** @endcond */
 
+/** Short names of the frequency plans, for shells. */
+extern const char *const zwave_radio_region_names[ZWAVE_RADIO_REGION_COUNT];
+
 /**
- * @brief Look up a channel of a frequency plan (5005 Table 3.1).
+ * @brief Look up a channel of a frequency plan.
  *
  * @param region The frequency plan.
  * @param channel Channel index, 0 for F1.
@@ -293,14 +331,14 @@ static inline int zwave_radio_tx(const struct device *dev, uint8_t channel,
  * afterwards. The HomeID hash is not checked.
  *
  * @param dev The radio.
- * @param node_id NodeID to listen for; a beam to 0xFF counts too.
+ * @param node_id NodeID to listen for; a beam to all counts too.
  * @param beam Filled in with the beam.
- * @retval 0 A beam to @p node_id or 0xFF is on air.
+ * @retval 0 A beam to @p node_id or to all is on air.
  * @retval -ENOMSG None.
  * @retval -EBUSY The radio is started.
  * @retval -EIO The radio failed.
  */
-static inline int zwave_radio_receive_beam(const struct device *dev, uint8_t node_id,
+static inline int zwave_radio_receive_beam(const struct device *dev, uint16_t node_id,
 					   struct zwave_radio_beam *beam)
 {
 	return DEVICE_API_GET(zwave_radio, dev)->receive_beam(dev, node_id, beam);
@@ -314,7 +352,8 @@ static inline int zwave_radio_receive_beam(const struct device *dev, uint8_t nod
  *
  * @param dev The radio.
  * @param channel Channel index in a plan with channel configuration 3, where beams go at R3 on
- *		  any channel. Other plans have one channel for beams, at R2, and this is ignored.
+ *		  any channel, or of one of Long Range for a beam of it. Other plans have one
+ *		  channel for other beams, at R2, and this is ignored.
  * @param beam Whom to wake.
  * @param duration_ms How long it lasts, at most; it ends within one beam frame of that.
  * @retval 0 Sent.
@@ -353,7 +392,8 @@ static inline int zwave_radio_get_rssi(const struct device *dev, uint8_t channel
 /**
  * @brief Set the signal strength from which on a channel is busy, in every plan, until a reset.
  *
- * Another than @ref ZWAVE_RADIO_CCA_THRESHOLD_DBM may break the rules of JP and KR.
+ * Another than @ref ZWAVE_RADIO_CCA_THRESHOLD_DBM or @ref ZWAVE_RADIO_CCA_THRESHOLD_LR_DBM, which
+ * 0 brings back, may break the rules of JP and KR.
  *
  * @param dev The radio.
  * @param channel Channel index, 0 for F1.
