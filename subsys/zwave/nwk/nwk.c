@@ -1037,8 +1037,11 @@ static void send_reply(struct zwave_nwk *nwk, const struct zwave_mac_frame *f,
 	if (len > 0) {
 		tx.payload_len = len;
 		(void)send_hop(nwk, &tx, &r);
-		/* The first repeater, if any, was heard already. */
-		reply_travels(nwk, to_source ? 0 : h->hops - 1, f->rate);
+		/*
+		 * The first repeater, if any, was heard already. The source's ACK to the last
+		 * one, which this node may not hear, is shorter than a hop but counts as one.
+		 */
+		reply_travels(nwk, to_source ? 0 : h->hops, f->rate);
 	}
 }
 
