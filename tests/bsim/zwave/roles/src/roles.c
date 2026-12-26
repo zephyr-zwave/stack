@@ -79,6 +79,8 @@ enum step {
 	STEP_SHIFT,
 	/** B gives A its node list once more. */
 	STEP_COPY,
+	/** B hands the network back to A, which knows B as the SIS until then. */
+	STEP_SHIFT_BACK,
 	STEP_END,
 };
 
@@ -249,6 +251,11 @@ static void run_a(void)
 	expect(ZWAVE_CTL_EVT_LEARN_DONE, A_SECOND);
 	check_role(B_SECOND, false, true);
 	check_nodes(BIT(A_SECOND - 1) | BIT(B_SECOND - 1));
+
+	wait_step(STEP_SHIFT_BACK);
+	zassert_ok(zwave_ctl_learn_mode(&ctl, ZWAVE_CTL_LEARN_JOIN));
+	expect(ZWAVE_CTL_EVT_LEARN_DONE, A_SECOND);
+	check_role(A_SECOND, true, true);
 }
 
 /** Controller B: joins the network, helps with it, then runs it. */
@@ -317,6 +324,13 @@ static void run_b(void)
 	wait_step(STEP_COPY);
 	zassert_ok(zwave_ctl_add_node(&ctl, ZWAVE_CTL_DIRECT));
 	expect(ZWAVE_CTL_EVT_NODE_ADDED, A_SECOND);
+
+	wait_step(STEP_SHIFT_BACK);
+	zassert_ok(zwave_ctl_set_suc(&ctl, B_SECOND, false));
+	zassert_ok(zwave_ctl_shift_primary(&ctl, ZWAVE_CTL_DIRECT));
+	expect(ZWAVE_CTL_EVT_PRIMARY_SHIFTED, A_SECOND);
+	expect(ZWAVE_CTL_EVT_SUC_CHANGED, A_SECOND);
+	check_role(A_SECOND, false, false);
 }
 
 /** Expect a route to a node, direct range here, and whether it is to the SUC. */

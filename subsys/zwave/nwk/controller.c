@@ -1384,6 +1384,11 @@ static void learn_rx(struct zwave_ctl *ctl, uint8_t src, const uint8_t *p, uint8
 		break;
 	case ZWAVE_CMD_TRANSFER_NEW_PRIMARY:
 		ctl->home.role |= ROLE_PRIMARY;
+		if (ctl->home.suc_id == src) {
+			/* It gave that role up before, or it could not give this one away. */
+			ctl->home.suc_id = ZWAVE_NODE_ID_UNINIT;
+			ctl->home.role &= ~ROLE_SIS;
+		}
 		(void)save_home(ctl);
 		break;
 	case ZWAVE_CMD_TRANSFER_END:
