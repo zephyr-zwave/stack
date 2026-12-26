@@ -4,7 +4,7 @@
 
 /**
  * @file
- * @brief Z-Wave network layer, primary controller role.
+ * @brief Z-Wave network layer, controller role.
  */
 
 #ifndef ZEPHYR_INCLUDE_ZWAVE_CONTROLLER_H_
@@ -21,13 +21,18 @@ extern "C" {
 #endif
 
 /**
- * @defgroup zwave_ctl Z-Wave primary controller
+ * @defgroup zwave_ctl Z-Wave controller
  * @ingroup zwave_nwk
- * @brief Forms a network, adds and removes nodes and keeps the node list in settings.
+ * @brief Forms or joins a network, adds and removes nodes and keeps the node list in settings.
+ *
+ * A controller that forms a network is its primary controller and, if it is a static one, its SUC
+ * with the NodeID server: the SIS. One that joins a network is a secondary controller there; if
+ * the network has a SIS it can add and remove nodes too, as an inclusion controller (5006 clause
+ * 4.5.7).
  * @{
  */
 
-/** NodeID of the controller in the network it forms. */
+/** NodeID of a controller in the network it forms. */
 #define ZWAVE_CTL_NODE_ID 1
 
 /** What the controller knows of a node; stored in settings as it is. */
@@ -77,6 +82,62 @@ enum zwave_ctl_event {
 	ZWAVE_CTL_EVT_NEIGHBOURS_UPDATED,
 	/** The same, but the node did not answer. */
 	ZWAVE_CTL_EVT_NEIGHBOURS_FAILED,
+	/** The end of @ref zwave_ctl_shift_primary: the node is the primary controller now. */
+	ZWAVE_CTL_EVT_PRIMARY_SHIFTED,
+	/** The end of @ref zwave_ctl_request_update: the node list is that of the SUC, the node. */
+	ZWAVE_CTL_EVT_UPDATED,
+	/** The same, but the SUC did not answer, was busy or stopped. */
+	ZWAVE_CTL_EVT_UPDATE_FAILED,
+	/** The node is the SUC now, or with 0 there is none; also the end of @ref
+	 * zwave_ctl_set_suc. */
+	ZWAVE_CTL_EVT_SUC_CHANGED,
+	/** The node did not take the SUC role. */
+	ZWAVE_CTL_EVT_SUC_REFUSED,
+	/**
+	 * The end of learn mode: this controller has the NodeID of the event in the network that
+	 * is told by @ref zwave_nwk_home_id, or got the node list of the one it was in.
+	 */
+	ZWAVE_CTL_EVT_LEARN_DONE,
+	/** This controller left the network and formed one of its own. */
+	ZWAVE_CTL_EVT_LEFT,
+	/** Learn mode ended without either. */
+	ZWAVE_CTL_EVT_LEARN_FAILED,
+};
+
+/** How far to look for a node to add or remove. */
+enum zwave_ctl_scope {
+	/** Not at all: stop. */
+	ZWAVE_CTL_OFF,
+	/** In direct range: classic inclusion and exclusion. */
+	ZWAVE_CTL_DIRECT,
+	/** Through repeaters too: Network Wide Inclusion and Exclusion. */
+	ZWAVE_CTL_WIDE,
+};
+
+/** What learn mode of a controller is for. */
+enum zwave_ctl_learn {
+	/** Nothing: stop. */
+	ZWAVE_CTL_LEARN_OFF,
+	/**
+	 * Join another network, for a controller alone in its own. For a secondary controller:
+	 * get the node list, and maybe the primary role, from the primary controller.
+	 */
+	ZWAVE_CTL_LEARN_JOIN,
+	/** Leave the network. */
+	ZWAVE_CTL_LEARN_LEAVE,
+};
+
+/** The roles in the network (5006 clause 4.5.7). */
+struct zwave_ctl_role {
+	/** NodeID of the SUC, or 0. */
+	uint8_t suc_id;
+	/** The SUC gives out NodeIDs: it is a SIS. */
+	bool sis;
+	/** This controller gives out NodeIDs: as the SIS, or without one as the primary controller.
+	 */
+	bool primary;
+	/** This controller formed the network. */
+	bool formed;
 };
 
 struct zwave_ctl;
@@ -91,6 +152,18 @@ struct zwave_ctl_cb {
 	 * of the event, before @ref ZWAVE_CTL_EVT_NODE_REMOVED. Optional.
 	 */
 	void (*node_info)(struct zwave_ctl *ctl, uint8_t node_id, const struct zwave_ctl_nif *nif);
+	/**
+	 * A node waits to be added by SmartStart on this NWI HomeID, which its DSK tells (5006
+	 * Figure 4.11); see @ref zwave_ctl_smart_start_add. Without @p nif, the node is in a
+	 * network already. Optional.
+	 */
+	void (*smart_start)(struct zwave_ctl *ctl, uint32_t nwi_home_id,
+			    const struct zwave_ctl_nif *nif);
+	/**
+	 * Another controller added or changed a node or, without @p nif, removed one: told by it
+	 * to the SUC, or by the SUC or primary controller to this one. Optional.
+	 */
+	void (*registered)(struct zwave_ctl *ctl, uint8_t node_id, const struct zwave_ctl_nif *nif);
 };
 
 /** Controller state; owned by the caller, all fields private. */
@@ -100,15 +173,39 @@ struct zwave_ctl {
 	const struct zwave_ctl_cb *cb;
 	struct k_mutex lock;
 	struct k_work_delayable work;
+	k_timepoint_t due;
+	struct k_work_delayable nwi_work;
 	uint8_t mode;
 	uint8_t step;
 	uint8_t node_id;
 	bool fl_round;
+	bool wide;
+	bool shift;
+	bool nwi_on;
+	bool smart_start;
+	bool joined;
+	uint32_t nwi_home_id;
+	uint32_t auth_home_id;
+	uint8_t reserved_id;
+	uint8_t peer;
+	uint8_t copy_seq;
+	uint16_t copy_at;
+	uint8_t seen[ZWAVE_NWK_NODE_MASK_SIZE];
+	uint8_t ccs[ZWAVE_NWK_MAX_NIF_CCS];
+	uint8_t ccs_len;
 	enum zwave_radio_rate rate;
+	struct zwave_nwk_route route;
 	int load_err;
+	struct zwave_ctl_priority {
+		uint8_t rate;
+		uint8_t repeaters[ZWAVE_NWK_MAX_REPEATERS];
+	} __packed priority[ZWAVE_NODE_ID_MAX];
 	struct {
 		uint32_t home_id;
 		uint8_t last_id;
+		uint8_t node_id;
+		uint8_t suc_id;
+		uint8_t role;
 	} __packed home;
 	struct zwave_ctl_node nodes[ZWAVE_NODE_ID_MAX];
 	/** @endcond */
@@ -154,29 +251,139 @@ int zwave_ctl_start(struct zwave_ctl *ctl);
 int zwave_ctl_reset(struct zwave_ctl *ctl);
 
 /**
- * @brief Start or stop adding a node (classic inclusion, 5006 clause 4.5.4.1).
+ * @brief Start or stop adding a node (5006 clauses 4.5.4.1 and 4.5.4.2), or giving the node list
+ *	  to a controller that is in the network and in learn mode (clause 4.5.9.3).
  *
- * Ends by itself when a node was added.
+ * Ends by itself when a node was added. An inclusion controller gets the node list and a NodeID
+ * from the SIS first; if that fails, it reports @ref ZWAVE_CTL_EVT_NODE_FAILED and tries again
+ * after a minute.
  *
  * @param ctl The controller; started.
- * @param on Whether to.
+ * @param scope How far to look for it, or @ref ZWAVE_CTL_OFF. That also stops
+ *		@ref zwave_ctl_smart_start_add.
  * @retval 0 Done.
+ * @retval -EPERM This controller gets no NodeIDs for nodes.
  * @retval -EBUSY A node is being added or removed right now.
  */
-int zwave_ctl_add_node(struct zwave_ctl *ctl, bool on);
+int zwave_ctl_add_node(struct zwave_ctl *ctl, enum zwave_ctl_scope scope);
 
 /**
- * @brief Start or stop removing a node, of this or another network (classic exclusion, 5006
- *	  clause 4.5.5.1).
+ * @brief Start or stop removing a node, of this or, in direct range, another network (5006
+ *	  clause 4.5.5).
  *
  * Ends by itself when a node was removed.
  *
  * @param ctl The controller; started.
- * @param on Whether to.
+ * @param scope How far to look for it, or @ref ZWAVE_CTL_OFF.
+ * @return See @ref zwave_ctl_add_node.
+ */
+int zwave_ctl_remove_node(struct zwave_ctl *ctl, enum zwave_ctl_scope scope);
+
+/**
+ * @brief Start or stop giving the primary controller role to a controller in learn mode, which
+ *	  is added first if it is not in the network (5006 clause 4.5.7.2).
+ *
+ * Ends by itself with @ref ZWAVE_CTL_EVT_PRIMARY_SHIFTED.
+ *
+ * @param ctl The controller; started.
+ * @param scope How far to look for it, or @ref ZWAVE_CTL_OFF.
  * @retval 0 Done.
+ * @retval -EPERM Not the primary controller, or there is a SUC: see @ref zwave_ctl_set_suc.
  * @retval -EBUSY A node is being added or removed right now.
  */
-int zwave_ctl_remove_node(struct zwave_ctl *ctl, bool on);
+int zwave_ctl_shift_primary(struct zwave_ctl *ctl, enum zwave_ctl_scope scope);
+
+/**
+ * @brief Start or stop listening for nodes to add by SmartStart (5006 clause 4.5.4.3.4), which
+ *	  the smart_start callback tells. The other nodes repeat for them meanwhile.
+ *
+ * @param ctl The controller; started.
+ * @param on Whether to; not kept across a restart.
+ * @retval 0 Done.
+ * @retval -EPERM Not the primary controller.
+ */
+int zwave_ctl_smart_start(struct zwave_ctl *ctl, bool on);
+
+/**
+ * @brief Add a node that the smart_start callback told, when it asks next (5006 clause
+ *	  4.5.4.3.5).
+ *
+ * Ends with @ref ZWAVE_CTL_EVT_NODE_ADDED, after which the application must bootstrap S2 or
+ * remove the node, or with @ref ZWAVE_CTL_EVT_NODE_FAILED.
+ *
+ * @param ctl The controller; started.
+ * @param nwi_home_id Its NWI HomeID.
+ * @param auth_home_id Bytes 13 to 16 of its DSK; the function makes the Auth HomeID of them (5006
+ *		       Figure 4.12).
+ * @retval 0 Waiting for the node.
+ * @retval -EPERM Not the primary controller.
+ * @retval -EBUSY A node is being added or removed right now.
+ */
+int zwave_ctl_smart_start_add(struct zwave_ctl *ctl, uint32_t nwi_home_id, uint32_t auth_home_id);
+
+/**
+ * @brief Start or stop learn mode (5006 clauses 4.5.2, 4.5.4 and 4.5.5).
+ *
+ * Ends by itself with @ref ZWAVE_CTL_EVT_LEARN_DONE, @ref ZWAVE_CTL_EVT_LEFT or
+ * @ref ZWAVE_CTL_EVT_LEARN_FAILED.
+ *
+ * @param ctl The controller; started.
+ * @param learn What for.
+ * @retval 0 Done.
+ * @retval -EPERM This is the primary controller of other nodes, which would lose it.
+ * @retval -EBUSY It adds or removes nodes, or is joining or leaving right now.
+ * @return Another error of @ref zwave_nwk_learn_mode.
+ */
+int zwave_ctl_learn_mode(struct zwave_ctl *ctl, enum zwave_ctl_learn learn);
+
+/**
+ * @brief Get the node list of the SUC (5006 clause 4.5.9.1); at most once a day by itself.
+ *
+ * Ends with @ref ZWAVE_CTL_EVT_UPDATED or @ref ZWAVE_CTL_EVT_UPDATE_FAILED.
+ *
+ * @param ctl The controller; started.
+ * @retval 0 Started.
+ * @retval -ENOENT No other controller is the SUC.
+ * @retval -EBUSY The controller does something else.
+ */
+int zwave_ctl_request_update(struct zwave_ctl *ctl);
+
+/**
+ * @brief Give the SUC and SIS role to a controller, this one included, or end its own (5006
+ *	  clause 4.5.7.3).
+ *
+ * Another controller answers with @ref ZWAVE_CTL_EVT_SUC_CHANGED or
+ * @ref ZWAVE_CTL_EVT_SUC_REFUSED; for this one the function has done it when it returns.
+ *
+ * @param ctl The controller; started.
+ * @param node_id Which one.
+ * @param on Whether it is to have the role; only this one can lose it.
+ * @retval 0 Done, or asked for.
+ * @retval -EPERM Not the primary controller, or there is a SUC already.
+ * @retval -ENOENT No such controller in the network.
+ * @retval -EBUSY The controller does something else.
+ * @return Another error of settings or of @ref zwave_nwk_send.
+ */
+int zwave_ctl_set_suc(struct zwave_ctl *ctl, uint8_t node_id, bool on);
+
+/**
+ * @brief Tell a controller which node is the SUC (5006 clause 4.3.2.17).
+ *
+ * @param ctl The controller; started.
+ * @param node_id Whom to tell.
+ * @retval 0 It knows.
+ * @retval -ENOENT No such controller in the network.
+ * @return Another error of @ref zwave_nwk_send.
+ */
+int zwave_ctl_send_suc_id(struct zwave_ctl *ctl, uint8_t node_id);
+
+/**
+ * @brief The roles of this controller and of the SUC.
+ *
+ * @param ctl The controller.
+ * @param role Filled in.
+ */
+void zwave_ctl_get_role(struct zwave_ctl *ctl, struct zwave_ctl_role *role);
 
 /**
  * @brief Drop a node that no longer answers from the node list (5006 clause 4.5.6.1).
@@ -227,19 +434,70 @@ void zwave_ctl_neighbours(struct zwave_ctl *ctl, uint8_t node_id, bool repeaters
  * @param node_id The node that gets the routes.
  * @param dst Their destination, e.g. @ref ZWAVE_CTL_NODE_ID.
  * @retval 0 The node has them.
- * @retval -ENOENT One of them is not in the network, or @p node_id is the controller.
+ * @retval -ENOENT One of them is not in the network, or @p node_id is a controller.
  * @return An error of @ref zwave_nwk_send.
  */
 int zwave_ctl_assign_return_routes(struct zwave_ctl *ctl, uint8_t node_id, uint8_t dst);
+
+/**
+ * @brief The same, with a route that the node is to try first (5006 clause 4.3.2.31).
+ *
+ * @param ctl The controller; started.
+ * @param node_id The node that gets the routes.
+ * @param dst Their destination.
+ * @param priority That route; of its @c flags the data rate counts, @c wake_up_ms does not.
+ * @return See @ref zwave_ctl_assign_return_routes.
+ */
+int zwave_ctl_assign_priority_return_route(struct zwave_ctl *ctl, uint8_t node_id, uint8_t dst,
+					   const struct zwave_nwk_route *priority);
+
+/**
+ * @brief The same for the routes to the SUC (5006 clause 4.3.2.20), which a node gets by itself
+ *	  when it is added.
+ *
+ * @param ctl The controller; started.
+ * @param node_id The node that gets the routes.
+ * @param priority The route to try first, or NULL.
+ * @return See @ref zwave_ctl_assign_return_routes; -ENOENT without a SUC too.
+ */
+int zwave_ctl_assign_suc_return_routes(struct zwave_ctl *ctl, uint8_t node_id,
+				       const struct zwave_nwk_route *priority);
+
+/**
+ * @brief Set the route that the controller itself tries first towards a node (5006 clause
+ *	  4.5.1.3); kept in settings.
+ *
+ * @param ctl The controller; started.
+ * @param node_id The node.
+ * @param route The route, with its data rate in @c flags, or NULL for none.
+ * @retval 0 Done.
+ * @retval -ENOENT No such node in the network.
+ * @retval -EINVAL No such route: a repeater or the data rate is missing.
+ * @return Another error of settings.
+ */
+int zwave_ctl_set_priority_route(struct zwave_ctl *ctl, uint8_t node_id,
+				 const struct zwave_nwk_route *route);
+
+/**
+ * @brief The route set with @ref zwave_ctl_set_priority_route.
+ *
+ * @param ctl The controller.
+ * @param node_id The node.
+ * @param route Filled in, if there is one.
+ * @return Whether there is one.
+ */
+bool zwave_ctl_priority_route(struct zwave_ctl *ctl, uint8_t node_id,
+			      struct zwave_nwk_route *route);
 
 /**
  * @brief Make a node forget its return routes to the controller, except direct range.
  *
  * @param ctl The controller; started.
  * @param node_id The node.
+ * @param suc Those to the SUC instead.
  * @return See @ref zwave_ctl_assign_return_routes.
  */
-int zwave_ctl_delete_return_routes(struct zwave_ctl *ctl, uint8_t node_id);
+int zwave_ctl_delete_return_routes(struct zwave_ctl *ctl, uint8_t node_id, bool suc);
 
 /**
  * @brief Look up a node.

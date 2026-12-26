@@ -86,9 +86,11 @@ config ZWAVE_NWK_CONTROLLER
 	bool "Controller role"
 	depends on SETTINGS
 	help
-	  A primary controller that forms its own network, adds and removes
-	  nodes in direct range, computes routes from the neighbours they
-	  find and keeps the node list in settings, under "zwave_ctl/". An instance is a controller when it is set up with
+	  A controller: forms a network or joins one, adds and removes nodes
+	  (also over repeaters and with SmartStart), computes routes from the
+	  neighbours they find, and can be the SUC and SIS of the network. The
+	  node list is kept in settings, under "zwave_ctl/". An instance is a
+	  controller when it is set up with
 	  zwave_ctl_init(); the others stay end nodes.
 
 config ZWAVE_NWK_TEST_LINK_CUT

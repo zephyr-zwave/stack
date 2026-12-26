@@ -142,6 +142,8 @@ struct zwave_mac_tx {
 	bool explore;
 	/** HomeID to send on, or 0 for the MAC's own (SmartStart, 5006 clause 4.3.2.34). */
 	uint32_t home_id;
+	/** Send on HomeID 0 instead: to a controller that just left (5006 clause 4.5.5.1). */
+	bool no_home;
 	/**
 	 * Another HomeID the ACK may come on, or 0: a node leaving a foreign network answers on
 	 * its own (5006 Figure 4.30).

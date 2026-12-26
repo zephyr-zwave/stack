@@ -151,6 +151,8 @@ struct zwave_nwk_cb {
 #define ZWAVE_NWK_ROUTE_PRIORITY BIT(1)
 /** The destination is the SUC (5006 clause 4.5.9.5). */
 #define ZWAVE_NWK_ROUTE_SUC      BIT(2)
+/** Mask of the data rate to use, an @ref zwave_radio_rate plus 1, or 0 for what is known. */
+#define ZWAVE_NWK_ROUTE_RATE     GENMASK(5, 4)
 
 /** A return route (5006 clause 4.3.2.12). */
 struct zwave_nwk_route {
@@ -158,7 +160,7 @@ struct zwave_nwk_route {
 	uint8_t hops;
 	/** Repeater NodeIDs. */
 	uint8_t repeaters[ZWAVE_NWK_MAX_REPEATERS];
-	/** Of a return route: ZWAVE_NWK_ROUTE_* flags; otherwise the data rate that worked. */
+	/** ZWAVE_NWK_ROUTE_* flags; all but the data rate are for return routes. */
 	uint8_t flags;
 	/**
 	 * Wake Up Interval of an FL destination, @ref ZWAVE_MAC_FL_250MS or
@@ -166,6 +168,16 @@ struct zwave_nwk_route {
 	 */
 	uint16_t wake_up_ms;
 };
+
+/**
+ * @brief The route that last worked towards a node.
+ *
+ * @param nwk The network layer.
+ * @param dst NodeID.
+ * @param route Filled in; 0 hops for direct range.
+ * @return Whether there is one.
+ */
+bool zwave_nwk_last_route(struct zwave_nwk *nwk, uint8_t dst, struct zwave_nwk_route *route);
 
 /** The return routes of a node, to keep across reboots. */
 struct zwave_nwk_routes {
@@ -188,6 +200,7 @@ struct zwave_nwk {
 	bool keep_awake;
 	bool learning;
 	bool learn_included;
+	bool learn_update;
 	bool smart_start;
 	bool smart_start_primed;
 	uint8_t smart_start_requests;
@@ -205,6 +218,7 @@ struct zwave_nwk {
 	atomic_t explore_wanted;
 	uint8_t explore_seq;
 	struct zwave_nwk_route explore_route;
+	struct zwave_nwk_route rx_route;
 	uint8_t mac_seq;
 	uint8_t complete_seq;
 	uint8_t range_mask[ZWAVE_NWK_NODE_MASK_SIZE];

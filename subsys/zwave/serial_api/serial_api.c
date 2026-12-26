@@ -4,12 +4,13 @@
 
 /**
  * @file
- * @brief Z-Wave Serial API commands (5023 chapter 4), on top of the primary controller.
+ * @brief Z-Wave Serial API commands (5023 chapter 4), on top of the controller.
  *
  * Commands run one after another in a thread of their own, where sending a Z-Wave frame may
  * block. What a host may use is what Get Capabilities says: the command table below.
  *
- * shortcut: no Tx Status Report, no aborting of a frame on the air, 8-bit NodeIDs only.
+ * shortcut: no Tx Status Report, no aborting of a frame on the air, 8-bit NodeIDs only, no reduced
+ * power for adding nodes and FL nodes never skipped in the neighbour discovery.
  */
 
 #include <errno.h>
@@ -50,11 +51,22 @@ enum sapi_cmd {
 	CMD_APPLICATION_UPDATE = 0x49,
 	CMD_ADD_NODE = 0x4A,
 	CMD_REMOVE_NODE = 0x4B,
+	CMD_ADD_PRIMARY = 0x4D,
+	CMD_ASSIGN_PRIORITY_RETURN_ROUTE = 0x4F,
+	CMD_SET_LEARN_MODE = 0x50,
+	CMD_ASSIGN_SUC_RETURN_ROUTE = 0x51,
+	CMD_REQUEST_NETWORK_UPDATE = 0x53,
+	CMD_SET_SUC_NODE_ID = 0x54,
+	CMD_DELETE_SUC_RETURN_ROUTE = 0x55,
 	CMD_GET_SUC_NODE_ID = 0x56,
+	CMD_SEND_SUC_NODE_ID = 0x57,
+	CMD_ASSIGN_PRIORITY_SUC_RETURN_ROUTE = 0x58,
 	CMD_REQUEST_NODE_INFO = 0x60,
 	CMD_REMOVE_FAILED_NODE = 0x61,
 	CMD_IS_FAILED_NODE = 0x62,
 	CMD_GET_NEIGHBORS = 0x80,
+	CMD_GET_PRIORITY_ROUTE = 0x92,
+	CMD_SET_PRIORITY_ROUTE = 0x93,
 };
 
 /** Bytes of the bitmask of supported commands. */
@@ -62,19 +74,35 @@ enum sapi_cmd {
 
 /** Z-Wave API Version: version 4.0 of 5023, whose version 1.0 is 10. */
 #define API_VERSION               13
-/** Z-Wave API Capabilities of a primary controller without timers or SIS. */
-#define API_CAPABILITIES          0
+/** Z-Wave API Capabilities: not the primary controller. */
+#define API_CAP_SECONDARY         BIT(2)
+/** Z-Wave API Capabilities: it is the SIS. */
+#define API_CAP_SIS               BIT(3)
 /** Chip Type and Version: a 700 series one or later, the last ones that are told apart. */
 #define CHIP_TYPE                 0x08
 #define CHIP_VERSION              0x00
+/** Controller Capabilities: not the primary controller. */
+#define CTL_CAP_SECONDARY         BIT(0)
+/** Controller Capabilities: another controller formed the network. */
+#define CTL_CAP_OTHER_NETWORK     BIT(1)
+/** Controller Capabilities: the network has a SIS. */
+#define CTL_CAP_SIS_PRESENT       BIT(2)
 /** Controller Capabilities: it formed the network. */
 #define CTL_CAP_ORIGINAL_PRIMARY  BIT(3)
+/** Controller Capabilities: it is the SUC. */
+#define CTL_CAP_SUC               BIT(4)
 /** Controller Capabilities: no other node in the network. */
 #define CTL_CAP_NO_NODES          BIT(5)
 /** Library Type: static controller. */
 #define LIBRARY_STATIC_CONTROLLER 0x01
 /** Library Version: its text, zero padded. */
 #define LIBRARY_VERSION_LEN       12
+/**
+ * Protocol version told to the host. Hosts take it for that of Silicon Labs' protocol and enable
+ * their features by it: this is the first one with SmartStart. Nodes are not told this one.
+ */
+#define HOST_VERSION              6
+#define HOST_SUB_VERSION          1
 /** Protocol Type: Z-Wave. */
 #define PROTOCOL_TYPE_ZWAVE       0
 
@@ -125,17 +153,35 @@ enum sapi_cmd {
 #define CAPABILITY_ROUTING     BIT(6)
 
 /** Application Update events. */
+#define UPDATE_SUC_ID       0x10
+#define UPDATE_NODE_REMOVED 0x20
+#define UPDATE_NODE_ADDED   0x40
 #define UPDATE_NIF_FAILED   0x81
 #define UPDATE_NIF_RECEIVED 0x84
+#define UPDATE_PRIME        0x85
+#define UPDATE_INCLUDED     0x86
 
 /** Add and Remove Node: the mode, in the byte with the options. */
 #define MODE_MASK             0x0F
+/** Its option: Z-Wave Long Range. */
+#define MODE_OPTION_LR        BIT(5)
+/** Its option: through repeaters too. */
+#define MODE_OPTION_WIDE      BIT(6)
 /** Modes that start: any node, a controller, an end node. */
 #define MODE_ANY              0x01
 #define MODE_CONTROLLER       0x02
 #define MODE_END_NODE         0x03
+#define MODE_EXISTING         0x04
 #define MODE_STOP             0x05
 #define MODE_STOP_REPLICATION 0x06
+/** Add the node with the HomeIDs that follow the session, when it asks next. */
+#define MODE_SMART_START_ADD  0x08
+/** Listen for nodes that wait for that. */
+#define MODE_SMART_START      0x09
+/** Length of that command with its HomeIDs, and where they are. */
+#define SMART_START_LEN       10
+#define SMART_START_NWI       2
+#define SMART_START_AUTH      6
 
 /** Add and Remove Node statuses. */
 enum mode_status {
@@ -146,7 +192,38 @@ enum mode_status {
 	MODE_PROTOCOL_DONE = 0x05,
 	MODE_DONE = 0x06,
 	MODE_FAILED = 0x07,
+	MODE_NOT_PRIMARY = 0x23,
 };
+
+/** Set Learn Mode: the intents. */
+#define LEARN_OFF            0x00
+#define LEARN_ANY            0x01
+#define LEARN_JOIN_WIDE_OLD  0x02
+#define LEARN_LEAVE_WIDE_OLD 0x03
+#define LEARN_JOIN           0x81
+#define LEARN_LEAVE          0x82
+#define LEARN_LEAVE_WIDE     0x83
+/** Set Learn Mode callback statuses. */
+#define LEARN_STARTED        0x01
+#define LEARN_DONE           0x06
+#define LEARN_FAILED         0x07
+
+/** Request Network Update callback statuses. */
+#define UPDATE_DONE     0x00
+#define UPDATE_ABORTED  0x01
+#define UPDATE_WAIT     0x02
+#define UPDATE_DISABLED 0x03
+
+/** Set SUC NodeID callback statuses. */
+#define SUC_SET    0x05
+#define SUC_FAILED 0x06
+
+/** Get Priority Route: the kinds of route. */
+#define ROUTE_NONE     0x00
+#define ROUTE_LAST     0x01
+#define ROUTE_PRIORITY 0x10
+/** Length of a route in a command: its repeaters and data rate. */
+#define ROUTE_LEN      (ZWAVE_NWK_MAX_REPEATERS + 1)
 
 /** Remove Failed Node: accepted, a callback follows. */
 #define FAILED_STARTED     0x00
@@ -233,6 +310,10 @@ static void call_back(uint8_t cmd, uint8_t session, uint8_t status)
 
 /** Session of the last Request Node Neighbor Discovery command. */
 static uint8_t discovery_session;
+/** Sessions of commands under way, or 0. */
+static uint8_t learn_session;
+static uint8_t update_session;
+static uint8_t suc_session;
 
 /** Set or clear a node's bit in a bitmask. */
 static void mask_write(uint8_t *mask, uint8_t node_id, bool value)
@@ -286,33 +367,76 @@ static void notify_mode(enum mode_status status, uint8_t node_id, const struct z
 	}
 }
 
+/** Send the callback of Set Learn Mode. */
+static void notify_learn(uint8_t status, uint8_t node_id)
+{
+	/* The last byte: no status message. */
+	const uint8_t payload[] = {learn_session, status, node_id, 0};
+
+	if (learn_session != 0) {
+		notify(CMD_SET_LEARN_MODE, payload, sizeof(payload));
+	}
+}
+
 /** Controller callback: adding, removing or asking a node made progress. */
 static void on_ctl_event(struct zwave_ctl *c, enum zwave_ctl_event event, uint8_t node_id)
 {
 	ARG_UNUSED(c);
 
-	if (event == ZWAVE_CTL_EVT_NEIGHBOURS_UPDATED || event == ZWAVE_CTL_EVT_NEIGHBOURS_FAILED) {
-		call_back(CMD_REQUEST_NEIGHBOR_UPDATE, discovery_session,
-			  event == ZWAVE_CTL_EVT_NEIGHBOURS_UPDATED ? DISCOVERY_DONE
-								    : DISCOVERY_FAILED);
-		return;
-	}
-	mode.busy = event == ZWAVE_CTL_EVT_NODE_FOUND;
 	switch (event) {
+	case ZWAVE_CTL_EVT_NEIGHBOURS_UPDATED:
+		call_back(CMD_REQUEST_NEIGHBOR_UPDATE, discovery_session, DISCOVERY_DONE);
+		break;
+	case ZWAVE_CTL_EVT_NEIGHBOURS_FAILED:
+		call_back(CMD_REQUEST_NEIGHBOR_UPDATE, discovery_session, DISCOVERY_FAILED);
+		break;
 	case ZWAVE_CTL_EVT_NODE_FOUND:
+		mode.busy = true;
 		notify_mode(MODE_NODE_FOUND, ZWAVE_NODE_ID_UNINIT, NULL);
 		break;
 	case ZWAVE_CTL_EVT_NODE_ADDED:
+	case ZWAVE_CTL_EVT_PRIMARY_SHIFTED:
+		mode.busy = false;
 		mode.node_id = node_id;
 		mask_write(failed, node_id, false);
 		notify_mode(MODE_PROTOCOL_DONE, node_id, NULL);
 		break;
 	case ZWAVE_CTL_EVT_NODE_REMOVED:
+		mode.busy = false;
 		mode.node_id = node_id;
 		notify_mode(MODE_DONE, node_id, NULL);
 		break;
 	case ZWAVE_CTL_EVT_NODE_FAILED:
+		mode.busy = false;
 		notify_mode(MODE_FAILED, node_id, NULL);
+		break;
+	case ZWAVE_CTL_EVT_LEARN_DONE:
+		memset(failed, 0, sizeof(failed));
+		notify_learn(LEARN_DONE, node_id);
+		break;
+	case ZWAVE_CTL_EVT_LEFT:
+		/* The network it formed since is no news to the host: Get Network IDs tells. */
+		memset(failed, 0, sizeof(failed));
+		notify_learn(LEARN_DONE, ZWAVE_NODE_ID_UNINIT);
+		break;
+	case ZWAVE_CTL_EVT_LEARN_FAILED:
+		notify_learn(LEARN_FAILED, ZWAVE_NODE_ID_UNINIT);
+		break;
+	case ZWAVE_CTL_EVT_UPDATED:
+		call_back(CMD_REQUEST_NETWORK_UPDATE, update_session, UPDATE_DONE);
+		break;
+	case ZWAVE_CTL_EVT_UPDATE_FAILED:
+		/* shortcut: a SUC that is busy is not told apart. */
+		call_back(CMD_REQUEST_NETWORK_UPDATE, update_session, UPDATE_ABORTED);
+		break;
+	case ZWAVE_CTL_EVT_SUC_CHANGED:
+	case ZWAVE_CTL_EVT_SUC_REFUSED:
+		call_back(CMD_SET_SUC_NODE_ID, suc_session,
+			  event == ZWAVE_CTL_EVT_SUC_CHANGED ? SUC_SET : SUC_FAILED);
+		suc_session = 0;
+		if (event == ZWAVE_CTL_EVT_SUC_CHANGED) {
+			notify_node(CMD_APPLICATION_UPDATE, 0, UPDATE_SUC_ID, node_id, NULL);
+		}
 		break;
 	default:
 		break;
@@ -336,6 +460,44 @@ static void on_ctl_node_info(struct zwave_ctl *c, uint8_t node_id, const struct 
 	}
 }
 
+/** Controller callback: another controller added or removed a node. */
+static void on_ctl_registered(struct zwave_ctl *c, uint8_t node_id, const struct zwave_ctl_nif *nif)
+{
+	ARG_UNUSED(c);
+
+	mask_write(failed, node_id, false);
+	notify_node(CMD_APPLICATION_UPDATE, 0,
+		    nif != NULL ? UPDATE_NODE_ADDED : UPDATE_NODE_REMOVED, node_id, nif);
+}
+
+/** Controller callback: a node waits for SmartStart, or is in a network already. */
+static void on_ctl_smart_start(struct zwave_ctl *c, uint32_t nwi_home_id,
+			       const struct zwave_ctl_nif *nif)
+{
+	/* Event, no NodeID, then the length of the rest or a reserved byte. */
+	uint8_t payload[SAPI_MAX_PAYLOAD] = {nif != NULL ? UPDATE_PRIME : UPDATE_INCLUDED};
+	/* The Rx Status, of the second only, stays 0. */
+	size_t len = nif != NULL ? 3 : 4;
+	uint8_t ccs_len;
+
+	ARG_UNUSED(c);
+
+	sys_put_be32(nwi_home_id, &payload[len]);
+	len += sizeof(nwi_home_id);
+	if (nif != NULL) {
+		ccs_len = MIN(nif->cmd_classes_len, sizeof(payload) - len - 4);
+		/* Of the Command Classes alone, unlike in the other events. */
+		payload[len++] = ccs_len;
+		payload[len++] = basic_class(&nif->node);
+		payload[len++] = nif->node.generic;
+		payload[len++] = nif->node.specific;
+		memcpy(&payload[len], nif->cmd_classes, ccs_len);
+		len += ccs_len;
+		payload[2] = len - 3;
+	}
+	notify(CMD_APPLICATION_UPDATE, payload, len);
+}
+
 /** Network layer callback: an application frame came. */
 static void on_nwk_rx(struct zwave_nwk *n, const struct zwave_nwk_rx *rx)
 {
@@ -356,7 +518,7 @@ static void on_nwk_rx(struct zwave_nwk *n, const struct zwave_nwk_rx *rx)
 	notify(CMD_APPLICATION_COMMAND, payload, head + rx->len + 1);
 }
 
-/** Network layer callback: learn mode events, which a controller has none of. */
+/** Network layer callback: learn mode events, which the controller handles. */
 static void on_nwk_event(struct zwave_nwk *n, enum zwave_nwk_event event)
 {
 	ARG_UNUSED(n);
@@ -398,12 +560,19 @@ static void notify_started(uint8_t reason)
 
 static void get_init_data(const uint8_t *p, uint8_t len)
 {
-	uint8_t res[3 + ZWAVE_NWK_NODE_MASK_SIZE + 2] = {API_VERSION, API_CAPABILITIES,
-							 ZWAVE_NWK_NODE_MASK_SIZE};
+	uint8_t res[3 + ZWAVE_NWK_NODE_MASK_SIZE + 2] = {API_VERSION, 0, ZWAVE_NWK_NODE_MASK_SIZE};
+	struct zwave_ctl_role role;
 
 	ARG_UNUSED(p);
 	ARG_UNUSED(len);
 
+	zwave_ctl_get_role(&ctl, &role);
+	if (!role.primary) {
+		res[1] |= API_CAP_SECONDARY;
+	}
+	if (role.sis && role.suc_id == zwave_nwk_node_id(&nwk)) {
+		res[1] |= API_CAP_SIS;
+	}
 	for (int id = 1; id <= ZWAVE_NODE_ID_MAX; id++) {
 		mask_write(&res[3], id, zwave_ctl_node(&ctl, id, NULL) == 0);
 	}
@@ -429,13 +598,20 @@ static void set_node_info(const uint8_t *p, uint8_t len)
 
 static void get_controller_capabilities(const uint8_t *p, uint8_t len)
 {
-	uint8_t caps = CTL_CAP_ORIGINAL_PRIMARY | CTL_CAP_NO_NODES;
+	const uint8_t own = zwave_nwk_node_id(&nwk);
+	struct zwave_ctl_role role;
+	uint8_t caps = CTL_CAP_NO_NODES;
 
 	ARG_UNUSED(p);
 	ARG_UNUSED(len);
 
-	for (int id = ZWAVE_CTL_NODE_ID + 1; id <= ZWAVE_NODE_ID_MAX; id++) {
-		if (zwave_ctl_node(&ctl, id, NULL) == 0) {
+	zwave_ctl_get_role(&ctl, &role);
+	caps |= role.formed ? CTL_CAP_ORIGINAL_PRIMARY : CTL_CAP_OTHER_NETWORK;
+	caps |= role.primary ? 0 : CTL_CAP_SECONDARY;
+	caps |= role.sis ? CTL_CAP_SIS_PRESENT : 0;
+	caps |= role.suc_id != ZWAVE_NODE_ID_UNINIT && role.suc_id == own ? CTL_CAP_SUC : 0;
+	for (int id = 1; id <= ZWAVE_NODE_ID_MAX; id++) {
+		if (id != own && zwave_ctl_node(&ctl, id, NULL) == 0) {
 			caps &= ~CTL_CAP_NO_NODES;
 		}
 	}
@@ -452,8 +628,10 @@ static void soft_reset(const uint8_t *p, uint8_t len)
 	sys_reboot(SYS_REBOOT_COLD);
 #else
 	/* What a reset would end; the network is stored as it is. */
-	(void)zwave_ctl_add_node(&ctl, false);
-	(void)zwave_ctl_remove_node(&ctl, false);
+	(void)zwave_ctl_add_node(&ctl, ZWAVE_CTL_OFF);
+	(void)zwave_ctl_remove_node(&ctl, ZWAVE_CTL_OFF);
+	(void)zwave_ctl_smart_start(&ctl, false);
+	(void)zwave_ctl_learn_mode(&ctl, ZWAVE_CTL_LEARN_OFF);
 	mode.session = 0;
 	notify_started(WAKE_UP_SOFT_RESET);
 #endif
@@ -462,8 +640,7 @@ static void soft_reset(const uint8_t *p, uint8_t len)
 static void get_protocol_version(const uint8_t *p, uint8_t len)
 {
 	/* Revision and build number: none. */
-	static const uint8_t res[] = {
-		PROTOCOL_TYPE_ZWAVE, ZWAVE_PROTOCOL_VERSION, ZWAVE_PROTOCOL_SUB_VERSION, 0, 0, 0};
+	static const uint8_t res[] = {PROTOCOL_TYPE_ZWAVE, HOST_VERSION, HOST_SUB_VERSION, 0, 0, 0};
 
 	ARG_UNUSED(p);
 	ARG_UNUSED(len);
@@ -524,8 +701,8 @@ static void get_library_version(const uint8_t *p, uint8_t len)
 	ARG_UNUSED(p);
 	ARG_UNUSED(len);
 
-	snprintf((char *)res, LIBRARY_VERSION_LEN, "Z-Wave %u.%02u", ZWAVE_PROTOCOL_VERSION,
-		 ZWAVE_PROTOCOL_SUB_VERSION);
+	snprintf((char *)res, LIBRARY_VERSION_LEN, "Z-Wave %u.%02u", HOST_VERSION,
+		 HOST_SUB_VERSION);
 	res[LIBRARY_VERSION_LEN] = LIBRARY_STATIC_CONTROLLER;
 	respond(CMD_GET_LIBRARY_VERSION, res, sizeof(res));
 }
@@ -578,27 +755,45 @@ static void set_default(const uint8_t *p, uint8_t len)
 	}
 }
 
-/** Add or Remove Node. Request: options and mode, session. */
-static void run_mode(uint8_t cmd, int (*set)(struct zwave_ctl *ctl, bool on), const uint8_t *p)
+/** Status for a mode that did not start. */
+static enum mode_status mode_error(int err)
 {
+	return err == -EPERM ? MODE_NOT_PRIMARY : MODE_FAILED;
+}
+
+/** Take the session of a mode and tell that it started: a node may be found right away. */
+static void start_mode(uint8_t cmd, uint8_t session)
+{
+	mode.cmd = cmd;
+	mode.session = session;
+	mode.node_id = ZWAVE_NODE_ID_UNINIT;
+	notify_mode(MODE_STARTED, ZWAVE_NODE_ID_UNINIT, NULL);
+}
+
+/** Add or Remove Node, or Add Primary Controller. Request: options and mode, session. */
+static void run_mode(uint8_t cmd, int (*set)(struct zwave_ctl *ctl, enum zwave_ctl_scope scope),
+		     const uint8_t *p)
+{
+	int ret = -EINVAL;
+
 	switch (p[0] & MODE_MASK) {
 	case MODE_ANY:
 	case MODE_CONTROLLER:
 	case MODE_END_NODE:
-		if (!mode.busy) {
-			mode.cmd = cmd;
-			mode.session = p[1];
-			mode.node_id = ZWAVE_NODE_ID_UNINIT;
-			/* First: a node may be found right away. */
-			notify_mode(MODE_STARTED, ZWAVE_NODE_ID_UNINIT, NULL);
-			if (set(&ctl, true) == 0) {
-				return;
-			}
+	case MODE_EXISTING:
+		if (mode.busy || (p[0] & MODE_OPTION_LR) != 0) {
+			break;
+		}
+		start_mode(cmd, p[1]);
+		ret = set(&ctl, (p[0] & MODE_OPTION_WIDE) != 0 ? ZWAVE_CTL_WIDE : ZWAVE_CTL_DIRECT);
+		if (ret == 0) {
+			return;
 		}
 		break;
 	case MODE_STOP:
 	case MODE_STOP_REPLICATION:
-		if (set(&ctl, false) == 0) {
+		ret = set(&ctl, ZWAVE_CTL_OFF);
+		if (ret == 0) {
 			mode.cmd = cmd;
 			mode.session = p[1];
 			notify_mode(MODE_DONE, mode.node_id, NULL);
@@ -606,19 +801,55 @@ static void run_mode(uint8_t cmd, int (*set)(struct zwave_ctl *ctl, bool on), co
 		}
 		break;
 	default:
-		/* shortcut: no SmartStart; see the controller. */
 		break;
 	}
 	if (p[1] != 0) {
-		notify_node(cmd, p[1], MODE_FAILED, ZWAVE_NODE_ID_UNINIT, NULL);
+		notify_node(cmd, p[1], mode_error(ret), ZWAVE_NODE_ID_UNINIT, NULL);
 	}
 }
 
+/** Request: options and mode, session, and for one mode the NWI and Auth HomeID. */
 static void add_node(const uint8_t *p, uint8_t len)
+{
+	int ret = -EINVAL;
+
+	switch (p[0] & MODE_MASK) {
+	case MODE_SMART_START:
+		if ((p[0] & MODE_OPTION_LR) == 0) {
+			ret = zwave_ctl_smart_start(&ctl, true);
+		}
+		break;
+	case MODE_SMART_START_ADD:
+		if (mode.busy || len < SMART_START_LEN || (p[0] & MODE_OPTION_LR) != 0) {
+			break;
+		}
+		start_mode(CMD_ADD_NODE, p[1]);
+		ret = zwave_ctl_smart_start_add(&ctl, sys_get_be32(&p[SMART_START_NWI]),
+						sys_get_be32(&p[SMART_START_AUTH]));
+		if (ret == 0) {
+			return;
+		}
+		break;
+	case MODE_STOP:
+	case MODE_STOP_REPLICATION:
+		(void)zwave_ctl_smart_start(&ctl, false);
+		__fallthrough;
+	default:
+		run_mode(CMD_ADD_NODE, zwave_ctl_add_node, p);
+		return;
+	}
+	if (p[1] != 0) {
+		notify_node(CMD_ADD_NODE, p[1], ret == 0 ? MODE_STARTED : mode_error(ret),
+			    ZWAVE_NODE_ID_UNINIT, NULL);
+	}
+}
+
+/** Request: options and mode, session. */
+static void add_primary(const uint8_t *p, uint8_t len)
 {
 	ARG_UNUSED(len);
 
-	run_mode(CMD_ADD_NODE, zwave_ctl_add_node, p);
+	run_mode(CMD_ADD_PRIMARY, zwave_ctl_shift_primary, p);
 }
 
 static void remove_node(const uint8_t *p, uint8_t len)
@@ -630,11 +861,101 @@ static void remove_node(const uint8_t *p, uint8_t len)
 
 static void get_suc_node_id(const uint8_t *p, uint8_t len)
 {
+	struct zwave_ctl_role role;
+
 	ARG_UNUSED(p);
 	ARG_UNUSED(len);
 
-	/* shortcut: there is no SUC; see the controller. */
-	respond_byte(CMD_GET_SUC_NODE_ID, ZWAVE_NODE_ID_UNINIT);
+	zwave_ctl_get_role(&ctl, &role);
+	respond_byte(CMD_GET_SUC_NODE_ID, role.suc_id);
+}
+
+/** Request: NodeID, whether to be the SUC, Tx options, capabilities, session. */
+static void set_suc_node_id(const uint8_t *p, uint8_t len)
+{
+	int ret;
+
+	ARG_UNUSED(len);
+
+	/* The answer of another controller may come before this thread goes on. */
+	suc_session = p[4];
+	/* shortcut: a SUC is always a SIS, as 5006 clause 4.5.7.3 has it. */
+	ret = zwave_ctl_set_suc(&ctl, p[0], p[1] != 0);
+	respond_byte(CMD_SET_SUC_NODE_ID, ret == 0 ? STATUS_OK : STATUS_FAIL);
+	if (ret != 0) {
+		suc_session = 0;
+	} else if (p[0] == zwave_nwk_node_id(&nwk)) {
+		suc_session = 0;
+		call_back(CMD_SET_SUC_NODE_ID, p[4], SUC_SET);
+	}
+}
+
+/** Request: NodeID, Tx options, session. */
+static void send_suc_node_id(const uint8_t *p, uint8_t len)
+{
+	ARG_UNUSED(len);
+
+	respond_byte(CMD_SEND_SUC_NODE_ID, STATUS_OK);
+	call_back(CMD_SEND_SUC_NODE_ID, p[2], tx_status(p[0], zwave_ctl_send_suc_id(&ctl, p[0])));
+}
+
+/** Request: session. */
+static void request_network_update(const uint8_t *p, uint8_t len)
+{
+	int ret;
+
+	ARG_UNUSED(len);
+
+	/* The end comes after this: nothing goes on the air before the radio's thread runs. */
+	respond_byte(CMD_REQUEST_NETWORK_UPDATE, STATUS_OK);
+	update_session = p[0];
+	ret = zwave_ctl_request_update(&ctl);
+	if (ret != 0) {
+		call_back(CMD_REQUEST_NETWORK_UPDATE, p[0],
+			  ret == -EBUSY ? UPDATE_WAIT : UPDATE_DISABLED);
+	}
+}
+
+/** Request: intent, session. */
+static void set_learn_mode(const uint8_t *p, uint8_t len)
+{
+	struct zwave_ctl_role role;
+	enum zwave_ctl_learn learn;
+	uint8_t session = learn_session;
+	int ret;
+
+	ARG_UNUSED(len);
+
+	zwave_ctl_get_role(&ctl, &role);
+	switch (p[0]) {
+	case LEARN_OFF:
+		learn = ZWAVE_CTL_LEARN_OFF;
+		break;
+	case LEARN_ANY:
+		/* The network this controller formed is not one to leave. */
+		learn = role.formed ? ZWAVE_CTL_LEARN_JOIN : ZWAVE_CTL_LEARN_LEAVE;
+		break;
+	case LEARN_JOIN_WIDE_OLD:
+	case LEARN_JOIN:
+		learn = ZWAVE_CTL_LEARN_JOIN;
+		break;
+	case LEARN_LEAVE_WIDE_OLD:
+	case LEARN_LEAVE:
+	case LEARN_LEAVE_WIDE:
+		learn = ZWAVE_CTL_LEARN_LEAVE;
+		break;
+	default:
+		respond_byte(CMD_SET_LEARN_MODE, STATUS_FAIL);
+		return;
+	}
+	learn_session = p[1];
+	ret = zwave_ctl_learn_mode(&ctl, learn);
+	respond_byte(CMD_SET_LEARN_MODE, ret == 0 ? STATUS_OK : STATUS_FAIL);
+	if (ret != 0) {
+		learn_session = session;
+	} else if (learn != ZWAVE_CTL_LEARN_OFF) {
+		notify_learn(LEARN_STARTED, ZWAVE_NODE_ID_UNINIT);
+	}
 }
 
 /** Request: NodeID. The Node Information Frame follows as an Application Update. */
@@ -662,7 +983,7 @@ static void remove_failed_node(const uint8_t *p, uint8_t len)
 
 	ARG_UNUSED(len);
 
-	if (p[0] == ZWAVE_CTL_NODE_ID || zwave_ctl_node(&ctl, p[0], NULL) != 0) {
+	if (p[0] == zwave_nwk_node_id(&nwk) || zwave_ctl_node(&ctl, p[0], NULL) != 0) {
 		respond_byte(CMD_REMOVE_FAILED_NODE, FAILED_NOT_IN_LIST);
 		return;
 	}
@@ -706,7 +1027,100 @@ static void delete_return_route(const uint8_t *p, uint8_t len)
 
 	respond_byte(CMD_DELETE_RETURN_ROUTE, STATUS_OK);
 	call_back(CMD_DELETE_RETURN_ROUTE, p[1],
-		  tx_status(p[0], zwave_ctl_delete_return_routes(&ctl, p[0])));
+		  tx_status(p[0], zwave_ctl_delete_return_routes(&ctl, p[0], false)));
+}
+
+/** Take a route from a command: its repeaters, then its data rate. */
+static struct zwave_nwk_route get_route(const uint8_t *p)
+{
+	struct zwave_nwk_route route = {
+		.flags = FIELD_PREP(ZWAVE_NWK_ROUTE_RATE, p[ZWAVE_NWK_MAX_REPEATERS]),
+	};
+
+	while (route.hops < ZWAVE_NWK_MAX_REPEATERS && p[route.hops] != 0) {
+		route.repeaters[route.hops] = p[route.hops];
+		route.hops++;
+	}
+
+	return route;
+}
+
+/** Request: NodeID, destination of the routes, the first route, session. */
+static void assign_priority_return_route(const uint8_t *p, uint8_t len)
+{
+	const struct zwave_nwk_route route = get_route(&p[2]);
+
+	ARG_UNUSED(len);
+
+	respond_byte(CMD_ASSIGN_PRIORITY_RETURN_ROUTE, STATUS_OK);
+	call_back(
+		CMD_ASSIGN_PRIORITY_RETURN_ROUTE, p[2 + ROUTE_LEN],
+		tx_status(p[0], zwave_ctl_assign_priority_return_route(&ctl, p[0], p[1], &route)));
+}
+
+/** Request: NodeID, session. */
+static void assign_suc_return_route(const uint8_t *p, uint8_t len)
+{
+	ARG_UNUSED(len);
+
+	respond_byte(CMD_ASSIGN_SUC_RETURN_ROUTE, STATUS_OK);
+	call_back(CMD_ASSIGN_SUC_RETURN_ROUTE, p[1],
+		  tx_status(p[0], zwave_ctl_assign_suc_return_routes(&ctl, p[0], NULL)));
+}
+
+/** Request: NodeID, the first route, session. */
+static void assign_priority_suc_return_route(const uint8_t *p, uint8_t len)
+{
+	const struct zwave_nwk_route route = get_route(&p[1]);
+
+	ARG_UNUSED(len);
+
+	respond_byte(CMD_ASSIGN_PRIORITY_SUC_RETURN_ROUTE, STATUS_OK);
+	call_back(CMD_ASSIGN_PRIORITY_SUC_RETURN_ROUTE, p[1 + ROUTE_LEN],
+		  tx_status(p[0], zwave_ctl_assign_suc_return_routes(&ctl, p[0], &route)));
+}
+
+/** Request: NodeID, session. */
+static void delete_suc_return_route(const uint8_t *p, uint8_t len)
+{
+	ARG_UNUSED(len);
+
+	respond_byte(CMD_DELETE_SUC_RETURN_ROUTE, STATUS_OK);
+	call_back(CMD_DELETE_SUC_RETURN_ROUTE, p[1],
+		  tx_status(p[0], zwave_ctl_delete_return_routes(&ctl, p[0], true)));
+}
+
+/** Request: NodeID, and the route unless it is to be forgotten. */
+static void set_priority_route(const uint8_t *p, uint8_t len)
+{
+	uint8_t res[] = {p[0], STATUS_FAIL};
+	struct zwave_nwk_route route;
+
+	if (len == 1) {
+		res[1] = zwave_ctl_set_priority_route(&ctl, p[0], NULL) == 0;
+	} else if (len >= 1 + ROUTE_LEN && p[ROUTE_LEN] <= ZWAVE_RADIO_RATE_R3 + 1) {
+		route = get_route(&p[1]);
+		res[1] = zwave_ctl_set_priority_route(&ctl, p[0], &route) == 0;
+	}
+	respond(CMD_SET_PRIORITY_ROUTE, res, sizeof(res));
+}
+
+/** Request: NodeID. */
+static void get_priority_route(const uint8_t *p, uint8_t len)
+{
+	uint8_t res[2 + ROUTE_LEN] = {p[0], ROUTE_NONE};
+	struct zwave_nwk_route route = {0};
+
+	ARG_UNUSED(len);
+
+	if (zwave_ctl_priority_route(&ctl, p[0], &route)) {
+		res[1] = ROUTE_PRIORITY;
+	} else if (zwave_nwk_last_route(&nwk, p[0], &route)) {
+		res[1] = ROUTE_LAST;
+	}
+	memcpy(&res[2], route.repeaters, route.hops);
+	res[2 + ZWAVE_NWK_MAX_REPEATERS] = FIELD_GET(ZWAVE_NWK_ROUTE_RATE, route.flags);
+	respond(CMD_GET_PRIORITY_ROUTE, res, sizeof(res));
 }
 
 /** Request: NodeID, session. It has callbacks but no response. */
@@ -771,11 +1185,22 @@ static const struct {
 	{CMD_APPLICATION_UPDATE, 0, NULL},
 	{CMD_ADD_NODE, 2, add_node},
 	{CMD_REMOVE_NODE, 2, remove_node},
+	{CMD_ADD_PRIMARY, 2, add_primary},
+	{CMD_ASSIGN_PRIORITY_RETURN_ROUTE, 3 + ROUTE_LEN, assign_priority_return_route},
+	{CMD_SET_LEARN_MODE, 2, set_learn_mode},
+	{CMD_ASSIGN_SUC_RETURN_ROUTE, 2, assign_suc_return_route},
+	{CMD_REQUEST_NETWORK_UPDATE, 1, request_network_update},
+	{CMD_SET_SUC_NODE_ID, 5, set_suc_node_id},
+	{CMD_DELETE_SUC_RETURN_ROUTE, 2, delete_suc_return_route},
 	{CMD_GET_SUC_NODE_ID, 0, get_suc_node_id},
+	{CMD_SEND_SUC_NODE_ID, 3, send_suc_node_id},
+	{CMD_ASSIGN_PRIORITY_SUC_RETURN_ROUTE, 2 + ROUTE_LEN, assign_priority_suc_return_route},
 	{CMD_REQUEST_NODE_INFO, 1, request_node_info},
 	{CMD_REMOVE_FAILED_NODE, 2, remove_failed_node},
 	{CMD_IS_FAILED_NODE, 1, is_failed_node},
 	{CMD_GET_NEIGHBORS, 3, get_neighbors},
+	{CMD_GET_PRIORITY_ROUTE, 1, get_priority_route},
+	{CMD_SET_PRIORITY_ROUTE, 1, set_priority_route},
 };
 
 static void get_capabilities(const uint8_t *p, uint8_t len)
@@ -829,6 +1254,8 @@ int zwave_serial_api_start(const struct zwave_serial_api_config *cfg)
 	static const struct zwave_ctl_cb ctl_cb = {
 		.event = on_ctl_event,
 		.node_info = on_ctl_node_info,
+		.smart_start = on_ctl_smart_start,
+		.registered = on_ctl_registered,
 	};
 	int ret;
 

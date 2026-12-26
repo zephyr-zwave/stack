@@ -130,16 +130,46 @@ enum zwave_protocol_cmd {
 	ZWAVE_CMD_COMMAND_COMPLETE = 0x07,
 	/** Transfer Presentation. */
 	ZWAVE_CMD_TRANSFER_PRESENTATION = 0x08,
+	/** Transfer Node Information. */
+	ZWAVE_CMD_TRANSFER_NODE_INFO = 0x09,
+	/** Transfer Range Information. */
+	ZWAVE_CMD_TRANSFER_RANGE_INFO = 0x0A,
+	/** Transfer End. */
+	ZWAVE_CMD_TRANSFER_END = 0x0B,
 	/** Assign Return Route. */
 	ZWAVE_CMD_ASSIGN_RETURN_ROUTE = 0x0C,
+	/** New Node Registered. */
+	ZWAVE_CMD_NEW_NODE_REGISTERED = 0x0D,
+	/** New Range Registered. */
+	ZWAVE_CMD_NEW_RANGE_REGISTERED = 0x0E,
+	/** Transfer New Primary Controller Complete. */
+	ZWAVE_CMD_TRANSFER_NEW_PRIMARY = 0x0F,
+	/** Automatic Controller Update Start. */
+	ZWAVE_CMD_UPDATE_START = 0x10,
+	/** SUC Node ID. */
+	ZWAVE_CMD_SUC_NODE_ID = 0x11,
+	/** Set SUC. */
+	ZWAVE_CMD_SET_SUC = 0x12,
+	/** Set SUC ACK. */
+	ZWAVE_CMD_SET_SUC_ACK = 0x13,
 	/** Assign SUC Return Route. */
 	ZWAVE_CMD_ASSIGN_SUC_RETURN_ROUTE = 0x14,
+	/** Static Route Request. */
+	ZWAVE_CMD_STATIC_ROUTE_REQUEST = 0x15,
 	/** Lost. */
 	ZWAVE_CMD_LOST = 0x16,
 	/** Accept Lost. */
 	ZWAVE_CMD_ACCEPT_LOST = 0x17,
 	/** NOP Power. */
 	ZWAVE_CMD_NOP_POWER = 0x18,
+	/** Reserve Node IDs. */
+	ZWAVE_CMD_RESERVE_NODE_IDS = 0x19,
+	/** Reserved IDs. */
+	ZWAVE_CMD_RESERVED_IDS = 0x1A,
+	/** Nodes Exist. */
+	ZWAVE_CMD_NODES_EXIST = 0x1F,
+	/** Nodes Exist Reply. */
+	ZWAVE_CMD_NODES_EXIST_REPLY = 0x20,
 	/** Set NWI Mode. */
 	ZWAVE_CMD_SET_NWI_MODE = 0x22,
 	/** Exclude Request. */
@@ -325,6 +355,66 @@ int zwave_nwk_send_direct(struct zwave_nwk *nwk, uint32_t home_id, uint32_t ack_
 			  uint8_t dst, const uint8_t *data, uint8_t len, bool ack,
 			  enum zwave_radio_rate rate, uint16_t wake_up_ms);
 
+/**
+ * @brief Send a DLPDU over a route, once.
+ *
+ * @param nwk The network layer.
+ * @param home_id HomeID to send on, or 0 for this node's; a joining node answers on this node's.
+ * @param dst Destination NodeID.
+ * @param route The route; not direct.
+ * @param data The DLPDU.
+ * @param len Its length.
+ * @retval 0 Delivered.
+ * @retval -ETIMEDOUT Not delivered.
+ * @return Another error of @ref zwave_mac_send.
+ */
+int zwave_nwk_send_via(struct zwave_nwk *nwk, uint32_t home_id, uint8_t dst,
+		       const struct zwave_nwk_route *route, const uint8_t *data, uint8_t len);
+
+/**
+ * @brief Send a frame to HomeID 0 and NodeID 0, where a controller that just left listens (5006
+ *	  clause 4.5.5.1).
+ *
+ * @param nwk The network layer.
+ * @param data The DLPDU.
+ * @param len Its length.
+ * @param rate Data rate.
+ * @return The result of @ref zwave_mac_send.
+ */
+int zwave_nwk_send_no_home(struct zwave_nwk *nwk, const uint8_t *data, uint8_t len,
+			   enum zwave_radio_rate rate);
+
+/** Send the Node Information Frame Command to @p dst in direct range (5006 clause 4.3.2.1). */
+int zwave_nwk_send_nif(struct zwave_nwk *nwk, uint8_t dst, enum zwave_radio_rate rate);
+
+/** Tell the network to turn NWI mode on for @p minutes, or off with 0 (5006 clause 4.3.2.29). */
+int zwave_nwk_send_nwi_mode(struct zwave_nwk *nwk, uint8_t minutes);
+
+/** Send a Command Complete Command with the next sequence number (5006 clause 4.3.2.7). */
+void zwave_nwk_send_complete(struct zwave_nwk *nwk, uint8_t dst);
+
+/** Take a new HomeID and NodeID. */
+void zwave_nwk_set_address(struct zwave_nwk *nwk, uint32_t home_id, uint8_t node_id);
+
+/**
+ * @brief Remember the route that last worked to @p dst (5006 clause 4.5.1.3), or forget it.
+ *
+ * @param nwk The network layer.
+ * @param dst NodeID.
+ * @param route The route, or NULL if direct range works or the route does not.
+ */
+void zwave_nwk_set_last_route(struct zwave_nwk *nwk, uint8_t dst,
+			      const struct zwave_nwk_route *route);
+
+/** @ref zwave_nwk_learn_mode, for a controller too, which gets @ref zwave_ctl_learned. */
+int zwave_nwk_learn(struct zwave_nwk *nwk, bool on);
+
+/**
+ * @brief Hear every HomeID in learn mode, except a SmartStart one, to repeat for others in NWI
+ *	  mode and when a controller wants to; call after any of that changed.
+ */
+void zwave_nwk_update_promiscuous(struct zwave_nwk *nwk);
+
 /** Whether a node can wake FL nodes with a beam (5006 clause 4.3.2.1). */
 bool zwave_ctl_node_beams(const struct zwave_ctl_node *node);
 
@@ -344,6 +434,12 @@ bool zwave_ctl_node_repeats(const struct zwave_ctl_node *node);
  */
 uint8_t zwave_ctl_routes(struct zwave_ctl *ctl, uint8_t from, uint8_t to,
 			 struct zwave_nwk_route *routes, uint8_t max);
+
+/** Whether a controller adds or removes nodes or waits for SmartStart ones, on any HomeID. */
+bool zwave_ctl_hears_all(const struct zwave_ctl *ctl);
+
+/** Tell a controller how its learn mode ended. */
+void zwave_ctl_learned(struct zwave_ctl *ctl, enum zwave_nwk_event event);
 
 /**
  * @brief Whether a controller takes a frame from outside its network: a Node Information Frame,

@@ -735,7 +735,7 @@ int zwave_mac_send(struct zwave_mac *mac, const struct zwave_mac_tx *tx)
 {
 	const struct zwave_mac_frame f = {
 		.ch3 = zwave_mac_ch3(mac),
-		.home_id = tx->home_id != 0 ? tx->home_id : mac->home_id,
+		.home_id = tx->home_id != 0 || tx->no_home ? tx->home_id : mac->home_id,
 		.src = tx->keep_src ? tx->src : mac->node_id,
 		.dst = tx->dst,
 		.header_type = tx->explore              ? ZWAVE_MAC_HDR_EXPLORE

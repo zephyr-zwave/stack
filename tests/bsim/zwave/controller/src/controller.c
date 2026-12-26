@@ -203,9 +203,9 @@ ZTEST(zwave_controller, test_light)
 	zassert_equal(zwave_ctl_node(&ctl, FIRST_ID, NULL), -ENOENT);
 
 	/* Neither mode takes a node that does not ask; one can be left and changed. */
-	zassert_ok(zwave_ctl_remove_node(&ctl, true));
-	zassert_ok(zwave_ctl_remove_node(&ctl, false));
-	zassert_ok(zwave_ctl_add_node(&ctl, true));
+	zassert_ok(zwave_ctl_remove_node(&ctl, ZWAVE_CTL_DIRECT));
+	zassert_ok(zwave_ctl_remove_node(&ctl, ZWAVE_CTL_OFF));
+	zassert_ok(zwave_ctl_add_node(&ctl, ZWAVE_CTL_DIRECT));
 	expect(LIGHT_ADDED, ZWAVE_CTL_EVT_NODE_ADDED, FIRST_ID);
 	zassert_equal(nif_id, FIRST_ID);
 	zassert_true(nif_switch, "no Binary Switch in the NIF");
@@ -231,14 +231,14 @@ ZTEST(zwave_controller, test_light)
 	k_sleep(SETTLE);
 	zassert_equal(nif_id, FIRST_ID);
 
-	zassert_ok(zwave_ctl_remove_node(&ctl, true));
+	zassert_ok(zwave_ctl_remove_node(&ctl, ZWAVE_CTL_DIRECT));
 	expect(LIGHT_REMOVED, ZWAVE_CTL_EVT_NODE_REMOVED, FIRST_ID);
 	zassert_equal(zwave_ctl_node(&ctl, FIRST_ID, NULL), -ENOENT);
 	restart();
 	zassert_equal(zwave_ctl_node(&ctl, FIRST_ID, NULL), -ENOENT, "still stored");
 
 	/* The next one gets another NodeID. */
-	zassert_ok(zwave_ctl_add_node(&ctl, true));
+	zassert_ok(zwave_ctl_add_node(&ctl, ZWAVE_CTL_DIRECT));
 	expect(LIGHT_ADDED_AGAIN, ZWAVE_CTL_EVT_NODE_ADDED, SECOND_ID);
 	check_switch(SECOND_ID, 0xFF);
 
@@ -249,10 +249,10 @@ ZTEST(zwave_controller, test_light)
 	restart();
 	zassert_equal(zwave_nwk_home_id(&nwk), home_id);
 	zassert_equal(zwave_ctl_node(&ctl, SECOND_ID, NULL), -ENOENT, "still stored");
-	zassert_ok(zwave_ctl_remove_node(&ctl, true));
+	zassert_ok(zwave_ctl_remove_node(&ctl, ZWAVE_CTL_DIRECT));
 	expect(LIGHT_REMOVED_FOREIGN, ZWAVE_CTL_EVT_NODE_REMOVED, 0);
 
-	zassert_ok(zwave_ctl_add_node(&ctl, true));
+	zassert_ok(zwave_ctl_add_node(&ctl, ZWAVE_CTL_DIRECT));
 	expect(LIGHT_ADDED_FOREIGN, ZWAVE_CTL_EVT_NODE_ADDED, FIRST_ID);
 
 	/* Only a node that does not answer can be dropped. */

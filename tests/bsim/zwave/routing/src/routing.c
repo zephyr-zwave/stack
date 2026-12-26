@@ -188,9 +188,9 @@ ZTEST(zwave_routing, test_fl_node_behind_repeater)
 
 	zassert_ok(zwave_ctl_init(&ctl, &nwk, radio, &ctl_info, &nwk_cb, &ctl_cb));
 	zassert_ok(zwave_ctl_start(&ctl));
-	zassert_ok(zwave_ctl_add_node(&ctl, true));
+	zassert_ok(zwave_ctl_add_node(&ctl, ZWAVE_CTL_DIRECT));
 	expect(ZWAVE_CTL_EVT_NODE_ADDED, REPEATER);
-	zassert_ok(zwave_ctl_add_node(&ctl, true));
+	zassert_ok(zwave_ctl_add_node(&ctl, ZWAVE_CTL_DIRECT));
 	k_sleep(JOIN_FL_NODE);
 	expect(ZWAVE_CTL_EVT_NODE_ADDED, FL_NODE);
 	check_neighbours(FL_NODE, false, BIT(ZWAVE_CTL_NODE_ID - 1) | BIT(REPEATER - 1));
@@ -223,7 +223,7 @@ ZTEST(zwave_routing, test_fl_node_behind_repeater)
 	zassert_ok(zwave_ctl_assign_return_routes(&ctl, REPEATER, FL_NODE));
 	zassert_equal(zwave_ctl_assign_return_routes(&ctl, FL_NODE, FL_NODE + 1), -ENOENT);
 	(void)check_switch(0x00);
-	zassert_ok(zwave_ctl_delete_return_routes(&ctl, FL_NODE));
+	zassert_ok(zwave_ctl_delete_return_routes(&ctl, FL_NODE, false));
 
 	/* A repeater that sends no beams is no way to an FL node. */
 	ctl.nodes[REPEATER - 1].capability[1] &= ~NIF1_BEAM;
