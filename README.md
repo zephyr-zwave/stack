@@ -54,40 +54,42 @@ Silicon Labs' end device demo.
 | ITU-T G.9959 clause 7, 5005, 5013 | PHY and frequency plans | Partial | Radio driver API and EFR32 (RAIL) driver, which also runs in simulation, on models of RAIL; R1, R2 and R3; all 10 frequency plans pass frames in simulation. On hardware too: 20 acknowledged frames each way between two boards on every channel and rate of ANZ, CN, HK, IL, KR and US, and commands of a light on EU, IN, RU and JP. The time from a received frame to its ACK, beams and power steps were measured on hardware. The 5013 test cases need RF equipment and were not run; `zwave_radio stream` and `count` are there for them. |
 | ITU-T G.9959 clause 8, 5004, 5011 | MAC | Partial | Singlecast, multicast, broadcast, ACK, retransmission, LBT and random backoff, HomeID filtering, Explore MPDUs, channel configurations 1, 2 and 3 (3, for JP and KR, both on hardware); `CONFIG_ZWAVE_MAC_REGION_*` chooses the plan. Beams, 1000 ms and 250 ms: receiving (FLiRS nodes), and sending, on hardware too; fragmented beams in channel configuration 3, both ways (JP on hardware). The transmission rules of JP (ARIB STD-T108: a pause of 2 ms, 238 s on the air per channel and hour) and KR (listening for 5 ms, a pause of 50 ms) are applied by the driver; the timing of both was measured on hardware, on JP frequencies; an acknowledged frame takes 4 ms more on KR than elsewhere. A busy channel is tested in simulation; in channel configuration 3 a frame then takes another channel. The 5011 test cases were checked against the code by reading; sim tests follow them. |
 | ITU-T G.9959 clause 10 | SAR (Transport Service) | Partial | As the Transport Service Command Class, below. Datagrams of up to 117 bytes, not 1350, and no sending of segmented multicasts: nothing needs them. |
-| 5006 chapter 4, 5012 | Classic network layer | Partial | End nodes, and a controller that adds nodes and routes to them; see the network layer table. The 5012 test cases were checked against the code by reading, not run as such. |
+| 5006 chapter 4, 5012 | Classic network layer | Partial | End nodes and controllers; see the network layer table, and [docs/5006.md](docs/5006.md) for each clause. The 5012 test cases were checked against the code by reading, not run as such. |
 | 5006 chapter 6, 5009, 5007, 5008, 5010 | Z-Wave Long Range | No | |
 | 5046 chapters 2 to 6 | Command classes | Partial | 21 of 137 in part or in full, the No Operation and Z-Wave Protocol classes included; see the command class table. |
 | 5046 chapter 7 | Z-Wave Plus v2 device types | Partial | Binary Switch, always listening (`samples/zwave/light`) or battery powered (`samples/zwave/siren`), and Door Lock (`samples/zwave/door_lock`), with S2 Access Control or S0. Every command class Z-Wave Plus v2 requires is there, some in part. |
 | 5046 clauses 4.2.5 to 4.2.7 | Security | Partial | S2 version 2 and S0 for a joining node; see the security table. |
 | 5044, 5043 | SmartStart QR code, provisioning information | Partial | QR code version 1 with the ProductType and ProductID TLVs; none of the other 5043 types. |
-| 5023 | Host API (Serial API) | Partial | What zwave-js needs to start, add, use and remove nodes, their neighbours and return routes (`samples/zwave/serial_api`). No SUC/SIS, priority routes, SmartStart, NVM backup, RF region commands, Send Data abort or Tx Status Report. Tested on hardware with the door lock, and with the light over a route. |
+| 5023 | Host API (Serial API) | Partial | What zwave-js needs to start, add (also network wide and by SmartStart), use and remove nodes, their neighbours and routes, SUC/SIS, network updates, learn mode and primary shift (`samples/zwave/serial_api`). Hosts are told protocol version 6.01, for zwave-js decides by it whether there is SmartStart. No NVM backup, RF region commands, reduced power, Send Data abort or Tx Status Report. Tested on hardware with the door lock and the light, also over a route. |
 | 5032, 5037, 5042 | Registries | Yes | Lifeline commands, icon types and indicator IDs come from them. |
 
 ### Network layer (5006 chapter 4)
 
 The controller (`CONFIG_ZWAVE_NWK_CONTROLLER`) is tested in simulation, and on hardware for inclusion,
-exclusion, waking a sleeping node, neighbour discovery, and routes with one repeater: over our light to
-Silicon Labs' node and back, and over that node to our light.
+exclusion, SmartStart in direct range, waking a sleeping node, neighbour discovery, SUC return routes, and
+routes with one repeater: over our light to Silicon Labs' node and back, and over that node to our light.
+Two of our controllers shared a network on hardware: replication, a network update, handing over the SIS
+role, and exclusion. The other parts were tried in simulation only.
 
 | Feature | End node | Controller |
 |---------|----------|------------|
-| Classic inclusion and exclusion | Yes (learn mode) | Yes, in direct range, also excluding nodes of other networks; no learn mode |
-| SmartStart inclusion, Included Node Information | Yes | No |
-| Network Wide Inclusion and Exclusion, Set NWI Mode, Exclude Request | Yes: joins and leaves over repeaters, on hardware too, with Silicon Labs' controller and repeater, and repeats for others | No |
+| Classic inclusion and exclusion | Yes (learn mode) | Yes, also excluding nodes of other networks; joins and leaves networks itself (learn mode) |
+| SmartStart inclusion, Included Node Information | Yes | Yes; over a repeater in simulation only |
+| Network Wide Inclusion and Exclusion, Set NWI Mode, Exclude Request | Yes: joins and leaves over repeaters, on hardware too, with Silicon Labs' controller and repeater, and repeats for others | Yes; simulation only |
 | Node Information, Request Node Information | Yes | Yes |
 | Neighbour discovery: Find and Get Nodes in Range, NOP Power, Range Info, Command Complete | Yes | Yes, at inclusion and on request, for always listening and FLiRS nodes; bad links are not measured |
 | Return routes: Assign Return Route | Yes | Yes; deleting them assigns empty ones, as 5006 describes no other way |
-| Priority and SUC return routes | Yes, on hardware too | No |
-| Routed frames: sending, repeating, Routed ACK with the RSSI at each repeater | Yes | Yes: the last working route, direct range, then the shortest ones over the known neighbours |
+| Priority and SUC return routes | Yes, on hardware too | Yes; priority ones in simulation only |
+| Routed frames: sending, repeating, Routed ACK with the RSSI at each repeater | Yes | Yes: a priority route, the last working route, direct range, then the shortest ones over the known neighbours |
 | Routed Error, silent ACK | Yes | Yes |
-| Explore frames | Yes: Normal, Inclusion Request and Search Result, repeating, and finding a route when all others fail. Repeating is tested on hardware too, finding a route in simulation only. FLiRS nodes do not repeat | Repeats and answers them; takes no Inclusion Request |
-| Lost, Accept Lost | Passes Lost on to the SUC, in simulation only; 5006 forbids sending it | No |
+| Explore frames | Yes: Normal, Inclusion Request and Search Result, repeating, and finding a route when all others fail. Repeating is tested on hardware too, finding a route in simulation only. FLiRS nodes do not repeat | Repeats and answers them, and takes Inclusion Requests |
+| Lost, Accept Lost | Passes Lost on to the SUC, in simulation only; 5006 forbids sending it | Answers it as the SUC, or passes it on; simulation only |
 | Falling back from 100 to 40 kbit/s, for each node and route (not required) | Yes; simulation only | Yes; simulation only |
 | Network Layer Security (covered commands only S2 encrypted) | Yes | No |
-| Keeping HomeID, NodeID and return routes across reboots | Yes | HomeID, node list and neighbours |
+| Keeping HomeID, NodeID and return routes across reboots | Yes | HomeID, node list, neighbours, roles and priority routes |
 | Forming a network, node list, removing failed nodes | N/A | Yes |
 | Routing table | N/A | Yes |
-| SUC and SIS, controller replication, network updates | N/A | No |
+| SUC and SIS, inclusion controller, primary shift, controller replication, network updates | N/A | Yes; an update always sends the whole node list. Primary shift and inclusion for a SIS in simulation only |
 | Frequently listening (FLiRS) nodes: sleep, wake-up beam detection | Yes; waking others too, also as the last repeater of a route | Waking them: yes. It never sleeps itself |
 | Sleeping nodes that wake up by themselves (Wake Up) | No | No |
 
@@ -118,7 +120,7 @@ for it, and the certification tests have not been run.
 ### Leaving out what a node does not need
 
 An end node has no controller code: `CONFIG_ZWAVE_NWK_CONTROLLER` is off by default, and only the
-Serial API controller sets it. In the door lock it would add 3.4 KB of flash. The other options
+Serial API controller sets it. It takes 11 KB of flash. The other options
 that decide the size are `CONFIG_ZWAVE_SERIAL_API`, `CONFIG_ZWAVE_APP_S2`, `CONFIG_ZWAVE_APP_S0`
 and one per optional command class.
 
@@ -142,10 +144,10 @@ The release is the reference for size, in bytes on `zgm230_rb4205b`, without the
 
 | Sample | Release flash | Release RAM | Debug flash | Debug RAM |
 |--------|---------------|-------------|-------------|-----------|
-| Light | 139,980 | 36,952 | 192,632 | 44,320 |
-| Siren | 154,308 | 37,904 | 197,440 | 44,792 |
-| Door lock | 157,104 | 38,560 | 200,652 | 45,448 |
-| Serial API controller | 126,688 | 38,138 | 140,548 | 41,850 |
+| Light | 145,196 | 38,328 | 197,988 | 45,696 |
+| Siren | 159,532 | 39,280 | 202,792 | 46,176 |
+| Door lock | 162,304 | 39,936 | 205,988 | 46,832 |
+| Serial API controller | 139,552 | 40,050 | 153,852 | 43,762 |
 
 With MCUboot an application can have up to 221,034 bytes. The bootloader has 24 kB of the flash and
 uses 23,952 bytes, thanks to link-time optimization and the options in the samples'
@@ -322,7 +324,7 @@ zwave/tools/docker/run.sh west twister -p efr32zg23_bsim --fixture bsim_multi_te
 ```
 
 A test (`tests/bsim/zwave`) runs in one device, which holds the stack under test on its own
-radio. Except in `controller`, `routing`, `multihop` and `serial_api`, where the nodes each run a full stack on a
+radio. Except in `controller`, `inclusion`, `roles`, `routing`, `multihop` and `serial_api`, where the nodes each run a full stack on a
 device of their own, its other radios, the test's peers, are the radios of further devices, driven over a
 BabbleSim side channel (`tests/bsim/zwave/common`). `tests_scripts` has the script that starts
 the devices and the phy.
@@ -337,6 +339,10 @@ last two repeaters at a time compete to pass on an Explore Frame.
 
 There each device has random numbers of its own, the same in every run; set `SEED` to another
 number to get others.
+
+In `inclusion` a node out of the controller's range joins, leaves and joins by SmartStart over a
+repeater. In `roles` two controllers share a network with two end nodes, and hand each other the SIS
+and primary roles.
 
 In `serial_api` the controller has a host outside the simulation: a script that checks single
 frames, and zwave-js, which adds the light with S2, switches it and removes it. An extra device
@@ -354,7 +360,7 @@ On the boards, the `zwave_radio` and `zwave_mac` shell samples drive the radio a
 
 The controller is either our own, `samples/zwave/serial_api`, or Silicon Labs' firmware. Ours needs no
 bootloader: `west build -b zgm230_rb4205b zwave/samples/zwave/serial_api` and `west flash`, then use
-`tools/zwave-js/zwjs.mjs` as below, except for `smartstart`.
+`tools/zwave-js/zwjs.mjs` as below.
 
 Silicon Labs' prebuilt NCP Serial API Controller is a black-box peer. It is in
 `demo-applications.zip` of the [simplicity_sdk](https://github.com/SiliconLabs/simplicity_sdk)
