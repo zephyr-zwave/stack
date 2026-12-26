@@ -41,11 +41,10 @@ LOG_MODULE_REGISTER(zwave_radio_efr32, CONFIG_ZWAVE_RADIO_LOG_LEVEL);
 #define RSSI_PER_DBM 4
 
 /**
- * Words of RAIL's RX channel hopping buffer. Measured: RAIL needs 1050 for the 3 channels of
- * the EU plan and TBD with Long Range on a fourth, and writes the size it needs into buffer_words
- * when given less.
+ * Words of RAIL's RX channel hopping buffer. Measured: RAIL needs 1050 in every plan, also for four
+ * channels, and writes the size it needs into buffer_words when given less.
  */
-#define HOP_BUFFER_WORDS 1500
+#define HOP_BUFFER_WORDS 1100
 
 /**
  * Latest start of an answer that goes without a CCA, in µs after the frame. JP and KR allow 2 ms;
@@ -89,8 +88,8 @@ LOG_MODULE_REGISTER(zwave_radio_efr32, CONFIG_ZWAVE_RADIO_LOG_LEVEL);
 #define BEAM_FRAME_US_R2  5090
 /** ...and at R3: 960 and the gap (measured: 8 frames more take 9.1 ms more). */
 #define BEAM_FRAME_US_R3  1140
-/** ...and at LR1: 1040 and the gap. */
-#define BEAM_FRAME_US_LR1 1220
+/** ...and at LR1: 1040 and the gap (measured: 729 frames more take 824.4 ms more). */
+#define BEAM_FRAME_US_LR1 1131
 
 /** Longest a beam check can take before it is deemed failed. */
 #define BEAM_TIMEOUT K_MSEC(200)
