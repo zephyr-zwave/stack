@@ -83,6 +83,8 @@ static const uint8_t reply_hop_ms[ZWAVE_RADIO_RATE_COUNT] = {
 #define EXPLORE_BACKOFF_HOP_MS     200
 /** Explore Frames alike within this time are copies of one; the last hop is later by less. */
 #define EXPLORE_DUPLICATE_MS       4000
+/** How often a sender that waits for the answer to an Explore Frame looks if it was given up. */
+#define GIVE_UP_CHECK_MS           100
 /** How long learn mode tries direct range alone: nwkLearnModeMinDuration (5006 Table 4.73). */
 #define LEARN_CLASSIC_TIME         K_SECONDS(2)
 /** Between two network wide requests: nwkLearnModeNetworkWideMinDuration. */
@@ -1988,6 +1990,12 @@ static uint8_t candidates(struct zwave_nwk *nwk, uint8_t dst,
 	return n;
 }
 
+/** Whether the sender gave a frame up. */
+static bool given_up(const struct zwave_nwk_tx *tx)
+{
+	return tx->cancel != NULL && atomic_get(tx->cancel);
+}
+
 /** Send over @p route, or directly if it has no hops, unless it was given up; tell how it went. */
 static int send_over(struct zwave_nwk *nwk, const struct zwave_nwk_tx *tx,
 		     const struct zwave_nwk_route *route, uint16_t wake_up_ms,
@@ -1996,7 +2004,7 @@ static int send_over(struct zwave_nwk *nwk, const struct zwave_nwk_tx *tx,
 	int ret;
 
 	/* shortcut: an attempt under way goes on, some seconds at most; stop it if hosts mind. */
-	if (tx->cancel != NULL && atomic_get(tx->cancel)) {
+	if (given_up(tx)) {
 		return -ECANCELED;
 	}
 	report->attempts++;
@@ -2054,15 +2062,15 @@ static bool slow_down(struct zwave_nwk *nwk, uint8_t dst, struct zwave_nwk_route
  *	  found (5006 clause 4.5.1.8).
  *
  * @param nwk The network layer.
- * @param dst Destination NodeID.
- * @param data The DLPDU.
- * @param len Its length.
+ * @param tx The frame.
  * @param report Told the route found.
- * @return 0, -ETIMEDOUT, or an error of the MAC.
+ * @return 0, -ETIMEDOUT, -ECANCELED, or an error of the MAC.
  */
-static int explore(struct zwave_nwk *nwk, uint8_t dst, const uint8_t *data, uint8_t len,
+static int explore(struct zwave_nwk *nwk, const struct zwave_nwk_tx *tx,
 		   struct zwave_nwk_tx_report *report)
 {
+	const uint8_t dst = tx->dst;
+	int64_t end;
 	int ret;
 
 	k_mutex_lock(&nwk->routed_lock, K_FOREVER);
@@ -2072,11 +2080,15 @@ static int explore(struct zwave_nwk *nwk, uint8_t dst, const uint8_t *data, uint
 	atomic_set(&nwk->explore_wanted, true);
 	/* The answer comes without a beam. */
 	zwave_mac_allow_sleep(&nwk->mac, false);
-	ret = send_explore(nwk, ZWAVE_NWK_EXPLORE_NORMAL, 0, dst, false, nwk->explore_seq, data,
-			   len);
-	if (ret == 0 &&
-	    k_sem_take(&nwk->routed_ack_sem, K_MSEC(CONFIG_ZWAVE_NWK_EXPLORE_TIMEOUT_MS)) != 0) {
-		ret = -ETIMEDOUT;
+	ret = send_explore(nwk, ZWAVE_NWK_EXPLORE_NORMAL, 0, dst, false, nwk->explore_seq, tx->data,
+			   tx->len);
+	end = k_uptime_get() + CONFIG_ZWAVE_NWK_EXPLORE_TIMEOUT_MS;
+	while (ret == 0 && k_sem_take(&nwk->routed_ack_sem, K_MSEC(GIVE_UP_CHECK_MS)) != 0) {
+		if (given_up(tx)) {
+			ret = -ECANCELED;
+		} else if (k_uptime_get() >= end) {
+			ret = -ETIMEDOUT;
+		}
 	}
 	atomic_set(&nwk->explore_wanted, false);
 	update_sleep(nwk);
@@ -2190,13 +2202,13 @@ static int send_reported(struct zwave_nwk *nwk, const struct zwave_nwk_tx *tx,
 	if (!tx->explore || (ret != -ETIMEDOUT && ret != -EBUSY)) {
 		return ret;
 	}
-	if (tx->cancel != NULL && atomic_get(tx->cancel)) {
+	if (given_up(tx)) {
 		return -ECANCELED;
 	}
 	report->attempts++;
 	report->scheme = ZWAVE_NWK_SCHEME_EXPLORE;
 
-	return explore(nwk, dst, tx->data, tx->len, report);
+	return explore(nwk, tx, report);
 }
 
 int zwave_nwk_send_tx(struct zwave_nwk *nwk, const struct zwave_nwk_tx *tx)
