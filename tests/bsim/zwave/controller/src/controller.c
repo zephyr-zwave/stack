@@ -256,7 +256,7 @@ ZTEST(zwave_controller, test_light)
 	expect(LIGHT_ADDED_FOREIGN, ZWAVE_CTL_EVT_NODE_ADDED, FIRST_ID);
 
 	/* Only a node that does not answer can be dropped. */
-	zassert_equal(zwave_ctl_remove_failed(&ctl, FIRST_ID), -EBUSY);
+	zassert_equal(zwave_ctl_remove_failed(&ctl, FIRST_ID), -EADDRINUSE);
 	zassert_equal(zwave_ctl_remove_failed(&ctl, SECOND_ID), -ENOENT);
 	zassert_equal(zwave_ctl_remove_failed(&ctl, ZWAVE_CTL_NODE_ID), -ENOENT);
 	wait_step(LIGHT_DEAD);

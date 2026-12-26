@@ -387,6 +387,9 @@ int zwave_nwk_send_no_home(struct zwave_nwk *nwk, const uint8_t *data, uint8_t l
 /** Send the Node Information Frame Command to @p dst in direct range (5006 clause 4.3.2.1). */
 int zwave_nwk_send_nif(struct zwave_nwk *nwk, uint8_t dst, enum zwave_radio_rate rate);
 
+/** Whether Network Layer Security covers a network command (5046 clause 4.2.7.5). */
+bool zwave_nwk_nls_covered(uint8_t cmd);
+
 /** Tell the network to turn NWI mode on for @p minutes, or off with 0 (5006 clause 4.3.2.29). */
 int zwave_nwk_send_nwi_mode(struct zwave_nwk *nwk, uint8_t minutes);
 
@@ -420,20 +423,6 @@ bool zwave_ctl_node_beams(const struct zwave_ctl_node *node);
 
 /** Whether a node repeats routed frames: listening and routing (5006 Table 4.25). */
 bool zwave_ctl_node_repeats(const struct zwave_ctl_node *node);
-
-/**
- * @brief Calculate routes between two nodes from what the nodes in range of each other are (5006
- *	  clause 4.5.1.3).
- *
- * @param ctl The controller.
- * @param from NodeID of the source.
- * @param to NodeID of the destination.
- * @param routes Filled in, shortest first; none is direct, and no two share a repeater.
- * @param max Number of @p routes.
- * @return How many were found.
- */
-uint8_t zwave_ctl_routes(struct zwave_ctl *ctl, uint8_t from, uint8_t to,
-			 struct zwave_nwk_route *routes, uint8_t max);
 
 /** Whether a controller adds or removes nodes or waits for SmartStart ones, on any HomeID. */
 bool zwave_ctl_hears_all(const struct zwave_ctl *ctl);

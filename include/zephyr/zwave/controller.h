@@ -187,6 +187,9 @@ struct zwave_ctl {
 	uint32_t nwi_home_id;
 	uint32_t auth_home_id;
 	uint8_t reserved_id;
+	uint8_t only_id;
+	bool fl_only;
+	uint8_t nls[ZWAVE_NWK_NODE_MASK_SIZE];
 	uint8_t peer;
 	uint8_t copy_seq;
 	uint16_t copy_at;
@@ -280,6 +283,17 @@ int zwave_ctl_add_node(struct zwave_ctl *ctl, enum zwave_ctl_scope scope);
 int zwave_ctl_remove_node(struct zwave_ctl *ctl, enum zwave_ctl_scope scope);
 
 /**
+ * @brief Start or stop removing one node of this network; others that ask are left alone.
+ *
+ * @param ctl The controller; started.
+ * @param scope How far to look for it, or @ref ZWAVE_CTL_OFF.
+ * @param node_id The node.
+ * @retval -ENOENT No such node.
+ * @return Otherwise see @ref zwave_ctl_remove_node.
+ */
+int zwave_ctl_remove_specific(struct zwave_ctl *ctl, enum zwave_ctl_scope scope, uint8_t node_id);
+
+/**
  * @brief Start or stop giving the primary controller role to a controller in learn mode, which
  *	  is added first if it is not in the network (5006 clause 4.5.7.2).
  *
@@ -292,6 +306,16 @@ int zwave_ctl_remove_node(struct zwave_ctl *ctl, enum zwave_ctl_scope scope);
  * @retval -EBUSY A node is being added or removed right now.
  */
 int zwave_ctl_shift_primary(struct zwave_ctl *ctl, enum zwave_ctl_scope scope);
+
+/**
+ * @brief The same for a SUC that is not the primary controller, in a network that lost it.
+ *
+ * @param ctl The controller; started.
+ * @param scope How far to look for the new one, or @ref ZWAVE_CTL_OFF.
+ * @retval -EPERM Not the SUC, or it is the primary controller itself.
+ * @return Otherwise see @ref zwave_ctl_shift_primary.
+ */
+int zwave_ctl_create_primary(struct zwave_ctl *ctl, enum zwave_ctl_scope scope);
 
 /**
  * @brief Start or stop listening for nodes to add by SmartStart (5006 clause 4.5.4.3.4), which
@@ -395,10 +419,27 @@ void zwave_ctl_get_role(struct zwave_ctl *ctl, struct zwave_ctl_role *role);
  * @param node_id Its NodeID.
  * @retval 0 Dropped.
  * @retval -ENOENT No such node.
- * @retval -EBUSY The node answered, or a node is being added or removed.
+ * @retval -EADDRINUSE The node answered.
+ * @retval -EBUSY A node is being added or removed.
  * @return Another error of @ref zwave_nwk_send.
  */
 int zwave_ctl_remove_failed(struct zwave_ctl *ctl, uint8_t node_id);
+
+/**
+ * @brief Add a node, also through repeaters, that gets the NodeID of one that no longer answers
+ *	  (5006 clause 4.5.6.2).
+ *
+ * Blocks as @ref zwave_ctl_remove_failed does. Ends with @ref ZWAVE_CTL_EVT_NODE_ADDED or
+ * @ref ZWAVE_CTL_EVT_NODE_FAILED, or when @ref zwave_ctl_add_node is stopped. Until the new node
+ * is there, the old one stays in the node list.
+ *
+ * @param ctl The controller; started.
+ * @param node_id Its NodeID.
+ * @retval 0 Waiting for the new node.
+ * @retval -EPERM This controller gets no NodeIDs for nodes.
+ * @return Otherwise see @ref zwave_ctl_remove_failed.
+ */
+int zwave_ctl_replace_failed(struct zwave_ctl *ctl, uint8_t node_id);
 
 /**
  * @brief Ask a node of the network anew which nodes it reaches (5006 clause 4.3.2.4).
@@ -407,11 +448,13 @@ int zwave_ctl_remove_failed(struct zwave_ctl *ctl, uint8_t node_id);
  *
  * @param ctl The controller; started.
  * @param node_id NodeID of the node.
+ * @param fl_only Ask for the FL nodes alone; for a node that always listens.
  * @retval 0 Started.
  * @retval -ENOENT No such node, or the controller itself.
+ * @retval -ENOTSUP It does not always listen.
  * @retval -EBUSY The controller adds or removes nodes, or does this already.
  */
-int zwave_ctl_update_neighbours(struct zwave_ctl *ctl, uint8_t node_id);
+int zwave_ctl_update_neighbours(struct zwave_ctl *ctl, uint8_t node_id, bool fl_only);
 
 /**
  * @brief The nodes in direct range of a node, as it or they found.
@@ -509,6 +552,87 @@ int zwave_ctl_delete_return_routes(struct zwave_ctl *ctl, uint8_t node_id, bool 
  * @retval -ENOENT No such node.
  */
 int zwave_ctl_node(struct zwave_ctl *ctl, uint8_t node_id, struct zwave_ctl_node *node);
+
+/**
+ * @brief Whether a node has Network Layer Security: the commands to it that it covers go through
+ *	  the secure_send callback, and only @ref zwave_nwk_secure_rx takes those of it.
+ *
+ * @param ctl The controller.
+ * @param node_id The node.
+ */
+bool zwave_ctl_nls(const struct zwave_ctl *ctl, uint8_t node_id);
+
+/**
+ * @brief Note that a node has Network Layer Security (5046 clause 4.2.7), until it leaves; kept in
+ *	  settings.
+ *
+ * @param ctl The controller.
+ * @param node_id The node.
+ * @retval 0 Done.
+ * @retval -ENOENT No such node.
+ * @return Another error of settings.
+ */
+int zwave_ctl_enable_nls(struct zwave_ctl *ctl, uint8_t node_id);
+
+/**
+ * @brief Take the HomeID and NodeID this controller had in a network, as its primary controller,
+ *	  in place of its own network, which must have no other node.
+ *
+ * @param ctl The controller; started.
+ * @param home_id The HomeID.
+ * @param node_id The NodeID.
+ * @retval 0 Done.
+ * @retval -EINVAL Not valid.
+ * @retval -EBUSY There are other nodes, or the controller does something.
+ * @return Another error of settings.
+ */
+int zwave_ctl_restore_home(struct zwave_ctl *ctl, uint32_t home_id, uint8_t node_id);
+
+/**
+ * @brief Put a node in the node list that was there before; after @ref zwave_ctl_restore_home.
+ *
+ * @param ctl The controller.
+ * @param node_id Its NodeID.
+ * @param node What the list had.
+ * @retval 0 Done, or it is this controller's own NodeID.
+ * @retval -EINVAL Not valid.
+ * @return Another error of settings.
+ */
+int zwave_ctl_restore_node(struct zwave_ctl *ctl, uint8_t node_id,
+			   const struct zwave_ctl_node *node);
+
+/**
+ * @brief Put back which nodes a node reaches.
+ *
+ * @param ctl The controller.
+ * @param node_id The node, in the node list.
+ * @param mask As of @ref zwave_ctl_neighbours.
+ * @retval 0 Done.
+ * @retval -ENOENT No such node.
+ */
+int zwave_ctl_restore_neighbours(struct zwave_ctl *ctl, uint8_t node_id,
+				 const uint8_t mask[ZWAVE_NWK_NODE_MASK_SIZE]);
+
+/**
+ * @brief Calculate routes between two nodes from what the nodes in range of each other are (5006
+ *	  clause 4.5.1.3).
+ *
+ * @param ctl The controller.
+ * @param from NodeID of the source.
+ * @param to NodeID of the destination.
+ * @param routes Filled in, shortest first; none is direct, and no two share a repeater.
+ * @param max Number of @p routes.
+ * @return How many were found.
+ */
+uint8_t zwave_ctl_routes(struct zwave_ctl *ctl, uint8_t from, uint8_t to,
+			 struct zwave_nwk_route *routes, uint8_t max);
+
+/**
+ * @brief Whether this controller, as the SUC, gives another one its node list right now.
+ *
+ * @param ctl The controller.
+ */
+bool zwave_ctl_is_serving(const struct zwave_ctl *ctl);
 
 /**
  * @brief Whether a node always listens.

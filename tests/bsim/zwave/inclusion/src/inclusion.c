@@ -239,7 +239,7 @@ ZTEST(zwave_inclusion, test_over_repeater)
 	/* A node that does not come: the wait ends by itself. */
 	zassert_ok(zwave_ctl_smart_start_add(&ctl, NWI_HOME_ID, AUTH_HOME_ID));
 	expect(ZWAVE_CTL_EVT_NODE_FAILED, ZWAVE_NODE_ID_UNINIT);
-	zassert_ok(zwave_ctl_update_neighbours(&ctl, REPEATER), "still waiting");
+	zassert_ok(zwave_ctl_update_neighbours(&ctl, REPEATER, false), "still waiting");
 	expect(ZWAVE_CTL_EVT_NEIGHBOURS_UPDATED, REPEATER);
 }
 

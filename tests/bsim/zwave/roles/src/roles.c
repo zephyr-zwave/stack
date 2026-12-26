@@ -31,6 +31,7 @@
 #define D_BY_B                    4
 #define D_BY_A                    5
 #define D_BY_SIS                  5
+#define A_CREATED                 6
 /** NodeIDs in A's second network, which it hands to B. */
 #define A_SECOND                  1
 #define B_SECOND                  2
@@ -75,7 +76,9 @@ enum step {
 	STEP_A_ADDS,
 	/** B removes A, which forms another network. */
 	STEP_A_LEAVES,
-	/** A hands that network to B, which formed one of its own meanwhile. */
+	/** B, the SIS of a network that lost its primary controller, makes A that. */
+	STEP_CREATE,
+	/** A hands a network of its own to B, which formed one too. */
 	STEP_SHIFT,
 	/** B gives A its node list once more. */
 	STEP_COPY,
@@ -238,6 +241,18 @@ static void run_a(void)
 	expect(ZWAVE_CTL_EVT_LEFT, A_SECOND);
 	check_role(A_SECOND, true, true);
 	check_nodes(BIT(A_SECOND - 1));
+
+	wait_step(STEP_CREATE);
+	zassert_equal(zwave_ctl_create_primary(&ctl, ZWAVE_CTL_DIRECT), -EPERM, "it is that");
+	zassert_ok(zwave_ctl_learn_mode(&ctl, ZWAVE_CTL_LEARN_JOIN));
+	expect(ZWAVE_CTL_EVT_SUC_CHANGED, B);
+	expect(ZWAVE_CTL_EVT_LEARN_DONE, A_CREATED);
+	check_role(B, false, false);
+	check_nodes(BIT(A_CREATED - 1) | BIT(B - 1) | BIT(C - 1) | BIT(D_BY_SIS - 1));
+	/* Without a SIS, it gives out the NodeIDs. */
+	expect(ZWAVE_CTL_EVT_SUC_CHANGED, 0);
+	check_role(0, true, false);
+	zassert_ok(zwave_ctl_reset(&ctl));
 	zassert_ok(zwave_ctl_set_suc(&ctl, A_SECOND, false));
 
 	wait_step(STEP_SHIFT);
@@ -313,6 +328,16 @@ static void run_b(void)
 	zassert_ok(zwave_ctl_remove_node(&ctl, ZWAVE_CTL_DIRECT));
 	expect(ZWAVE_CTL_EVT_NODE_REMOVED, A);
 	check_nodes(BIT(B - 1) | BIT(C - 1) | BIT(D_BY_SIS - 1));
+
+	wait_step(STEP_CREATE);
+	zassert_equal(zwave_ctl_shift_primary(&ctl, ZWAVE_CTL_DIRECT), -EPERM, "it is the SIS");
+	zassert_ok(zwave_ctl_create_primary(&ctl, ZWAVE_CTL_DIRECT));
+	expect(ZWAVE_CTL_EVT_PRIMARY_SHIFTED, A_CREATED);
+	check_role(B, true, false);
+	k_sleep(K_SECONDS(1));
+	zassert_ok(zwave_ctl_set_suc(&ctl, B, false));
+	check_role(0, false, false);
+	zassert_ok(zwave_ctl_send_suc_id(&ctl, A_CREATED));
 	zassert_ok(zwave_ctl_reset(&ctl));
 
 	wait_step(STEP_SHIFT);

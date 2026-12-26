@@ -110,6 +110,8 @@ enum transfer_status {
 #define STORE_NODE         "n"
 /** Priority routes by NodeID, below @ref STORE. */
 #define STORE_PRIORITY     "p"
+/** Mask of the nodes with Network Layer Security, below @ref STORE. */
+#define STORE_NLS          "nls"
 /** What was stored below @ref STORE_HOME when a controller was always node 1 and no SUC. */
 #define STORE_HOME_OLD_LEN 5
 
@@ -228,6 +230,22 @@ static bool can_be_suc(const struct zwave_ctl *ctl)
 	return ctl->nwk->info->basic == ZWAVE_NWK_BASIC_STATIC_CONTROLLER;
 }
 
+/**
+ * @brief Send a command to a node, through the application if Network Layer Security covers it
+ *	  (5046 clause 4.2.7).
+ *
+ * shortcut: what the application takes counts as delivered; the answer or a timeout tells.
+ */
+static int ctl_send(struct zwave_ctl *ctl, uint8_t dst, const uint8_t *data, uint8_t len)
+{
+	if (zwave_ctl_nls(ctl, dst) && data[DL_CC] == ZWAVE_CC_PROTOCOL &&
+	    zwave_nwk_nls_covered(data[DL_CMD]) && ctl->nwk->cb->secure_send != NULL) {
+		return ctl->nwk->cb->secure_send(ctl->nwk, dst, data, len);
+	}
+
+	return zwave_nwk_send(ctl->nwk, dst, data, len);
+}
+
 /** Store the HomeID, the last assigned NodeID, the own one and the roles. */
 static int save_home(struct zwave_ctl *ctl)
 {
@@ -282,6 +300,10 @@ static int load(const char *key, size_t len, settings_read_cb read_cb, void *cb_
 			dst = &ctl->priority[id - 1];
 			size = sizeof(ctl->priority[0]);
 		}
+	}
+	if (settings_name_steq(key, STORE_NLS, &next) && next == NULL) {
+		dst = ctl->nls;
+		size = sizeof(ctl->nls);
 	}
 	if (dst == NULL || len != size || read_cb(cb_arg, dst, size) != size) {
 		LOG_ERR("cannot read %s", key);
@@ -339,6 +361,17 @@ static int set_priority(struct zwave_ctl *ctl, uint8_t id,
 				   : settings_delete(key);
 }
 
+/** Note whether a node has Network Layer Security, here and in settings. */
+static int set_nls(struct zwave_ctl *ctl, uint8_t id, bool on)
+{
+	if (zwave_ctl_nls(ctl, id) == on) {
+		return 0;
+	}
+	WRITE_BIT(ctl->nls[(id - 1) / BITS_PER_BYTE], (id - 1) % BITS_PER_BYTE, on);
+
+	return settings_save_one(STORE "/" STORE_NLS, ctl->nls, sizeof(ctl->nls));
+}
+
 /** Forget every node. */
 static void clear_nodes(struct zwave_ctl *ctl)
 {
@@ -347,6 +380,7 @@ static void clear_nodes(struct zwave_ctl *ctl)
 			memset(entry(ctl, id), 0, sizeof(struct zwave_ctl_node));
 			save_node(ctl, id);
 			(void)set_priority(ctl, id, &(const struct zwave_ctl_priority){0});
+			(void)set_nls(ctl, id, false);
 		}
 	}
 }
@@ -389,6 +423,7 @@ static void drop_node(struct zwave_ctl *ctl, uint8_t id)
 	memset(entry(ctl, id), 0, sizeof(struct zwave_ctl_node));
 	save_node(ctl, id);
 	(void)set_priority(ctl, id, &(const struct zwave_ctl_priority){0});
+	(void)set_nls(ctl, id, false);
 	for (int i = 1; i <= ZWAVE_NODE_ID_MAX; i++) {
 		if (is_neighbour(ctl, i, id)) {
 			set_neighbour(ctl, i, id, false);
@@ -487,6 +522,7 @@ static int set_mode(struct zwave_ctl *ctl, enum ctl_mode mode, enum zwave_ctl_sc
 	} else if (scope != ZWAVE_CTL_OFF) {
 		ctl->mode = mode;
 		ctl->shift = false;
+		ctl->only_id = ZWAVE_NODE_ID_UNINIT;
 		ctl->wide = scope == ZWAVE_CTL_WIDE;
 		/* No NWI mode for removing: tell the network so (5006 Figure 4.31). */
 		ctl->nwi_on = ctl->nwi_on || (mode == MODE_REMOVE && ctl->wide);
@@ -520,15 +556,28 @@ int zwave_ctl_remove_node(struct zwave_ctl *ctl, enum zwave_ctl_scope scope)
 	return set_mode(ctl, MODE_REMOVE, scope);
 }
 
-int zwave_ctl_shift_primary(struct zwave_ctl *ctl, enum zwave_ctl_scope scope)
+int zwave_ctl_remove_specific(struct zwave_ctl *ctl, enum zwave_ctl_scope scope, uint8_t node_id)
 {
 	int ret;
 
-	/* With a SIS, whoever has it is the one that gives out NodeIDs. */
-	if (scope != ZWAVE_CTL_OFF &&
-	    (!is_primary(ctl) || ctl->home.suc_id != ZWAVE_NODE_ID_UNINIT)) {
-		return -EPERM;
+	if (scope != ZWAVE_CTL_OFF && !in_list(ctl, node_id)) {
+		return -ENOENT;
 	}
+	k_mutex_lock(&ctl->lock, K_FOREVER);
+	ret = zwave_ctl_remove_node(ctl, scope);
+	if (ret == 0) {
+		ctl->only_id = node_id;
+	}
+	k_mutex_unlock(&ctl->lock);
+
+	return ret;
+}
+
+/** Add a controller, or take one of the network, and give it the primary role. */
+static int shift_primary(struct zwave_ctl *ctl, enum zwave_ctl_scope scope)
+{
+	int ret;
+
 	k_mutex_lock(&ctl->lock, K_FOREVER);
 	ret = set_mode(ctl, MODE_ADD, scope);
 	if (ret == 0) {
@@ -537,6 +586,26 @@ int zwave_ctl_shift_primary(struct zwave_ctl *ctl, enum zwave_ctl_scope scope)
 	k_mutex_unlock(&ctl->lock);
 
 	return ret;
+}
+
+int zwave_ctl_shift_primary(struct zwave_ctl *ctl, enum zwave_ctl_scope scope)
+{
+	/* With a SIS, whoever has it is the one that gives out NodeIDs. */
+	if (scope != ZWAVE_CTL_OFF &&
+	    (!is_primary(ctl) || ctl->home.suc_id != ZWAVE_NODE_ID_UNINIT)) {
+		return -EPERM;
+	}
+
+	return shift_primary(ctl, scope);
+}
+
+int zwave_ctl_create_primary(struct zwave_ctl *ctl, enum zwave_ctl_scope scope)
+{
+	if (scope != ZWAVE_CTL_OFF && (!is_suc(ctl) || (ctl->home.role & ROLE_PRIMARY) != 0)) {
+		return -EPERM;
+	}
+
+	return shift_primary(ctl, scope);
 }
 
 int zwave_ctl_smart_start(struct zwave_ctl *ctl, bool on)
@@ -573,10 +642,17 @@ int zwave_ctl_smart_start_add(struct zwave_ctl *ctl, uint32_t nwi_home_id, uint3
 	return ret;
 }
 
+/** Whether the node to add gets the NodeID of a failed one. */
+static bool is_replacing(const struct zwave_ctl *ctl)
+{
+	return ctl->mode == MODE_ADD && ctl->only_id != ZWAVE_NODE_ID_UNINIT;
+}
+
 /** Done with the node: end the mode, or wait for another one after a failure. */
 static void finish(struct zwave_ctl *ctl, enum zwave_ctl_event event, uint8_t node_id)
 {
-	if (event == ZWAVE_CTL_EVT_NODE_FAILED && ctl->mode != MODE_SMART_START) {
+	if (event == ZWAVE_CTL_EVT_NODE_FAILED && ctl->mode != MODE_SMART_START &&
+	    !is_replacing(ctl)) {
 		enter_step(ctl, STEP_WAIT, TP_REPEAT);
 	} else {
 		go_idle(ctl);
@@ -670,7 +746,7 @@ static int find_neighbours(struct zwave_ctl *ctl, bool fl)
 	ctl->fl_round = fl;
 	enter_step(ctl, STEP_FIND,
 		   K_MSEC(DISCOVERY_MS + count * (fl ? DISCOVERY_FL_NODE_MS : DISCOVERY_NODE_MS)));
-	ret = zwave_nwk_send(ctl->nwk, ctl->node_id, cmd, DL_PARAM + 1 + mask_len + 2);
+	ret = ctl_send(ctl, ctl->node_id, cmd, DL_PARAM + 1 + mask_len + 2);
 	if (ret != 0) {
 		LOG_WRN("Find Nodes in Range to %u failed: %d", ctl->node_id, ret);
 	}
@@ -711,7 +787,7 @@ static int send_byte(struct zwave_ctl *ctl, uint8_t dst, enum zwave_protocol_cmd
 {
 	const uint8_t cmd[] = {ZWAVE_CC_PROTOCOL, command, value};
 
-	return zwave_nwk_send(ctl->nwk, dst, cmd, sizeof(cmd));
+	return ctl_send(ctl, dst, cmd, sizeof(cmd));
 }
 
 /**
@@ -747,7 +823,7 @@ static int send_node(struct zwave_ctl *ctl, uint8_t dst, enum zwave_protocol_cmd
 		memcpy(&cmd[len], ccs, ccs_len);
 	}
 
-	return zwave_nwk_send(ctl->nwk, dst, cmd, len + ccs_len);
+	return ctl_send(ctl, dst, cmd, len + ccs_len);
 }
 
 /** Send the neighbours of a node: New Range Registered or Transfer Range Information. */
@@ -768,7 +844,7 @@ static int send_range(struct zwave_ctl *ctl, uint8_t dst, enum zwave_protocol_cm
 	cmd[len++] = mask_len;
 	memcpy(&cmd[len], entry(ctl, id)->neighbours, mask_len);
 
-	return zwave_nwk_send(ctl->nwk, dst, cmd, len + mask_len);
+	return ctl_send(ctl, dst, cmd, len + mask_len);
 }
 
 /** Tell the SUC, if it is another controller, that a node left (5006 4.5.8.2 and 4.5.9.2). */
@@ -786,7 +862,7 @@ static int send_suc_id(struct zwave_ctl *ctl, uint8_t dst)
 	const uint8_t cmd[] = {ZWAVE_CC_PROTOCOL, ZWAVE_CMD_SUC_NODE_ID, ctl->home.suc_id,
 			       (ctl->home.role & ROLE_SIS) != 0 ? SUC_CAP_SIS : 0};
 
-	return dst == ctl->home.suc_id ? 0 : zwave_nwk_send(ctl->nwk, dst, cmd, sizeof(cmd));
+	return dst == ctl->home.suc_id ? 0 : ctl_send(ctl, dst, cmd, sizeof(cmd));
 }
 
 /** Be the SUC, and tell the other controllers, but for @p except (5006 clause 4.5.7.3). */
@@ -824,9 +900,6 @@ static void copy_end(struct zwave_ctl *ctl, bool ok)
 	if (!ok) {
 		LOG_WRN("node %u did not take the node list", ctl->peer);
 	}
-	if (ok && ctl->home.suc_id != ZWAVE_NODE_ID_UNINIT) {
-		ok = send_suc_id(ctl, ctl->peer) == 0;
-	}
 	if (ok && ctl->shift) {
 		ok = send_byte(ctl, ctl->peer, ZWAVE_CMD_TRANSFER_NEW_PRIMARY,
 			       ctl->nwk->info->generic) == 0;
@@ -834,6 +907,10 @@ static void copy_end(struct zwave_ctl *ctl, bool ok)
 			ctl->home.role &= ~ROLE_PRIMARY;
 			(void)save_home(ctl);
 		}
+	}
+	/* After that, with which the new primary controller forgets a SUC that hands over all. */
+	if (ok && ctl->home.suc_id != ZWAVE_NODE_ID_UNINIT) {
+		ok = send_suc_id(ctl, ctl->peer) == 0;
 	}
 	(void)send_byte(ctl, ctl->peer, ZWAVE_CMD_TRANSFER_END,
 			!ok          ? TRANSFER_FAILED
@@ -891,7 +968,7 @@ static void copy_next(struct zwave_ctl *ctl)
 			  in_list(ctl, id));
 	}
 	enter_step(ctl, STEP_EXIST, PEER_TIMEOUT);
-	if (zwave_nwk_send(ctl->nwk, ctl->peer, exist, sizeof(exist)) != 0) {
+	if (ctl_send(ctl, ctl->peer, exist, sizeof(exist)) != 0) {
 		copy_end(ctl, false);
 	}
 }
@@ -980,7 +1057,7 @@ static void sync_start(struct zwave_ctl *ctl)
 	static const uint8_t cmd[] = {ZWAVE_CC_PROTOCOL, ZWAVE_CMD_UPDATE_START};
 
 	enter_step(ctl, STEP_TAKE, PEER_TIMEOUT);
-	if (zwave_nwk_send(ctl->nwk, ctl->home.suc_id, cmd, sizeof(cmd)) != 0) {
+	if (ctl_send(ctl, ctl->home.suc_id, cmd, sizeof(cmd)) != 0) {
 		sync_end(ctl, false);
 	}
 }
@@ -1062,7 +1139,8 @@ static void work_fn(struct k_work *work)
 	mode = sys_timepoint_expired(ctl->due) ? ctl->mode : MODE_IDLE;
 	step = ctl->step;
 	if (step == STEP_WAIT && (mode == MODE_ADD || mode == MODE_REMOVE)) {
-		if (mode == MODE_REMOVE || !is_inclusion(ctl) || ctl->reserved_id != 0) {
+		if (mode == MODE_REMOVE || !is_inclusion(ctl) || ctl->reserved_id != 0 ||
+		    is_replacing(ctl)) {
 			enter_step(ctl, STEP_WAIT, TP_REPEAT);
 			k_mutex_unlock(&ctl->lock);
 			present(ctl);
@@ -1085,8 +1163,14 @@ static void work_fn(struct k_work *work)
 		step_timeout(ctl, step);
 	} else if (mode == MODE_SYNC) {
 		sync_start(ctl);
-	} else if (find_neighbours(ctl, false) != 0) {
-		discovery_end(ctl, false);
+	} else {
+		const bool fl_only = mode == MODE_UPDATE && ctl->fl_only;
+		const int ret = find_neighbours(ctl, fl_only);
+
+		if (ret != 0) {
+			/* Without FL nodes there is nothing to find. */
+			discovery_end(ctl, fl_only && ret == -ENOENT);
+		}
 	}
 }
 
@@ -1095,7 +1179,8 @@ static void include(struct zwave_ctl *ctl, const struct zwave_mac_frame *f,
 		    const struct zwave_ctl_nif *nif)
 {
 	const uint32_t home_id = ctl->mode == MODE_SMART_START ? ctl->auth_home_id : f->home_id;
-	uint8_t id = is_inclusion(ctl) ? ctl->reserved_id : free_id(ctl);
+	const bool replace = is_replacing(ctl);
+	uint8_t id = replace ? ctl->only_id : is_inclusion(ctl) ? ctl->reserved_id : free_id(ctl);
 
 	ctl->reserved_id = ZWAVE_NODE_ID_UNINIT;
 	if (id == ZWAVE_NODE_ID_UNINIT) {
@@ -1104,7 +1189,7 @@ static void include(struct zwave_ctl *ctl, const struct zwave_mac_frame *f,
 		return;
 	}
 	/* Before the node may have it, so that it is never given out twice. */
-	ctl->home.last_id = id;
+	ctl->home.last_id = replace ? ctl->home.last_id : id;
 	if (save_home(ctl) != 0) {
 		finish(ctl, ZWAVE_CTL_EVT_NODE_FAILED, ZWAVE_NODE_ID_UNINIT);
 		return;
@@ -1118,6 +1203,9 @@ static void include(struct zwave_ctl *ctl, const struct zwave_mac_frame *f,
 	}
 	k_mutex_lock(&ctl->lock, K_FOREVER);
 	ctl->node_id = id;
+	if (replace) {
+		drop_node(ctl, id);
+	}
 	*entry(ctl, id) = nif->node;
 	ctl->ccs_len = MIN(nif->cmd_classes_len, sizeof(ctl->ccs));
 	memcpy(ctl->ccs, nif->cmd_classes, ctl->ccs_len);
@@ -1188,11 +1276,12 @@ static void node_info(struct zwave_ctl *ctl, const struct zwave_mac_frame *f, co
 	mode = ctl->step == STEP_WAIT ? ctl->mode : MODE_IDLE;
 	switch (p[DL_CMD]) {
 	case ZWAVE_CMD_NODE_INFO:
-		copy = mode == MODE_ADD && own && in_list(ctl, f->src) && included &&
-		       is_controller(entry(ctl, f->src)) && is_primary(ctl);
+		copy = mode == MODE_ADD && !is_replacing(ctl) && own && in_list(ctl, f->src) &&
+		       included && is_controller(entry(ctl, f->src)) && is_primary(ctl);
 		ours = copy || (mode == MODE_REMOVE && included) ||
 		       (mode == MODE_ADD && joining &&
-			(!is_inclusion(ctl) || ctl->reserved_id != ZWAVE_NODE_ID_UNINIT) &&
+			(!is_inclusion(ctl) || is_replacing(ctl) ||
+			 ctl->reserved_id != ZWAVE_NODE_ID_UNINIT) &&
 			(!ctl->shift || is_controller(&nif.node)));
 		break;
 	case ZWAVE_CMD_EXCLUDE_REQUEST:
@@ -1203,6 +1292,10 @@ static void node_info(struct zwave_ctl *ctl, const struct zwave_mac_frame *f, co
 		break;
 	default:
 		break;
+	}
+	if (mode == MODE_REMOVE && ctl->only_id != ZWAVE_NODE_ID_UNINIT &&
+	    !(own && f->src == ctl->only_id)) {
+		ours = false;
 	}
 	if (ours) {
 		ctl->step = STEP_ASSIGN;
@@ -1445,7 +1538,7 @@ static void nodes_exist_rx(struct zwave_ctl *ctl, uint8_t src, const uint8_t *p,
 		keep_nodes(ctl, &p[DL_PARAM + 2], p[DL_PARAM + 1]);
 		reply[DL_PARAM + 1] = true;
 	}
-	(void)zwave_nwk_send(ctl->nwk, src, reply, sizeof(reply));
+	(void)ctl_send(ctl, src, reply, sizeof(reply));
 }
 
 /** Give the node list to a controller that asks for it (5006 clause 4.3.2.16.3). */
@@ -1499,7 +1592,7 @@ static void reserve_rx(struct zwave_ctl *ctl, uint8_t src, uint8_t count)
 		granted = 0;
 	}
 	cmd[DL_PARAM] = granted;
-	(void)zwave_nwk_send(ctl->nwk, src, cmd, DL_PARAM + 1 + granted);
+	(void)ctl_send(ctl, src, cmd, DL_PARAM + 1 + granted);
 }
 
 /** Take over the SUC role, if this controller can (5006 clause 4.3.2.18.3). */
@@ -1515,7 +1608,7 @@ static void set_suc_rx(struct zwave_ctl *ctl, uint8_t src, const uint8_t *p, uin
 		ack[DL_PARAM] = SUC_ENABLED;
 		ack[DL_PARAM + 1] = p[DL_PARAM + 1] & SUC_CAP_SIS;
 	}
-	if (zwave_nwk_send(ctl->nwk, src, ack, sizeof(ack)) == 0 && ack[DL_PARAM] == SUC_ENABLED) {
+	if (ctl_send(ctl, src, ack, sizeof(ack)) == 0 && ack[DL_PARAM] == SUC_ENABLED) {
 		(void)take_suc(ctl, ack[DL_PARAM + 1] != 0, src);
 		ctl->cb->event(ctl, ZWAVE_CTL_EVT_SUC_CHANGED, own_id(ctl));
 	}
@@ -1571,7 +1664,7 @@ static void lost_rx(struct zwave_ctl *ctl, uint8_t src, const uint8_t *p, uint8_
 	}
 	if (!is_suc(ctl)) {
 		if (has_other_suc(ctl) && ctl->home.suc_id != src) {
-			(void)zwave_nwk_send(ctl->nwk, ctl->home.suc_id, p, len);
+			(void)ctl_send(ctl, ctl->home.suc_id, p, len);
 		}
 		return;
 	}
@@ -1689,7 +1782,7 @@ static void discovery_rx(struct zwave_ctl *ctl, const uint8_t *p, uint8_t len)
 
 	if (p[DL_CMD] == ZWAVE_CMD_COMMAND_COMPLETE && ctl->step == STEP_FIND) {
 		enter_step(ctl, STEP_GET, K_MSEC(DISCOVERY_MS));
-		ret = zwave_nwk_send(ctl->nwk, ctl->node_id, get, sizeof(get));
+		ret = ctl_send(ctl, ctl->node_id, get, sizeof(get));
 		if (ret != 0) {
 			LOG_WRN("Get Nodes in Range to %u failed: %d", ctl->node_id, ret);
 		}
@@ -1881,7 +1974,7 @@ int zwave_ctl_set_suc(struct zwave_ctl *ctl, uint8_t node_id, bool on)
 	}
 	k_mutex_unlock(&ctl->lock);
 	if (ret == 0) {
-		ret = zwave_nwk_send(ctl->nwk, node_id, cmd, sizeof(cmd));
+		ret = ctl_send(ctl, node_id, cmd, sizeof(cmd));
 		if (ret != 0) {
 			go_idle(ctl);
 		}
@@ -1911,7 +2004,8 @@ void zwave_ctl_get_role(struct zwave_ctl *ctl, struct zwave_ctl_role *role)
 	k_mutex_unlock(&ctl->lock);
 }
 
-int zwave_ctl_remove_failed(struct zwave_ctl *ctl, uint8_t node_id)
+/** Try to reach a node that listens: 0 if it has failed; see @ref zwave_ctl_remove_failed. */
+static int probe_failed(struct zwave_ctl *ctl, uint8_t node_id)
 {
 	static const uint8_t cmd[] = {ZWAVE_CC_NO_OPERATION};
 	struct zwave_ctl_node node;
@@ -1921,12 +2015,39 @@ int zwave_ctl_remove_failed(struct zwave_ctl *ctl, uint8_t node_id)
 		return -ENOENT;
 	}
 	if (zwave_ctl_node_listening(&node) || zwave_ctl_node_fl_interval_ms(&node) != 0) {
-		ret = zwave_nwk_send(ctl->nwk, node_id, cmd, sizeof(cmd));
+		ret = ctl_send(ctl, node_id, cmd, sizeof(cmd));
 		if (ret != -ETIMEDOUT) {
-			return ret == 0 ? -EBUSY : ret;
+			return ret == 0 ? -EADDRINUSE : ret;
 		}
 	}
 
+	return 0;
+}
+
+int zwave_ctl_replace_failed(struct zwave_ctl *ctl, uint8_t node_id)
+{
+	int ret = is_primary(ctl) || is_inclusion(ctl) ? probe_failed(ctl, node_id) : -EPERM;
+
+	if (ret != 0) {
+		return ret;
+	}
+	k_mutex_lock(&ctl->lock, K_FOREVER);
+	ret = ctl->mode == MODE_IDLE ? zwave_ctl_add_node(ctl, ZWAVE_CTL_WIDE) : -EBUSY;
+	if (ret == 0) {
+		ctl->only_id = node_id;
+	}
+	k_mutex_unlock(&ctl->lock);
+
+	return ret;
+}
+
+int zwave_ctl_remove_failed(struct zwave_ctl *ctl, uint8_t node_id)
+{
+	int ret = probe_failed(ctl, node_id);
+
+	if (ret != 0) {
+		return ret;
+	}
 	k_mutex_lock(&ctl->lock, K_FOREVER);
 	if (ctl->mode != MODE_IDLE && ctl->step != STEP_WAIT) {
 		ret = -EBUSY;
@@ -1942,17 +2063,20 @@ int zwave_ctl_remove_failed(struct zwave_ctl *ctl, uint8_t node_id)
 	return ret;
 }
 
-int zwave_ctl_update_neighbours(struct zwave_ctl *ctl, uint8_t node_id)
+int zwave_ctl_update_neighbours(struct zwave_ctl *ctl, uint8_t node_id, bool fl_only)
 {
 	int ret = 0;
 
 	k_mutex_lock(&ctl->lock, K_FOREVER);
 	if (!in_list(ctl, node_id) || node_id == own_id(ctl)) {
 		ret = -ENOENT;
+	} else if (fl_only && !zwave_ctl_node_listening(entry(ctl, node_id))) {
+		ret = -ENOTSUP;
 	} else if (ctl->mode != MODE_IDLE) {
 		ret = -EBUSY;
 	} else {
 		ctl->mode = MODE_UPDATE;
+		ctl->fl_only = fl_only;
 		ctl->node_id = node_id;
 		enter_step(ctl, STEP_START, K_NO_WAIT);
 	}
@@ -2072,7 +2196,7 @@ static int assign_route(struct zwave_ctl *ctl, bool suc, uint8_t node_id, uint8_
 			   rate != 0 ? rate : RATE_CODE(zwave_nwk_default_rate(ctl->nwk))) |
 		FIELD_PREP(ARR_DST_WAKE_UP, wake_up);
 
-	return zwave_nwk_send(ctl->nwk, node_id, cmd, sizeof(cmd));
+	return ctl_send(ctl, node_id, cmd, sizeof(cmd));
 }
 
 /**
@@ -2116,7 +2240,7 @@ static int assign_routes(struct zwave_ctl *ctl, bool suc, uint8_t node_id, uint8
 						  : ZWAVE_CMD_ASSIGN_RETURN_ROUTE_PRIORITY,
 					      dst};
 
-		ret = zwave_nwk_send(ctl->nwk, node_id, cmd, sizeof(cmd));
+		ret = ctl_send(ctl, node_id, cmd, sizeof(cmd));
 	}
 
 	return ret;
@@ -2164,6 +2288,100 @@ int zwave_ctl_node(struct zwave_ctl *ctl, uint8_t node_id, struct zwave_ctl_node
 		if (node != NULL) {
 			*node = *entry(ctl, node_id);
 		}
+		ret = 0;
+	}
+	k_mutex_unlock(&ctl->lock);
+
+	return ret;
+}
+
+bool zwave_ctl_nls(const struct zwave_ctl *ctl, uint8_t node_id)
+{
+	return node_id != ZWAVE_NODE_ID_UNINIT && node_id <= ZWAVE_NODE_ID_MAX &&
+	       (ctl->nls[(node_id - 1) / BITS_PER_BYTE] & BIT((node_id - 1) % BITS_PER_BYTE)) != 0;
+}
+
+bool zwave_ctl_is_serving(const struct zwave_ctl *ctl)
+{
+	return ctl->mode == MODE_SERVE;
+}
+
+int zwave_ctl_enable_nls(struct zwave_ctl *ctl, uint8_t node_id)
+{
+	int ret = -ENOENT;
+
+	k_mutex_lock(&ctl->lock, K_FOREVER);
+	if (in_list(ctl, node_id)) {
+		ret = set_nls(ctl, node_id, true);
+	}
+	k_mutex_unlock(&ctl->lock);
+
+	return ret;
+}
+
+int zwave_ctl_restore_home(struct zwave_ctl *ctl, uint32_t home_id, uint8_t node_id)
+{
+	int ret;
+
+	if (home_id == 0 || node_id == ZWAVE_NODE_ID_UNINIT || node_id > ZWAVE_NODE_ID_MAX) {
+		return -EINVAL;
+	}
+	k_mutex_lock(&ctl->lock, K_FOREVER);
+	if (ctl->mode != MODE_IDLE || !is_alone(ctl)) {
+		ret = -EBUSY;
+	} else {
+		clear_nodes(ctl);
+		form(ctl);
+		ctl->home.home_id = home_id;
+		ctl->home.node_id = node_id;
+		ctl->home.last_id = node_id;
+		ctl->home.suc_id = can_be_suc(ctl) ? node_id : ZWAVE_NODE_ID_UNINIT;
+		ret = set_own_entry(ctl);
+		if (ret == 0) {
+			ret = save_home(ctl);
+		}
+		zwave_nwk_set_address(ctl->nwk, home_id, node_id);
+	}
+	k_mutex_unlock(&ctl->lock);
+
+	return ret;
+}
+
+int zwave_ctl_restore_node(struct zwave_ctl *ctl, uint8_t node_id,
+			   const struct zwave_ctl_node *node)
+{
+	int ret = 0;
+
+	if (node_id == ZWAVE_NODE_ID_UNINIT || node_id > ZWAVE_NODE_ID_MAX || node->generic == 0) {
+		return -EINVAL;
+	}
+	if (node_id == own_id(ctl)) {
+		/* Its entry follows the firmware. */
+		return 0;
+	}
+	k_mutex_lock(&ctl->lock, K_FOREVER);
+	*entry(ctl, node_id) = *node;
+	save_node(ctl, node_id);
+	/* Every restored node is a neighbour of this one until it is asked (5023 4.7.1.2). */
+	set_neighbour(ctl, own_id(ctl), node_id, true);
+	if (node_id > ctl->home.last_id) {
+		ctl->home.last_id = node_id;
+		ret = save_home(ctl);
+	}
+	k_mutex_unlock(&ctl->lock);
+
+	return ret;
+}
+
+int zwave_ctl_restore_neighbours(struct zwave_ctl *ctl, uint8_t node_id,
+				 const uint8_t mask[ZWAVE_NWK_NODE_MASK_SIZE])
+{
+	int ret = -ENOENT;
+
+	k_mutex_lock(&ctl->lock, K_FOREVER);
+	if (in_list(ctl, node_id)) {
+		memcpy(entry(ctl, node_id)->neighbours, mask, ZWAVE_NWK_NODE_MASK_SIZE);
+		save_node(ctl, node_id);
 		ret = 0;
 	}
 	k_mutex_unlock(&ctl->lock);

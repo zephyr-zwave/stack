@@ -93,6 +93,12 @@ struct zwave_nwk_rx {
 	uint8_t src;
 	/** Whether it was broadcast or multicast rather than singlecast. */
 	bool group;
+	/** Whether it was multicast. */
+	bool multicast;
+	/** Whether it came in an Explore Frame. */
+	bool explore;
+	/** Whether it was sent at low power. */
+	bool low_power;
 	/** The DLPDU: Command Class, Command and payload. */
 	const uint8_t *data;
 	/** Length of @ref data. */
@@ -105,6 +111,7 @@ struct zwave_nwk_rx {
 /** A received frame queued for the network layer's thread. */
 struct zwave_nwk_rx_item {
 	struct zwave_mac_frame f;
+	bool secure;
 	uint8_t payload[ZWAVE_RADIO_MAX_FRAME_SIZE];
 };
 /** @endcond */
@@ -140,7 +147,9 @@ struct zwave_nwk_cb {
 	void (*event)(struct zwave_nwk *nwk, enum zwave_nwk_event event);
 	/**
 	 * Send a network command S2 encrypted at the highest granted class: the answer to one
-	 * that came that way (Network Layer Security, 5046 clause 4.2.7). Optional.
+	 * that came that way (Network Layer Security, 5046 clause 4.2.7), or on a controller any
+	 * that it covers to a node with @ref zwave_ctl_nls. It must not wait for something that
+	 * comes in this thread or through zwave_nwk_send(). Optional.
 	 */
 	int (*secure_send)(struct zwave_nwk *nwk, uint8_t dst, const uint8_t *data, uint8_t len);
 };
@@ -178,6 +187,62 @@ struct zwave_nwk_route {
  * @return Whether there is one.
  */
 bool zwave_nwk_last_route(struct zwave_nwk *nwk, uint8_t dst, struct zwave_nwk_route *route);
+
+/** How a frame was sent, last. */
+enum zwave_nwk_scheme {
+	/** Not at all. */
+	ZWAVE_NWK_SCHEME_NONE,
+	/** Directly. */
+	ZWAVE_NWK_SCHEME_DIRECT,
+	/** Over the priority route. */
+	ZWAVE_NWK_SCHEME_PRIORITY,
+	/** Over the route that last worked. */
+	ZWAVE_NWK_SCHEME_LAST,
+	/** Over a calculated route, or a return route. */
+	ZWAVE_NWK_SCHEME_CALCULATED,
+	/** In an Explore Frame. */
+	ZWAVE_NWK_SCHEME_EXPLORE,
+};
+
+/** What became of a frame that was sent. */
+struct zwave_nwk_tx_report {
+	/** How it was sent, last. */
+	enum zwave_nwk_scheme scheme;
+	/** The route it took, with its data rate; the one it found if it was an Explore Frame. */
+	struct zwave_nwk_route route;
+	/** Routes tried, direct range and Explore Frames included. */
+	uint8_t attempts;
+	/** Channels and power, and the ACK of the first repeater or of the destination. */
+	struct zwave_mac_tx_info mac;
+	/** Signal strength each repeater measured of the ACK, or @ref ZWAVE_MAC_DBM_UNKNOWN. */
+	int8_t repeater_rssi_dbm[ZWAVE_NWK_MAX_REPEATERS];
+	/** The last route failed after this node, or 0 if it did not or it is not known... */
+	uint8_t failed_after;
+	/** ...and before this one. */
+	uint8_t failed_before;
+};
+
+/** A frame to send with @ref zwave_nwk_send_tx. */
+struct zwave_nwk_tx {
+	/** Destination NodeID, or @ref ZWAVE_NODE_ID_BROADCAST. Ignored for multicast. */
+	uint8_t dst;
+	/** Multicast: the destinations, @ref ZWAVE_NWK_NODE_MASK_SIZE bytes; otherwise NULL. */
+	const uint8_t *mcast_mask;
+	/** The DLPDU. */
+	const uint8_t *data;
+	/** Length of @ref data. */
+	uint8_t len;
+	/** Ask for an ACK. Without one the frame is sent directly, once. */
+	bool ack;
+	/** Try routes if direct range fails. */
+	bool route;
+	/** Try an Explore Frame if all else fails. */
+	bool explore;
+	/** Set by another thread to give up before the next attempt; may be NULL. */
+	const atomic_t *cancel;
+	/** Filled in at the end; may be NULL. */
+	struct zwave_nwk_tx_report *report;
+};
 
 /** The return routes of a node, to keep across reboots. */
 struct zwave_nwk_routes {
@@ -228,6 +293,8 @@ struct zwave_nwk {
 	uint8_t last_route_dst[CONFIG_ZWAVE_NWK_LAST_ROUTES];
 	struct zwave_nwk_route last_route[CONFIG_ZWAVE_NWK_LAST_ROUTES];
 	uint8_t last_route_next;
+	bool last_route_locked;
+	uint8_t max_calculated;
 	uint8_t last_rate[ZWAVE_NODE_ID_MAX + 1];
 	struct k_mutex lock;
 	struct k_msgq rxq;
@@ -237,6 +304,10 @@ struct zwave_nwk {
 	uint8_t routed_ack_from;
 	atomic_t routed_ack_wanted;
 	bool routed_error;
+	uint8_t routed_failed_hop;
+	uint8_t routed_channel;
+	int8_t routed_rssi_dbm;
+	int8_t routed_repeater_rssi_dbm[ZWAVE_NWK_MAX_REPEATERS];
 	struct k_mutex routed_lock;
 	struct k_mutex hop_lock;
 	struct {
@@ -344,16 +415,53 @@ void zwave_nwk_smart_start_stop(struct zwave_nwk *nwk);
 int zwave_nwk_send(struct zwave_nwk *nwk, uint8_t dst, const uint8_t *data, uint8_t len);
 
 /**
+ * @brief Send an application frame, with a choice of how; @ref zwave_nwk_send uses all there is.
+ *
+ * @param nwk The network layer; started and included.
+ * @param tx What to send, and how.
+ * @retval 0 Delivered, or sent if no ACK was asked for.
+ * @retval -ECANCELED Given up as @c cancel asked.
+ * @retval other As @ref zwave_nwk_send.
+ */
+int zwave_nwk_send_tx(struct zwave_nwk *nwk, const struct zwave_nwk_tx *tx);
+
+/**
+ * @brief Send this node's Node Information Frame directly, without an ACK.
+ *
+ * @param nwk The network layer; started.
+ * @param dst Destination NodeID, or @ref ZWAVE_NODE_ID_BROADCAST.
+ * @return The result of @ref zwave_mac_send.
+ */
+int zwave_nwk_send_node_info(struct zwave_nwk *nwk, uint8_t dst);
+
+/**
+ * @brief Keep the last working routes as they are, or let them change with each frame again.
+ *
+ * @param nwk The network layer.
+ * @param locked Whether to keep them. One that fails is forgotten nonetheless.
+ */
+void zwave_nwk_lock_last_routes(struct zwave_nwk *nwk, bool locked);
+
+/**
+ * @brief Limit the calculated routes a controller tries before an Explore Frame.
+ *
+ * @param nwk The network layer.
+ * @param max The most of them.
+ */
+void zwave_nwk_set_max_calculated(struct zwave_nwk *nwk, uint8_t max);
+
+/**
  * @brief Send a No Operation frame to a node in direct range at reduced power.
  *
  * @param nwk The network layer; started and included.
  * @param dst Destination NodeID.
  * @param damping_db How many dB below the usual power to send.
+ * @param slow Send at 9.6 kbit/s, where the frequency plan has it.
  * @retval 0 Acknowledged.
  * @retval -EINVAL Not the NodeID of a single node.
  * @retval other The result of @ref zwave_mac_send.
  */
-int zwave_nwk_send_test(struct zwave_nwk *nwk, uint8_t dst, uint8_t damping_db);
+int zwave_nwk_send_test(struct zwave_nwk *nwk, uint8_t dst, uint8_t damping_db, bool slow);
 
 /**
  * @brief HomeID of the node.
@@ -428,6 +536,29 @@ void zwave_nwk_set_nls(struct zwave_nwk *nwk, bool on);
  * @param len Its length.
  */
 void zwave_nwk_secure_rx(struct zwave_nwk *nwk, uint8_t src, const uint8_t *data, uint8_t len);
+
+/**
+ * @brief The same from any thread: the network layer's handles it later.
+ *
+ * @param nwk The network layer.
+ * @param src Sender.
+ * @param data The command; copied.
+ * @param len Its length.
+ * @retval 0 Queued.
+ * @retval -EINVAL Bad NodeID or length.
+ * @retval -ENOMEM The queue is full.
+ */
+int zwave_nwk_secure_rx_queue(struct zwave_nwk *nwk, uint8_t src, const uint8_t *data, uint8_t len);
+
+/**
+ * @brief In learn mode, ask through the repeaters now rather than after the time direct range is
+ *	  given (5006 clauses 4.5.4.2 and 4.5.5.3).
+ *
+ * @param nwk The network layer; started.
+ * @retval 0 Done.
+ * @retval -EALREADY Not in classic learn mode.
+ */
+int zwave_nwk_learn_wide(struct zwave_nwk *nwk);
 
 /** @} */
 

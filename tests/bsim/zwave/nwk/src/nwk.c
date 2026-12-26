@@ -867,7 +867,7 @@ static void check_seq(int n, uint8_t min, uint8_t max)
 		uint8_t seq;
 
 		ctl_log_len = 0;
-		zassert_ok(zwave_nwk_send_test(&nwk_c, CTL, 0));
+		zassert_ok(zwave_nwk_send_test(&nwk_c, CTL, 0, false));
 		zassert_equal(ctl_log_len, 1);
 		seq = ctl_log[0].f.seq;
 		zassert_true(last < 0 || seq == (last == max ? min : last + 1), "%u after %d", seq,

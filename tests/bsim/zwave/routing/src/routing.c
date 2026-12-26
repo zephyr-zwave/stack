@@ -206,14 +206,14 @@ ZTEST(zwave_routing, test_fl_node_behind_repeater)
 	zassert_true(took < ROUTED_MAX_MS, "took %lld ms", took);
 
 	/* Asked anew, over the route, the FL node finds the repeater alone. */
-	zassert_equal(zwave_ctl_update_neighbours(&ctl, ZWAVE_CTL_NODE_ID), -ENOENT);
-	zassert_ok(zwave_ctl_update_neighbours(&ctl, FL_NODE));
-	zassert_equal(zwave_ctl_update_neighbours(&ctl, REPEATER), -EBUSY);
+	zassert_equal(zwave_ctl_update_neighbours(&ctl, ZWAVE_CTL_NODE_ID, false), -ENOENT);
+	zassert_ok(zwave_ctl_update_neighbours(&ctl, FL_NODE, false));
+	zassert_equal(zwave_ctl_update_neighbours(&ctl, REPEATER, false), -EBUSY);
 	expect(ZWAVE_CTL_EVT_NEIGHBOURS_UPDATED, FL_NODE);
 	check_neighbours(FL_NODE, false, BIT(REPEATER - 1));
 	check_neighbours(ZWAVE_CTL_NODE_ID, false, BIT(REPEATER - 1));
 	/* The repeater wakes the FL node to find it. */
-	zassert_ok(zwave_ctl_update_neighbours(&ctl, REPEATER));
+	zassert_ok(zwave_ctl_update_neighbours(&ctl, REPEATER, false));
 	expect(ZWAVE_CTL_EVT_NEIGHBOURS_UPDATED, REPEATER);
 	check_neighbours(REPEATER, false, BIT(ZWAVE_CTL_NODE_ID - 1) | BIT(FL_NODE - 1));
 	zassert_equal(ctl.nodes[REPEATER - 1].neighbours[0],
@@ -232,7 +232,7 @@ ZTEST(zwave_routing, test_fl_node_behind_repeater)
 	zassert_equal(zwave_ctl_routes(&ctl, ZWAVE_CTL_NODE_ID, FL_NODE, &route, 1), 1);
 
 	/* It answers, so it stays; then it does not. */
-	zassert_equal(zwave_ctl_remove_failed(&ctl, FL_NODE), -EBUSY);
+	zassert_equal(zwave_ctl_remove_failed(&ctl, FL_NODE), -EADDRINUSE);
 	zassert_true(k_uptime_get() < k_ticks_to_ms_floor64(Z_TICK_ABS(FL_NODE_DEAD.ticks)),
 		     "the test takes too long");
 	k_sleep(FL_NODE_DEAD);

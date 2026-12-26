@@ -113,7 +113,7 @@ static void test_run(struct k_work *work)
 	if (node == 0) {
 		return;
 	}
-	acked = zwave_nwk_send_test(zwave_app_nwk(), node, damping) == 0;
+	acked = zwave_nwk_send_test(zwave_app_nwk(), node, damping, false) == 0;
 
 	k_mutex_lock(&test_lock, K_FOREVER);
 	if (test.count == 0) {

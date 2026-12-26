@@ -137,9 +137,11 @@ static uint8_t channel_for(struct zwave_nwk *nwk, enum zwave_radio_rate rate)
 	return 0;
 }
 
-int zwave_nwk_send_direct(struct zwave_nwk *nwk, uint32_t home_id, uint32_t ack_home_id,
-			  uint8_t dst, const uint8_t *data, uint8_t len, bool ack,
-			  enum zwave_radio_rate rate, uint16_t wake_up_ms)
+/** Send a direct-range frame as @ref zwave_nwk_send_direct does, and tell what became of it. */
+static int send_direct_info(struct zwave_nwk *nwk, uint32_t home_id, uint32_t ack_home_id,
+			    uint8_t dst, const uint8_t *data, uint8_t len, bool ack,
+			    enum zwave_radio_rate rate, uint16_t wake_up_ms,
+			    struct zwave_mac_tx_info *info)
 {
 	const struct zwave_mac_tx tx = {
 		.wake_up_ms = wake_up_ms,
@@ -155,9 +157,18 @@ int zwave_nwk_send_direct(struct zwave_nwk *nwk, uint32_t home_id, uint32_t ack_
 		.rate = rate,
 		.payload = data,
 		.payload_len = len,
+		.info = info,
 	};
 
 	return zwave_mac_send(&nwk->mac, &tx);
+}
+
+int zwave_nwk_send_direct(struct zwave_nwk *nwk, uint32_t home_id, uint32_t ack_home_id,
+			  uint8_t dst, const uint8_t *data, uint8_t len, bool ack,
+			  enum zwave_radio_rate rate, uint16_t wake_up_ms)
+{
+	return send_direct_info(nwk, home_id, ack_home_id, dst, data, len, ack, rate, wake_up_ms,
+				NULL);
 }
 
 /** Send a direct-range frame on this node's HomeID; see @ref zwave_nwk_send_direct. */
@@ -184,10 +195,13 @@ static enum zwave_radio_rate rate_to(struct zwave_nwk *nwk, uint8_t node)
 	return zwave_nwk_default_rate(nwk);
 }
 
-int zwave_nwk_send_test(struct zwave_nwk *nwk, uint8_t dst, uint8_t damping_db)
+int zwave_nwk_send_test(struct zwave_nwk *nwk, uint8_t dst, uint8_t damping_db, bool slow)
 {
 	static const uint8_t nop[] = {NOP_CC};
-	const enum zwave_radio_rate rate = rate_to(nwk, dst);
+	/* The plans with three channels have R3 alone. */
+	const enum zwave_radio_rate rate =
+		slow && zwave_nwk_default_rate(nwk) != ZWAVE_RADIO_RATE_R3 ? ZWAVE_RADIO_RATE_R1
+									   : rate_to(nwk, dst);
 	const struct zwave_mac_tx tx = {
 		.dst = dst,
 		.seq = next_seq(nwk),
@@ -220,7 +234,7 @@ static int reply(struct zwave_nwk *nwk, uint8_t dst, const uint8_t *data, uint8_
  * @brief Whether NLS covers a network command once the node is S2 bootstrapped (5046 Tables
  *	  4.21 and 4.22); the others are never or not covered (Tables 4.23 and 4.24).
  */
-static bool nls_covered(uint8_t cmd)
+bool zwave_nwk_nls_covered(uint8_t cmd)
 {
 	switch (cmd) {
 	case ZWAVE_CMD_NODE_INFO:
@@ -268,6 +282,21 @@ int zwave_nwk_send_nif(struct zwave_nwk *nwk, uint8_t dst, enum zwave_radio_rate
 	}
 
 	return send_direct(nwk, dst, buf, len, false, rate);
+}
+
+int zwave_nwk_send_node_info(struct zwave_nwk *nwk, uint8_t dst)
+{
+	return zwave_nwk_send_nif(nwk, dst, rate_to(nwk, dst));
+}
+
+void zwave_nwk_lock_last_routes(struct zwave_nwk *nwk, bool locked)
+{
+	nwk->last_route_locked = locked;
+}
+
+void zwave_nwk_set_max_calculated(struct zwave_nwk *nwk, uint8_t max)
+{
+	nwk->max_calculated = max;
 }
 
 /**
@@ -835,6 +864,9 @@ static void handle_dlpdu(struct zwave_nwk *nwk, const struct zwave_mac_frame *f,
 		const struct zwave_nwk_rx rx = {
 			.src = f->src,
 			.group = group,
+			.multicast = f->header_type == ZWAVE_MAC_HDR_MULTICAST,
+			.explore = f->header_type == ZWAVE_MAC_HDR_EXPLORE,
+			.low_power = f->low_power,
 			.data = p,
 			.len = len,
 			.rssi_dbm = f->rssi_dbm,
@@ -848,7 +880,9 @@ static void handle_dlpdu(struct zwave_nwk *nwk, const struct zwave_mac_frame *f,
 	if (p[DL_CC] != ZWAVE_CC_PROTOCOL || len < DL_PARAM) {
 		return;
 	}
-	if (nwk->nls && !nwk->rx_secure && nls_covered(p[DL_CMD])) {
+	if ((nwk->nls || (IS_ENABLED(CONFIG_ZWAVE_NWK_CONTROLLER) && nwk->ctl != NULL &&
+			  zwave_ctl_nls(nwk->ctl, f->src))) &&
+	    !nwk->rx_secure && zwave_nwk_nls_covered(p[DL_CMD])) {
 		/* With NLS enabled, only S2 encrypted (5046 clause 4.2.7.1). */
 		return;
 	}
@@ -1181,7 +1215,7 @@ void zwave_nwk_set_last_route(struct zwave_nwk *nwk, uint8_t dst,
 		if (slot >= 0) {
 			nwk->last_route_dst[slot] = ZWAVE_NODE_ID_UNINIT;
 		}
-	} else {
+	} else if (!nwk->last_route_locked) {
 		if (slot < 0) {
 			slot = nwk->last_route_next;
 			nwk->last_route_next = (slot + 1) % ARRAY_SIZE(nwk->last_route);
@@ -1502,6 +1536,10 @@ static void rx_work_fn(struct k_work *work)
 		bool for_us;
 
 		f->payload = item.payload;
+		if (item.secure) {
+			zwave_nwk_secure_rx(nwk, f->src, f->payload, f->payload_len);
+			continue;
+		}
 		if (f->header_type == ZWAVE_MAC_HDR_EXPLORE) {
 			handle_explore(nwk, f);
 			continue;
@@ -1586,6 +1624,15 @@ static void mac_rx(struct zwave_mac *mac, const struct zwave_mac_frame *f, void 
 		    f->src == nwk->routed_ack_from &&
 		    atomic_cas(&nwk->routed_ack_wanted, true, false)) {
 			nwk->routed_error = h.r_err;
+			nwk->routed_failed_hop = h.failed_hop;
+			nwk->routed_channel = f->channel;
+			nwk->routed_rssi_dbm = f->rssi_dbm;
+			memset(nwk->routed_repeater_rssi_dbm, ZWAVE_MAC_DBM_UNKNOWN,
+			       sizeof(nwk->routed_repeater_rssi_dbm));
+			if (h.ext_type == EXT_ROUTED_RSSI && h.ext_len == EXT_ROUTED_RSSI_LEN) {
+				memcpy(nwk->routed_repeater_rssi_dbm, h.ext_body,
+				       EXT_ROUTED_RSSI_LEN);
+			}
 			k_sem_give(&nwk->routed_ack_sem);
 			return;
 		}
@@ -1628,6 +1675,7 @@ int zwave_nwk_init(struct zwave_nwk *nwk, const struct device *radio,
 
 	nwk->info = info;
 	nwk->cb = cb;
+	nwk->max_calculated = MAX_ROUTES;
 	k_mutex_init(&nwk->lock);
 	k_mutex_init(&nwk->hop_lock);
 	k_mutex_init(&nwk->routed_lock);
@@ -1695,6 +1743,35 @@ int zwave_nwk_learn(struct zwave_nwk *nwk, bool on)
 	return zwave_nwk_send_nif(nwk, ZWAVE_NODE_ID_BROADCAST, zwave_nwk_default_rate(nwk));
 }
 
+int zwave_nwk_learn_wide(struct zwave_nwk *nwk)
+{
+	if (!nwk->learning || nwk->smart_start) {
+		return -EALREADY;
+	}
+	k_work_reschedule_for_queue(&nwk->workq, &nwk->learn_wide_work, K_NO_WAIT);
+
+	return 0;
+}
+
+int zwave_nwk_secure_rx_queue(struct zwave_nwk *nwk, uint8_t src, const uint8_t *data, uint8_t len)
+{
+	struct zwave_nwk_rx_item item = {
+		.f = {.src = src, .payload_len = len},
+		.secure = true,
+	};
+
+	if (src == ZWAVE_NODE_ID_UNINIT || src > ZWAVE_NODE_ID_MAX || len > sizeof(item.payload)) {
+		return -EINVAL;
+	}
+	memcpy(item.payload, data, len);
+	if (k_msgq_put(&nwk->rxq, &item, K_NO_WAIT) != 0) {
+		return -ENOMEM;
+	}
+	k_work_submit_to_queue(&nwk->workq, &nwk->rx_work);
+
+	return 0;
+}
+
 bool zwave_nwk_last_route(struct zwave_nwk *nwk, uint8_t dst, struct zwave_nwk_route *route)
 {
 	const uint8_t rate = dst <= ZWAVE_NODE_ID_MAX ? nwk->last_rate[dst] : 0;
@@ -1729,6 +1806,27 @@ static enum zwave_radio_rate route_rate(struct zwave_nwk *nwk, uint8_t dst,
 	return rate_to(nwk, route->hops != 0 ? route->repeaters[0] : dst);
 }
 
+/** Tell where a route failed, or what the Routed Acknowledgement brought; @c routed_lock held. */
+static void report_routed(const struct zwave_nwk *nwk, uint8_t dst,
+			  const struct zwave_nwk_route *route, int hop_ret, int ret,
+			  struct zwave_nwk_tx_report *report)
+{
+	if (ret == 0) {
+		report->mac.ack_channel = nwk->routed_channel;
+		report->mac.ack_rssi_dbm = nwk->routed_rssi_dbm;
+		memcpy(report->repeater_rssi_dbm, nwk->routed_repeater_rssi_dbm,
+		       sizeof(report->repeater_rssi_dbm));
+	} else if (hop_ret != 0) {
+		report->failed_after = nwk->node_id;
+		report->failed_before = route->repeaters[0];
+	} else if (nwk->routed_error && nwk->routed_failed_hop < route->hops) {
+		report->failed_after = route->repeaters[nwk->routed_failed_hop];
+		report->failed_before = nwk->routed_failed_hop + 1 < route->hops
+						? route->repeaters[nwk->routed_failed_hop + 1]
+						: dst;
+	}
+}
+
 /**
  * @brief Send over a route and wait for the Routed Acknowledgement.
  *
@@ -1739,11 +1837,12 @@ static enum zwave_radio_rate route_rate(struct zwave_nwk *nwk, uint8_t dst,
  * @param wake_up_ms Wake Up Interval of an FL destination the last repeater is to wake, or 0.
  * @param data The DLPDU.
  * @param len Its length.
+ * @param report Told how it went, or NULL.
  * @return 0, -ETIMEDOUT, or an error of the MAC.
  */
 static int send_routed(struct zwave_nwk *nwk, uint32_t home_id, uint8_t dst,
 		       const struct zwave_nwk_route *route, uint16_t wake_up_ms,
-		       const uint8_t *data, uint8_t len)
+		       const uint8_t *data, uint8_t len, struct zwave_nwk_tx_report *report)
 {
 	const uint8_t ext_body =
 		wake_up_ms == ZWAVE_MAC_FL_250MS ? EXT_WAKE_UP_250MS : EXT_WAKE_UP_1000MS;
@@ -1769,7 +1868,9 @@ static int send_routed(struct zwave_nwk *nwk, uint32_t home_id, uint8_t dst,
 		.channel = channel_for(nwk, rate),
 		.rate = rate,
 		.payload = buf,
+		.info = report != NULL ? &report->mac : NULL,
 	};
+	int hop_ret;
 	int hlen;
 	int ret;
 
@@ -1787,7 +1888,8 @@ static int send_routed(struct zwave_nwk *nwk, uint32_t home_id, uint8_t dst,
 	nwk->routed_error = false;
 	k_sem_reset(&nwk->routed_ack_sem);
 	atomic_set(&nwk->routed_ack_wanted, true);
-	ret = send_hop(nwk, &tx, &h);
+	hop_ret = send_hop(nwk, &tx, &h);
+	ret = hop_ret;
 	if (ret == 0 &&
 	    (k_sem_take(&nwk->routed_ack_sem,
 			K_MSEC(CONFIG_ZWAVE_NWK_ROUTED_ACK_TIMEOUT_MS + beam_ms)) != 0 ||
@@ -1795,9 +1897,18 @@ static int send_routed(struct zwave_nwk *nwk, uint32_t home_id, uint8_t dst,
 		ret = -ETIMEDOUT;
 	}
 	atomic_set(&nwk->routed_ack_wanted, false);
+	if (report != NULL) {
+		report_routed(nwk, dst, route, hop_ret, ret, report);
+	}
 	k_mutex_unlock(&nwk->routed_lock);
 
 	return ret;
+}
+
+/** Whether two routes have the same repeaters. */
+static bool same_route(const struct zwave_nwk_route *a, const struct zwave_nwk_route *b)
+{
+	return a->hops == b->hops && memcmp(a->repeaters, b->repeaters, a->hops) == 0;
 }
 
 /** Add a route to @p list, or its data rate if it is in there; @return the new length. */
@@ -1805,8 +1916,7 @@ static uint8_t add_route(struct zwave_nwk_route *list, uint8_t count,
 			 const struct zwave_nwk_route *route)
 {
 	for (uint8_t i = 0; i < count; i++) {
-		if (list[i].hops == route->hops &&
-		    memcmp(list[i].repeaters, route->repeaters, route->hops) == 0) {
+		if (same_route(&list[i], route)) {
 			/* Only one of them can have it: the last one that worked. */
 			if ((list[i].flags & ZWAVE_NWK_ROUTE_RATE) == 0) {
 				list[i].flags |= route->flags & ZWAVE_NWK_ROUTE_RATE;
@@ -1865,7 +1975,8 @@ static uint8_t candidates(struct zwave_nwk *nwk, uint8_t dst,
 	if (IS_ENABLED(CONFIG_ZWAVE_NWK_CONTROLLER) && nwk->ctl != NULL) {
 		struct zwave_ctl_node node;
 
-		n_found = zwave_ctl_routes(nwk->ctl, nwk->node_id, dst, found, MAX_ROUTES);
+		n_found = zwave_ctl_routes(nwk->ctl, nwk->node_id, dst, found,
+					   MIN(nwk->max_calculated, MAX_ROUTES));
 		if (zwave_ctl_node(nwk->ctl, dst, &node) == 0) {
 			*wake_up_ms = zwave_ctl_node_fl_interval_ms(&node);
 		}
@@ -1877,16 +1988,35 @@ static uint8_t candidates(struct zwave_nwk *nwk, uint8_t dst,
 	return n;
 }
 
-/** Send over @p route, or directly if it has no hops. */
-static int send_over(struct zwave_nwk *nwk, uint8_t dst, const struct zwave_nwk_route *route,
-		     uint16_t wake_up_ms, const uint8_t *data, uint8_t len)
+/** Send over @p route, or directly if it has no hops, unless it was given up; tell how it went. */
+static int send_over(struct zwave_nwk *nwk, const struct zwave_nwk_tx *tx,
+		     const struct zwave_nwk_route *route, uint16_t wake_up_ms,
+		     struct zwave_nwk_tx_report *report)
 {
+	int ret;
+
+	/* shortcut: an attempt under way goes on, some seconds at most; stop it if hosts mind. */
+	if (tx->cancel != NULL && atomic_get(tx->cancel)) {
+		return -ECANCELED;
+	}
+	report->attempts++;
+	report->failed_after = ZWAVE_NODE_ID_UNINIT;
+	report->failed_before = ZWAVE_NODE_ID_UNINIT;
+	report->route = *route;
+	report->route.wake_up_ms = wake_up_ms;
+	report->route.flags = (route->flags & ~ZWAVE_NWK_ROUTE_RATE) |
+			      FIELD_PREP(ZWAVE_NWK_ROUTE_RATE, route_rate(nwk, tx->dst, route) + 1);
 	if (route->hops != 0) {
-		return send_routed(nwk, 0, dst, route, wake_up_ms, data, len);
+		return send_routed(nwk, 0, tx->dst, route, wake_up_ms, tx->data, tx->len, report);
+	}
+	ret = send_direct_info(nwk, 0, 0, tx->dst, tx->data, tx->len, true,
+			       route_rate(nwk, tx->dst, route), wake_up_ms, &report->mac);
+	if (ret == -ETIMEDOUT) {
+		report->failed_after = nwk->node_id;
+		report->failed_before = tx->dst;
 	}
 
-	return zwave_nwk_send_direct(nwk, 0, 0, dst, data, len, true, route_rate(nwk, dst, route),
-				     wake_up_ms);
+	return ret;
 }
 
 int zwave_nwk_send_via(struct zwave_nwk *nwk, uint32_t home_id, uint8_t dst,
@@ -1894,7 +2024,7 @@ int zwave_nwk_send_via(struct zwave_nwk *nwk, uint32_t home_id, uint8_t dst,
 {
 	reply_wait(nwk);
 
-	return send_routed(nwk, home_id, dst, route, 0, data, len);
+	return send_routed(nwk, home_id, dst, route, 0, data, len, NULL);
 }
 
 /**
@@ -1927,9 +2057,11 @@ static bool slow_down(struct zwave_nwk *nwk, uint8_t dst, struct zwave_nwk_route
  * @param dst Destination NodeID.
  * @param data The DLPDU.
  * @param len Its length.
+ * @param report Told the route found.
  * @return 0, -ETIMEDOUT, or an error of the MAC.
  */
-static int explore(struct zwave_nwk *nwk, uint8_t dst, const uint8_t *data, uint8_t len)
+static int explore(struct zwave_nwk *nwk, uint8_t dst, const uint8_t *data, uint8_t len,
+		   struct zwave_nwk_tx_report *report)
 {
 	int ret;
 
@@ -1951,15 +2083,65 @@ static int explore(struct zwave_nwk *nwk, uint8_t dst, const uint8_t *data, uint
 	if (ret == 0) {
 		zwave_nwk_set_last_route(nwk, dst,
 					 nwk->explore_route.hops != 0 ? &nwk->explore_route : NULL);
+		report->route = nwk->explore_route;
+		report->failed_after = ZWAVE_NODE_ID_UNINIT;
+		report->failed_before = ZWAVE_NODE_ID_UNINIT;
 	}
 	k_mutex_unlock(&nwk->routed_lock);
 
 	return ret;
 }
 
-int zwave_nwk_send(struct zwave_nwk *nwk, uint8_t dst, const uint8_t *data, uint8_t len)
+/** How @p route came to be among the @ref candidates of @p dst. */
+static enum zwave_nwk_scheme scheme_of(struct zwave_nwk *nwk, uint8_t dst,
+				       const struct zwave_nwk_route *route)
 {
-	struct zwave_nwk_route list[MAX_CANDIDATES];
+	struct zwave_nwk_route known;
+
+	if ((route->flags & ZWAVE_NWK_ROUTE_PRIORITY) != 0 ||
+	    (IS_ENABLED(CONFIG_ZWAVE_NWK_CONTROLLER) && nwk->ctl != NULL &&
+	     zwave_ctl_priority_route(nwk->ctl, dst, &known) && same_route(&known, route))) {
+		return ZWAVE_NWK_SCHEME_PRIORITY;
+	}
+	if (route->hops == 0) {
+		return ZWAVE_NWK_SCHEME_DIRECT;
+	}
+
+	return zwave_nwk_last_route(nwk, dst, &known) && same_route(&known, route)
+		       ? ZWAVE_NWK_SCHEME_LAST
+		       : ZWAVE_NWK_SCHEME_CALCULATED;
+}
+
+/** Send a frame that no ACK is asked for: multicast, broadcast or to one node, directly. */
+static int send_unacknowledged(struct zwave_nwk *nwk, const struct zwave_nwk_tx *tx,
+			       struct zwave_nwk_tx_report *report)
+{
+	const enum zwave_radio_rate rate =
+		tx->mcast_mask != NULL ? zwave_nwk_default_rate(nwk) : rate_to(nwk, tx->dst);
+	const struct zwave_mac_tx frame = {
+		.dst = tx->dst,
+		.mcast_mask = tx->mcast_mask,
+		.seq = next_seq(nwk),
+		.channel = channel_for(nwk, rate),
+		.rate = rate,
+		.payload = tx->data,
+		.payload_len = tx->len,
+		.info = &report->mac,
+	};
+
+	report->attempts = 1;
+	report->scheme = ZWAVE_NWK_SCHEME_DIRECT;
+	report->route.flags = FIELD_PREP(ZWAVE_NWK_ROUTE_RATE, rate + 1);
+
+	return zwave_mac_send(&nwk->mac, &frame);
+}
+
+/** What @ref zwave_nwk_send_tx does, with a report in any case. */
+static int send_reported(struct zwave_nwk *nwk, const struct zwave_nwk_tx *tx,
+			 struct zwave_nwk_tx_report *report)
+{
+	const uint8_t dst = tx->dst;
+	struct zwave_nwk_route list[MAX_CANDIDATES] = {0};
 	uint16_t wake_up_ms;
 	uint8_t count;
 	int ret;
@@ -1967,25 +2149,33 @@ int zwave_nwk_send(struct zwave_nwk *nwk, uint8_t dst, const uint8_t *data, uint
 	if (nwk->node_id == ZWAVE_NODE_ID_UNINIT) {
 		return -ENOTCONN;
 	}
-	if (len == 0 || dst == ZWAVE_NODE_ID_UNINIT ||
-	    (dst > ZWAVE_NODE_ID_MAX && dst != ZWAVE_NODE_ID_BROADCAST)) {
+	if (tx->len == 0 || (tx->mcast_mask == NULL &&
+			     (dst == ZWAVE_NODE_ID_UNINIT ||
+			      (dst > ZWAVE_NODE_ID_MAX && dst != ZWAVE_NODE_ID_BROADCAST)))) {
 		return -EINVAL;
 	}
 	reply_wait(nwk);
-	if (dst == ZWAVE_NODE_ID_BROADCAST) {
-		return send_direct(nwk, dst, data, len, false, rate_to(nwk, dst));
+	if (tx->mcast_mask != NULL || dst == ZWAVE_NODE_ID_BROADCAST || !tx->ack) {
+		return send_unacknowledged(nwk, tx, report);
 	}
 
 	count = candidates(nwk, dst, list, &wake_up_ms);
+	if (!tx->route) {
+		/* Direct range alone. */
+		list[0] = (struct zwave_nwk_route){0};
+		count = 1;
+	}
+	report->scheme = scheme_of(nwk, dst, &list[0]);
 	/* An FL node may still be awake: without the beam first (5006 clause 4.2.2.2.1). */
-	ret = wake_up_ms != 0 ? send_over(nwk, dst, &list[0], 0, data, len) : -ETIMEDOUT;
+	ret = wake_up_ms != 0 ? send_over(nwk, tx, &list[0], 0, report) : -ETIMEDOUT;
 	if (ret == 0) {
 		zwave_nwk_set_last_route(nwk, dst, list[0].hops != 0 ? &list[0] : NULL);
 	}
 	for (uint8_t i = 0; i < count && ret == -ETIMEDOUT; i++) {
-		ret = send_over(nwk, dst, &list[i], wake_up_ms, data, len);
+		report->scheme = scheme_of(nwk, dst, &list[i]);
+		ret = send_over(nwk, tx, &list[i], wake_up_ms, report);
 		if (ret == -ETIMEDOUT && slow_down(nwk, dst, &list[i])) {
-			ret = send_over(nwk, dst, &list[i], wake_up_ms, data, len);
+			ret = send_over(nwk, tx, &list[i], wake_up_ms, report);
 		}
 		if (ret == 0 || ret == -ETIMEDOUT) {
 			zwave_nwk_set_last_route(nwk, dst,
@@ -1997,7 +2187,45 @@ int zwave_nwk_send(struct zwave_nwk *nwk, uint8_t dst, const uint8_t *data, uint
 	 * The MAC sent three times at least: nwkMinTransmitAttemptsBeforeExploreFrame. Or the
 	 * channel was busy, and that of Explore Frames may be free.
 	 */
-	return ret == -ETIMEDOUT || ret == -EBUSY ? explore(nwk, dst, data, len) : ret;
+	if (!tx->explore || (ret != -ETIMEDOUT && ret != -EBUSY)) {
+		return ret;
+	}
+	if (tx->cancel != NULL && atomic_get(tx->cancel)) {
+		return -ECANCELED;
+	}
+	report->attempts++;
+	report->scheme = ZWAVE_NWK_SCHEME_EXPLORE;
+
+	return explore(nwk, dst, tx->data, tx->len, report);
+}
+
+int zwave_nwk_send_tx(struct zwave_nwk *nwk, const struct zwave_nwk_tx *tx)
+{
+	struct zwave_nwk_tx_report report = {.mac.ack_rssi_dbm = ZWAVE_MAC_DBM_UNKNOWN,
+					     .mac.power_dbm = ZWAVE_MAC_DBM_UNKNOWN};
+	int ret;
+
+	memset(report.repeater_rssi_dbm, ZWAVE_MAC_DBM_UNKNOWN, sizeof(report.repeater_rssi_dbm));
+	ret = send_reported(nwk, tx, &report);
+	if (tx->report != NULL) {
+		*tx->report = report;
+	}
+
+	return ret;
+}
+
+int zwave_nwk_send(struct zwave_nwk *nwk, uint8_t dst, const uint8_t *data, uint8_t len)
+{
+	const struct zwave_nwk_tx tx = {
+		.dst = dst,
+		.data = data,
+		.len = len,
+		.ack = true,
+		.route = true,
+		.explore = true,
+	};
+
+	return zwave_nwk_send_tx(nwk, &tx);
 }
 
 uint32_t zwave_nwk_home_id(const struct zwave_nwk *nwk)
