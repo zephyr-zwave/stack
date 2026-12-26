@@ -144,10 +144,12 @@ enum sapi_cmd {
 #define LIBRARY_VERSION_LEN       12
 /**
  * Protocol version told to the host. Hosts take it for that of Silicon Labs' protocol and enable
- * their features by it: this is the first one with SmartStart. Nodes are not told this one.
+ * their features by it: this is the first one whose answer to Get Supported Setup Commands
+ * zwave-js reads as 5023 has it. Nodes are not told this one.
  */
-#define HOST_VERSION              6
-#define HOST_SUB_VERSION          1
+#define HOST_VERSION              7
+#define HOST_SUB_VERSION          19
+#define HOST_REVISION             1
 /** Protocol Type: Z-Wave. */
 #define PROTOCOL_TYPE_ZWAVE       0
 
@@ -1013,8 +1015,10 @@ static void soft_reset(const uint8_t *p, uint8_t len)
 
 static void get_protocol_version(const uint8_t *p, uint8_t len)
 {
-	/* Revision and build number: none. */
-	static const uint8_t res[] = {PROTOCOL_TYPE_ZWAVE, HOST_VERSION, HOST_SUB_VERSION, 0, 0, 0};
+	/* Build number: none. */
+	static const uint8_t res[] = {
+		PROTOCOL_TYPE_ZWAVE, HOST_VERSION, HOST_SUB_VERSION, HOST_REVISION, 0, 0,
+	};
 
 	ARG_UNUSED(p);
 	ARG_UNUSED(len);

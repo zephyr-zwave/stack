@@ -91,6 +91,8 @@ async function scenario(cacheDir) {
 
 	log("ready, home", controller.homeId.toString(16));
 	assert.deepEqual([...controller.nodes.keys()], [1]);
+	/* Set Tx Status Report: it takes the list of these commands as 5023 has it. */
+	assert(controller.isSerialAPISetupCommandSupported(0x02));
 
 	/** Add the light, switch it and remove it. */
 	async function round(strategy, securityClass) {
