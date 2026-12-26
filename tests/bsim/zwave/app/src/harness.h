@@ -157,9 +157,8 @@ static inline void peer_start(struct peer *p, const struct device *radio, uint8_
 }
 
 /** What the node under test stores. */
-static const char *const stored_keys[] = {"zwave/id", "zwave/routes", "zwave/lifeline",
-					  "zwave/s2", "zwave/nls",    "zwave/s0",
-					  "zwave/fw"};
+static const char *const stored_keys[] = {"zwave/id",  "zwave/routes", "zwave/lifeline", "zwave/s2",
+					  "zwave/nls", "zwave/s0",     "zwave/fw"};
 
 /**
  * @brief Start the scripted nodes and the node under test, included and with nothing stored.

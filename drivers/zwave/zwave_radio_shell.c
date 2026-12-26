@@ -207,8 +207,9 @@ SHELL_STATIC_SUBCMD_SET_CREATE(
 	SHELL_CMD_ARG(region, NULL, "Frequency plan: anz cn eu hk il in jp kr ru us", cmd_region, 2,
 		      0),
 	SHELL_CMD_ARG(power, NULL, "Transmit power <dBm>", cmd_power, 2, 0),
-	SHELL_CMD_ARG(rx, NULL, "Receiver on|quiet|off; on prints each frame. off also ends a stream",
-		      cmd_rx, 2, 0),
+	SHELL_CMD_ARG(rx, NULL,
+		      "Receiver on|quiet|off; on prints each frame. off also ends a stream", cmd_rx,
+		      2, 0),
 	SHELL_CMD_ARG(count, NULL, "Frames received since the last time", cmd_count, 1, 0),
 	SHELL_CMD_ARG(stream, NULL,
 		      "Transmit without a pause <channel> <r1|r2|r3> <carrier|10|1000>, in a "

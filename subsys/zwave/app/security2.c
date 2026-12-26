@@ -624,8 +624,7 @@ static void mc_decap(const struct zwave_cc_ctx *ctx, const uint8_t *data, uint8_
 		/* Often another node's group: it must not take the place of one of ours. */
 		return;
 	}
-	if (!e->synced || e->mos || !(have_keys & BIT(e->sec)) ||
-	    (data[3] & ENCAP_ENC_EXT)) {
+	if (!e->synced || e->mos || !(have_keys & BIT(e->sec)) || (data[3] & ENCAP_ENC_EXT)) {
 		mpan_out_of_sync(ctx->src, group);
 		return;
 	}

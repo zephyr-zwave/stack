@@ -55,7 +55,8 @@ const struct zwave_radio_channel *zwave_radio_region_channel(enum zwave_radio_re
 const struct zwave_radio_access *zwave_radio_region_access(enum zwave_radio_region region)
 {
 	static const struct zwave_radio_access none = {.listen_us = CCA_US};
-	/* 360 s on a channel and 720 s in all: 240 s on each of three, less a last beam fragment. */
+	/* 360 s on a channel and 720 s in all: 240 s on each of three, less a last beam fragment.
+	 */
 	static const struct zwave_radio_access jp = {
 		.listen_us = CCA_US, .pause_ms = 2, .airtime_s = 238};
 	static const struct zwave_radio_access kr = {.listen_us = 5000, .pause_ms = 50};

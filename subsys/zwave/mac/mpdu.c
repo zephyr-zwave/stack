@@ -98,8 +98,8 @@ int zwave_mac_encode(const struct zwave_mac_frame *frame, enum zwave_radio_rate 
 {
 	bool multicast = frame->mcast_mask != NULL;
 	size_t shift = frame->ch3 ? CH3_SEQ_SIZE : 0;
-	size_t mhr = shift + (multicast ? OFF_MCAST_MASK + ZWAVE_MAC_MCAST_MASK_SIZE
-					: MHR_LEN_SINGLECAST);
+	size_t mhr = shift +
+		     (multicast ? OFF_MCAST_MASK + ZWAVE_MAC_MCAST_MASK_SIZE : MHR_LEN_SINGLECAST);
 	size_t len = mhr + frame->payload_len;
 
 	if (frame->payload_len > zwave_mac_max_msdu(rate, multicast) || len > size) {
@@ -111,8 +111,8 @@ int zwave_mac_encode(const struct zwave_mac_frame *frame, enum zwave_radio_rate 
 	if (frame->ch3) {
 		buf[OFF_FC0] = (frame->ack_req ? CH3_FC0_ACK_REQ : 0) |
 			       (frame->low_power ? CH3_FC0_LOW_POWER : 0) |
-			       FIELD_PREP(FC0_HDR_TYPE, frame->routed ? CH3_HDR_TYPE_ROUTED
-								      : frame->header_type);
+			       FIELD_PREP(FC0_HDR_TYPE,
+					  frame->routed ? CH3_HDR_TYPE_ROUTED : frame->header_type);
 		buf[OFF_FC1] = FIELD_PREP(CH3_FC1_BEAM_INFO, frame->beam_info);
 		buf[OFF_CH3_SEQ] = frame->seq;
 	} else {
@@ -127,8 +127,7 @@ int zwave_mac_encode(const struct zwave_mac_frame *frame, enum zwave_radio_rate 
 	buf[OFF_LEN] = len + zwave_mac_fcs_size(rate);
 	if (multicast) {
 		/* A sender uses offset 0 and all 29 mask bytes (G.9959 clause 8.1.3.6.1). */
-		buf[shift + OFF_DST] =
-			FIELD_PREP(MCAST_CTRL_MASK_BYTES, ZWAVE_MAC_MCAST_MASK_SIZE);
+		buf[shift + OFF_DST] = FIELD_PREP(MCAST_CTRL_MASK_BYTES, ZWAVE_MAC_MCAST_MASK_SIZE);
 		memcpy(&buf[shift + OFF_MCAST_MASK], frame->mcast_mask, ZWAVE_MAC_MCAST_MASK_SIZE);
 	} else {
 		buf[shift + OFF_DST] = frame->dst;

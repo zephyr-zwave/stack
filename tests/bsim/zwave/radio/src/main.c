@@ -195,10 +195,10 @@ ZTEST(zwave_radio, test_turnaround)
 	} cases[] = {
 		{EU_CH_R3, ZWAVE_RADIO_RATE_R3, 40 + 1 + MIN_PSDU + ZWAVE_RADIO_FCS_SIZE_R3,
 		 KHZ(100)},
-		{EU_CH_R1_R2, ZWAVE_RADIO_RATE_R2,
-		 10 + 1 + MIN_PSDU + ZWAVE_RADIO_FCS_SIZE_R1_R2, KHZ(40)},
-		{EU_CH_R1_R2, ZWAVE_RADIO_RATE_R1,
-		 10 + 1 + MIN_PSDU + ZWAVE_RADIO_FCS_SIZE_R1_R2, 9600},
+		{EU_CH_R1_R2, ZWAVE_RADIO_RATE_R2, 10 + 1 + MIN_PSDU + ZWAVE_RADIO_FCS_SIZE_R1_R2,
+		 KHZ(40)},
+		{EU_CH_R1_R2, ZWAVE_RADIO_RATE_R1, 10 + 1 + MIN_PSDU + ZWAVE_RADIO_FCS_SIZE_R1_R2,
+		 9600},
 	};
 	static const uint8_t psdu[MIN_PSDU] = {0x01};
 
@@ -301,9 +301,9 @@ ZTEST(zwave_radio, test_access)
 		 * pause of JP is over before the bridge gets here.
 		 */
 		if (c->region != ZWAVE_RADIO_REGION_JP) {
-			zassert_equal(zwave_radio_tx(a, 0, ZWAVE_RADIO_RATE_R3, psdu,
-						     sizeof(psdu), 0),
-				      c->min_ms != 0 ? -EBUSY : 0);
+			zassert_equal(
+				zwave_radio_tx(a, 0, ZWAVE_RADIO_RATE_R3, psdu, sizeof(psdu), 0),
+				c->min_ms != 0 ? -EBUSY : 0);
 		}
 		k_msleep(c->min_ms);
 		start = k_uptime_get();

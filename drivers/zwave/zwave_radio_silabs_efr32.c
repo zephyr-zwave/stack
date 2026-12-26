@@ -138,7 +138,8 @@ struct efr32_data {
 	sl_rail_time_t rx_end;
 	/** End of the pause after the last transmission (@ref zwave_radio_access). */
 	k_timepoint_t pause_end;
-	/** Time each channel may still be used for, in µs, as of @ref airtime_at; may be below 0. */
+	/** Time each channel may still be used for, in µs, as of @ref airtime_at; may be below 0.
+	 */
 	int32_t airtime_us[ZWAVE_RADIO_MAX_CHANNELS];
 	/** When @ref airtime_us was last topped up, in ms of uptime. */
 	int64_t airtime_at;
@@ -765,8 +766,8 @@ static int efr32_tx_stream(const struct device *dev, uint8_t channel, enum zwave
 		   data->rail_channel[channel][rate] == NO_RAIL_CHANNEL) {
 		ret = -EINVAL;
 	} else if (sl_rail_start_tx_stream(data->handle, data->rail_channel[channel][rate],
-					   modes[stream], SL_RAIL_TX_OPTIONS_DEFAULT) !=
-		   SL_RAIL_STATUS_NO_ERROR) {
+					   modes[stream],
+					   SL_RAIL_TX_OPTIONS_DEFAULT) != SL_RAIL_STATUS_NO_ERROR) {
 		ret = -EIO;
 	} else {
 		data->stream = true;

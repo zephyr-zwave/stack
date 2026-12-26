@@ -807,8 +807,8 @@ ZTEST(zwave_mac, test_beam_ch3_timing)
 		zassert_true(IN_RANGE(on_air / n, FRAGMENT_MIN_MS - CHECK_MS, FRAGMENT_MAX_MS));
 		if (*free == BIT_MASK(ZWAVE_RADIO_MAX_CHANNELS)) {
 			zassert_equal(n, FRAGMENTS);
-			zassert_true(IN_RANGE((last - first) / (n - 1), PERIOD_MIN_MS,
-					      PERIOD_MAX_MS));
+			zassert_true(
+				IN_RANGE((last - first) / (n - 1), PERIOD_MIN_MS, PERIOD_MAX_MS));
 			/* Only the frame, sent at the first channel. */
 			zassert_ok(beam_none_ret);
 		} else {

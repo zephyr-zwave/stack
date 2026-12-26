@@ -39,7 +39,7 @@ LOG_MODULE_REGISTER(zwave_mac, CONFIG_ZWAVE_MAC_LOG_LEVEL);
  * How long a channel is busy before a frame takes another one, in ms: longer than a frame and its
  * ACK, as a node that receives those hears no other channel. Not from the specifications.
  */
-#define CHANNEL_BUSY_MS 100
+#define CHANNEL_BUSY_MS       100
 
 /** Sequence numbers in channel configurations 1 and 2: 0x1..0xF (G.9959 clause 8.1.3.3.7). */
 #define SEQ_MIN        0x1
@@ -49,17 +49,30 @@ LOG_MODULE_REGISTER(zwave_mac, CONFIG_ZWAVE_MAC_LOG_LEVEL);
 #define SEQ_LEGACY_ACK 0x0
 
 /** The frequency plan until @ref zwave_mac_set_region. */
-#define DEFAULT_REGION                                                                             \
-	(IS_ENABLED(CONFIG_ZWAVE_MAC_REGION_ANZ) ? ZWAVE_RADIO_REGION_ANZ :                        \
-	(IS_ENABLED(CONFIG_ZWAVE_MAC_REGION_CN) ? ZWAVE_RADIO_REGION_CN :                          \
-	(IS_ENABLED(CONFIG_ZWAVE_MAC_REGION_HK) ? ZWAVE_RADIO_REGION_HK :                          \
-	(IS_ENABLED(CONFIG_ZWAVE_MAC_REGION_IL) ? ZWAVE_RADIO_REGION_IL :                          \
-	(IS_ENABLED(CONFIG_ZWAVE_MAC_REGION_IN) ? ZWAVE_RADIO_REGION_IN :                          \
-	(IS_ENABLED(CONFIG_ZWAVE_MAC_REGION_JP) ? ZWAVE_RADIO_REGION_JP :                          \
-	(IS_ENABLED(CONFIG_ZWAVE_MAC_REGION_KR) ? ZWAVE_RADIO_REGION_KR :                          \
-	(IS_ENABLED(CONFIG_ZWAVE_MAC_REGION_RU) ? ZWAVE_RADIO_REGION_RU :                          \
-	(IS_ENABLED(CONFIG_ZWAVE_MAC_REGION_US) ? ZWAVE_RADIO_REGION_US :                          \
-	 ZWAVE_RADIO_REGION_EU)))))))))
+#define DEFAULT_REGION                                                                                                               \
+	(IS_ENABLED(CONFIG_ZWAVE_MAC_REGION_ANZ)                                                                                     \
+		 ? ZWAVE_RADIO_REGION_ANZ                                                                                            \
+		 : (IS_ENABLED(CONFIG_ZWAVE_MAC_REGION_CN)                                                                           \
+			    ? ZWAVE_RADIO_REGION_CN                                                                                  \
+			    : (IS_ENABLED(CONFIG_ZWAVE_MAC_REGION_HK)                                                                \
+				       ? ZWAVE_RADIO_REGION_HK                                                                       \
+				       : (IS_ENABLED(CONFIG_ZWAVE_MAC_REGION_IL)                                                     \
+						  ? ZWAVE_RADIO_REGION_IL                                                            \
+						  : (IS_ENABLED(CONFIG_ZWAVE_MAC_REGION_IN)                                          \
+							     ? ZWAVE_RADIO_REGION_IN                                                 \
+							     : (IS_ENABLED(                                                          \
+									CONFIG_ZWAVE_MAC_REGION_JP)                                  \
+									? ZWAVE_RADIO_REGION_JP                                      \
+									: (IS_ENABLED(                                               \
+										   CONFIG_ZWAVE_MAC_REGION_KR)                       \
+										   ? ZWAVE_RADIO_REGION_KR                           \
+										   : (IS_ENABLED(                                    \
+											      CONFIG_ZWAVE_MAC_REGION_RU)            \
+											      ? ZWAVE_RADIO_REGION_RU                \
+											      : (IS_ENABLED(                         \
+													 CONFIG_ZWAVE_MAC_REGION_US) \
+													 ? ZWAVE_RADIO_REGION_US     \
+													 : ZWAVE_RADIO_REGION_EU)))))))))
 
 /** NOP Power, which the MAC looks for to choose the power of the ACK: command class... */
 #define PROTOCOL_CC       0x01
@@ -106,9 +119,9 @@ BUILD_ASSERT(ZWAVE_MAC_FRAGMENTED_BEAM_MS % FRAGMENT_PERIOD_MS == 0);
 #define FRAME_OVERHEAD 43
 
 /** Beaming information of a 250 ms FL node: short continuous beam (G.9959 Table 8-14a). */
-#define BEAM_INFO_SHORT 0x1
+#define BEAM_INFO_SHORT      0x1
 /** Beaming information of a 1000 ms FL node: long continuous beam. */
-#define BEAM_INFO_LONG  0x2
+#define BEAM_INFO_LONG       0x2
 /** Beaming information of an FL node in channel configuration 3 (G.9959 Table 8-14b). */
 #define BEAM_INFO_FRAGMENTED 0x4
 
@@ -757,8 +770,7 @@ int zwave_mac_send(struct zwave_mac *mac, const struct zwave_mac_tx *tx)
 		return -ENETDOWN;
 	}
 	if ((!f.ch3 && (tx->seq < SEQ_MIN || tx->seq > SEQ_MAX)) ||
-	    tx->rate >= ZWAVE_RADIO_RATE_COUNT ||
-	    (wait_ack && !to_node) ||
+	    tx->rate >= ZWAVE_RADIO_RATE_COUNT || (wait_ack && !to_node) ||
 	    (tx->mcast_mask == NULL && !to_node && tx->dst != ZWAVE_NODE_ID_BROADCAST)) {
 		return -EINVAL;
 	}

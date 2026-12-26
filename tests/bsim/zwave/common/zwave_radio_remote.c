@@ -102,7 +102,7 @@ static void remote_handle(struct remote_data *data, const struct bridge_msg *msg
 	}
 	if (!data->started || (data->deaf & BIT(msg->rate)) != 0 ||
 	    (data->cut != NULL && data->cut->last_tx.len == msg->len &&
-			       memcmp(data->cut->last_tx.psdu, msg->psdu, msg->len) == 0)) {
+	     memcmp(data->cut->last_tx.psdu, msg->psdu, msg->len) == 0)) {
 		return;
 	}
 	if (k_msgq_put(&data->rxq, msg, K_NO_WAIT) == 0) {

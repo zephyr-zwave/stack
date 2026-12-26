@@ -316,7 +316,7 @@ uint8_t zwave_nwk_transmitter(const struct zwave_mac_frame *f)
 	if (f->routed && zwave_nwk_rhdr_decode(f->payload, f->payload_len, f->ch3, &r) >= 0) {
 		if (!r.reply) {
 			return r.hops == 0 || r.hops > r.repeaters ? f->src
-								    : r.repeater[r.hops - 1];
+								   : r.repeater[r.hops - 1];
 		}
 		/* Hops counts down in a reply, and wraps when it is back at the source. */
 		passed = r.hops == ZWAVE_NWK_HOPS_AT_SOURCE ? 0 : r.hops + 1;

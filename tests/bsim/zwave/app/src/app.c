@@ -347,8 +347,8 @@ ZTEST(zwave_app, test_multi_channel_association)
 ZTEST(zwave_app, test_association_set_status)
 {
 	/* Supervision Get of an Association Set for the Lifeline, one destination too many. */
-	uint8_t set[7 + CONFIG_ZWAVE_APP_LIFELINE_NODES + 1] = {
-		0x6C, 0x01, 0x01, sizeof(set) - 4, 0x85, 0x01, 0x01};
+	uint8_t set[7 + CONFIG_ZWAVE_APP_LIFELINE_NODES + 1] = {0x6C, 0x01, 0x01, sizeof(set) - 4,
+								0x85, 0x01, 0x01};
 
 	/* Not a NodeID; the valid one is added. */
 	CTL_SEND(0x6C, 0x01, 0x10, 0x05, 0x85, 0x01, 0x01, ZWAVE_NODE_ID_MAX + 1, CTL);
@@ -553,11 +553,11 @@ ZTEST(zwave_app, test_device_reset_locally)
 #define TS_TX_WAIT  K_MSEC(1100)
 
 /** Within the transmission of the first of three segments. */
-#define TS_TIE      K_MSEC(5)
+#define TS_TIE       K_MSEC(5)
 /** How often a tie is tried. */
 #define TS_TIE_TRIES 4
 /** After this the node has given up a datagram, and an Explore Frame with it. */
-#define TS_GIVE_UP  K_SECONDS(6)
+#define TS_GIVE_UP   K_SECONDS(6)
 
 /** A 100-byte datagram, 3 segments: Supervision Get (Session 5) of Basic Set 0xFF, padded. */
 static uint8_t datagram[100];
@@ -576,7 +576,7 @@ static void datagram_init(void)
  * @p ext, a header extension and the reserved bits set.
  */
 static int try_segment_to(struct peer *p, uint8_t dst, uint8_t sid, uint16_t off, bool bad_fcs,
-			    bool ext)
+			  bool ext)
 {
 	static const uint8_t extension[] = {0x02, 0xAA, 0xBB};
 	uint8_t f[TS_SEG + 7 + sizeof(extension)];
