@@ -176,7 +176,12 @@ Command classes
      - 2
      - None
 
-The light does not support Z-Wave Long Range. Its capabilities never change.
+Built for the US or Europe, the light supports Z-Wave Long Range too. It joins such a network by
+SmartStart only, with S2 Authenticated, and has the same command classes there. Its
+capabilities never change.
+
+The European limits on transmitting in Long Range (EN 300 220) are not applied yet. Turn
+``CONFIG_ZWAVE_NWK_LR`` off in a product for Europe until they are.
 
 With S2, the light also controls Supervision: it sends each Lifeline report in a Supervision Get and
 repeats it up to three times until it is confirmed.
