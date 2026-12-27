@@ -102,6 +102,17 @@ config ZWAVE_NWK_TEST_LINK_CUT
 	  NodeID yet is out of range too, to test joining. For testing routes
 	  with boards that are on one bench. Never for a product.
 
+config ZWAVE_NWK_LR
+	bool "Long Range"
+	default y
+	depends on ZWAVE_MAC_REGION_US || ZWAVE_MAC_REGION_EU
+	help
+	  An end node can also join a Z-Wave Long Range network (5006 chapter
+	  6). It asks for SmartStart inclusion on the classic channels and on
+	  those of Long Range in turn, and stays with the network that takes
+	  it. A controller runs a classic network only. The European limits
+	  on transmitting (EN 300 220) are not enforced.
+
 config ZWAVE_NWK_SHELL
 	bool "Z-Wave network layer shell"
 	depends on SHELL

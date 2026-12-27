@@ -11,6 +11,10 @@
  * end node: classic and network wide inclusion and exclusion in learn mode, neighbour discovery,
  * Node Information, return routes, repeating Routed and Explore NPDUs (AL only) and sending
  * application frames directly, over return routes or in an Explore Frame that finds a new route.
+ *
+ * With CONFIG_ZWAVE_NWK_LR an end node can join a Z-Wave Long Range network instead (chapter 6):
+ * by SmartStart only, with a NodeID from @ref ZWAVE_NODE_ID_LR_MIN and in direct range of the
+ * controller, the only node it talks to. The rest of the interface is the same.
  */
 
 #ifndef ZEPHYR_INCLUDE_ZWAVE_NWK_H_
@@ -261,15 +265,17 @@ struct zwave_nwk {
 	const struct zwave_nwk_cb *cb;
 	struct zwave_ctl *ctl;
 	uint32_t home_id;
-	uint8_t node_id;
+	uint16_t node_id;
 	bool keep_awake;
 	bool learning;
 	bool learn_included;
 	bool learn_update;
 	bool smart_start;
-	bool smart_start_primed;
+	uint8_t smart_start_step;
+	bool smart_start_lr_asked;
 	uint8_t smart_start_requests;
 	uint32_t nwi_home_id;
+	uint32_t auth_home_id;
 	struct k_work_delayable smart_start_work;
 	bool nls;
 	bool rx_secure;
@@ -353,7 +359,7 @@ int zwave_nwk_init(struct zwave_nwk *nwk, const struct device *radio,
  * @param node_id Stored NodeID, or 0.
  * @return 0, or an error of @ref zwave_mac_start.
  */
-int zwave_nwk_start(struct zwave_nwk *nwk, uint32_t home_id, uint8_t node_id);
+int zwave_nwk_start(struct zwave_nwk *nwk, uint32_t home_id, uint16_t node_id);
 
 /**
  * @brief Enter or leave learn mode (5006 clauses 4.5.4.1, 4.5.4.2, 4.5.5.1 and 4.5.5.3).
@@ -364,6 +370,9 @@ int zwave_nwk_start(struct zwave_nwk *nwk, uint32_t home_id, uint8_t node_id);
  * wide, in Explore Frames. Learn mode ends on inclusion or exclusion, or after
  * CONFIG_ZWAVE_NWK_LEARN_TIMEOUT_MS. A node that has its NodeID by then, or when learn mode is
  * ended or entered again, reports @ref ZWAVE_NWK_EVT_INCLUDED.
+ *
+ * It asks for a classic network only. A node of a Long Range network asks its controller, in
+ * direct range, to be excluded (5006 clause 6.5.5).
  *
  * @param nwk The network layer; started.
  * @param on Whether to enter learn mode.
@@ -379,6 +388,9 @@ int zwave_nwk_learn_mode(struct zwave_nwk *nwk, bool on);
  * accepts an Assign IDs Command on @p auth_home_id until included, until classic learn mode is
  * entered or until @ref zwave_nwk_smart_start_stop. A node in a network sends one SmartStart
  * Included Node Information Command instead.
+ *
+ * With CONFIG_ZWAVE_NWK_LR each request goes out on the channels of Long Range too, on both of
+ * them, and the network that answers is the one the node joins (5006 clause 6.5.8).
  *
  * @param nwk The network layer; started.
  * @param nwi_home_id NWI HomeID, from the DSK (5006 Figure 4.11).
@@ -477,7 +489,7 @@ uint32_t zwave_nwk_home_id(const struct zwave_nwk *nwk);
  * @param nwk The network layer.
  * @return The NodeID.
  */
-uint8_t zwave_nwk_node_id(const struct zwave_nwk *nwk);
+uint16_t zwave_nwk_node_id(const struct zwave_nwk *nwk);
 
 /**
  * @brief Return route @p index to @p dst, as assigned by a controller.

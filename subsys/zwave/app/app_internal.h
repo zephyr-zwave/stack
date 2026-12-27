@@ -20,6 +20,7 @@
 /** Command Class identifiers (5046). */
 enum zwave_cc_id {
 	ZWAVE_CC_PROTOCOL = 0x01,
+	ZWAVE_CC_LONG_RANGE = 0x04,
 	ZWAVE_CC_BASIC = 0x20,
 	ZWAVE_CC_SWITCH_BINARY = 0x25,
 	ZWAVE_CC_TRANSPORT_SERVICE = 0x55,

@@ -91,6 +91,10 @@ static const uint8_t reply_hop_ms[ZWAVE_RADIO_RATE_COUNT] = {
 #define LEARN_WIDE_GAP             K_SECONDS(4)
 /** nwkSmartStartInclusionRequestDuration. */
 #define SMART_START_GAP            K_SECONDS(4)
+/** Half of it, when the requests of Long Range come between those of classic Z-Wave. */
+#define SMART_START_LR_GAP_S       2
+/** With Long Range, the least backoff: the node must hear the answer before it changes channels. */
+#define SMART_START_LR_MIN_S       8
 /** Backoff after the first SmartStart request, upper bound in seconds (5006 Table 4.75). */
 #define SMART_START_FIRST_MAX_S    16
 /** From the 8th request: 512 s, also as aNwkSmartStartMaxInclusionRequestInterval (4 * 128 s). */
@@ -98,10 +102,25 @@ static const uint8_t reply_hop_ms[ZWAVE_RADIO_RATE_COUNT] = {
 /** Requests after which the backoff stops growing. */
 #define SMART_START_GROWING        7
 
-/** Next MAC sequence number: 1..15, or any in channel configuration 3 (G.9959 clause 8.1.3.5). */
+/** The steps of a SmartStart request; without Long Range only the classic ones. */
+enum smart_start_step {
+	/** SmartStart Prime in Long Range. */
+	SMART_START_LR_PRIME,
+	/** SmartStart Prime. */
+	SMART_START_PRIME,
+	/** SmartStart Inclusion Request in Long Range. */
+	SMART_START_LR_INCLUDE,
+	/** SmartStart Inclusion Request; last, as an answer over repeaters takes longest. */
+	SMART_START_INCLUDE,
+};
+
+/**
+ * Next MAC sequence number: 1..15, or any in channel configuration 3 (G.9959 clause 8.1.3.5) and
+ * Long Range.
+ */
 static uint8_t next_seq(struct zwave_nwk *nwk)
 {
-	if (nwk->mac_seq >= MAC_SEQ_MAX && !zwave_mac_ch3(&nwk->mac)) {
+	if (nwk->mac_seq >= MAC_SEQ_MAX && !zwave_mac_ch3(&nwk->mac) && !zwave_nwk_on_lr(nwk)) {
 		nwk->mac_seq = 0;
 	}
 	nwk->mac_seq++;
@@ -145,11 +164,12 @@ static int send_direct_info(struct zwave_nwk *nwk, uint32_t home_id, uint32_t ac
 			    enum zwave_radio_rate rate, uint16_t wake_up_ms,
 			    struct zwave_mac_tx_info *info)
 {
-	const struct zwave_mac_tx tx = {
+	const bool lr_broadcast = zwave_nwk_on_lr(nwk) && dst == ZWAVE_NODE_ID_BROADCAST;
+	struct zwave_mac_tx tx = {
 		.wake_up_ms = wake_up_ms,
 		.home_id = home_id,
 		.ack_home_id = ack_home_id,
-		.dst = dst,
+		.dst = lr_broadcast ? ZWAVE_NODE_ID_LR_BROADCAST : dst,
 		.seq = next_seq(nwk),
 		.ack_req = ack && dst != ZWAVE_NODE_ID_BROADCAST,
 		/* Slower than the node is known to support (G.9959 clause 8.1.3.3.4). */
@@ -161,8 +181,15 @@ static int send_direct_info(struct zwave_nwk *nwk, uint32_t home_id, uint32_t ac
 		.payload_len = len,
 		.info = info,
 	};
+	int ret = zwave_mac_send(&nwk->mac, &tx);
 
-	return zwave_mac_send(&nwk->mac, &tx);
+	if (lr_broadcast) {
+		/* The controller listens on one of the channels, not known before it is heard. */
+		tx.lr_other_channel = true;
+		ret = zwave_mac_send(&nwk->mac, &tx) == 0 ? 0 : ret;
+	}
+
+	return ret;
 }
 
 int zwave_nwk_send_direct(struct zwave_nwk *nwk, uint32_t home_id, uint32_t ack_home_id,
@@ -189,6 +216,9 @@ static int send_direct(struct zwave_nwk *nwk, uint8_t dst, const uint8_t *data, 
  */
 static enum zwave_radio_rate rate_to(struct zwave_nwk *nwk, uint8_t node)
 {
+	if (zwave_nwk_on_lr(nwk)) {
+		return ZWAVE_RADIO_RATE_LR1;
+	}
 	if (node <= ZWAVE_NODE_ID_MAX && nwk->last_rate[node] != 0 &&
 	    (nwk->last_rate[node] & RATE_FAILED) == 0) {
 		return nwk->last_rate[node] - 1;
@@ -222,8 +252,7 @@ int zwave_nwk_send_test(struct zwave_nwk *nwk, uint8_t dst, uint8_t damping_db, 
 	return zwave_mac_send(&nwk->mac, &tx);
 }
 
-/** Answer a network command: S2 encrypted if it came so (5046 clause 4.2.7), else in the clear. */
-static int reply(struct zwave_nwk *nwk, uint8_t dst, const uint8_t *data, uint8_t len)
+int zwave_nwk_reply(struct zwave_nwk *nwk, uint8_t dst, const uint8_t *data, uint8_t len)
 {
 	if (nwk->rx_secure && nwk->cb->secure_send != NULL) {
 		return nwk->cb->secure_send(nwk, dst, data, len);
@@ -379,13 +408,13 @@ static int send_smart_start(struct zwave_nwk *nwk, uint8_t cmd)
 	return send_inclusion_request(nwk, nwk->nwi_home_id, false, buf, len);
 }
 
-/** Seconds before SmartStart request @p n + 1 (5006 Table 4.75). */
-static uint32_t smart_start_backoff(uint8_t n)
+/** Seconds before SmartStart request @p n + 1, at least @p min for the first (5006 Table 4.75). */
+static uint32_t smart_start_backoff(uint8_t n, uint8_t min)
 {
 	uint32_t lo;
 
 	if (n <= 1) {
-		return sys_rand32_get() % (SMART_START_FIRST_MAX_S + 1);
+		return min + sys_rand32_get() % (SMART_START_FIRST_MAX_S + 1 - min);
 	}
 	if (n >= SMART_START_GROWING) {
 		return SMART_START_MAX_S;
@@ -396,30 +425,53 @@ static uint32_t smart_start_backoff(uint8_t n)
 	return lo + sys_rand32_get() % (lo + 1);
 }
 
-/** SmartStart timer: Prime, then the Inclusion Request 4 s later, then back off. */
+/**
+ * @brief SmartStart timer: Prime, then the Inclusion Request 4 s later, then back off.
+ *
+ * With Long Range, its Prime and Inclusion Request go 2 s before the classic ones, so that both
+ * networks get requests as far apart as Table 4.75 says, and time to answer.
+ */
 static void smart_start_fn(struct k_work *work)
 {
 	struct k_work_delayable *dwork = k_work_delayable_from_work(work);
 	struct zwave_nwk *nwk = CONTAINER_OF(dwork, struct zwave_nwk, smart_start_work);
+	const bool lr_too = IS_ENABLED(CONFIG_ZWAVE_NWK_LR) && zwave_nwk_lr_able(nwk);
+	const uint8_t first = lr_too ? SMART_START_LR_PRIME : SMART_START_PRIME;
+	k_timeout_t wait = lr_too ? K_SECONDS(SMART_START_LR_GAP_S) : SMART_START_GAP;
+	uint8_t step = nwk->smart_start_step;
 	int ret;
 
 	if (!nwk->smart_start) {
 		return;
 	}
-	if (!nwk->smart_start_primed) {
-		ret = send_smart_start(nwk, ZWAVE_CMD_SMART_START_PRIME);
-		nwk->smart_start_primed = true;
-		k_work_reschedule_for_queue(&nwk->workq, dwork, SMART_START_GAP);
+	if (step == SMART_START_LR_PRIME && !lr_too) {
+		step = SMART_START_PRIME;
+	}
+	if (lr_too) {
+		zwave_nwk_use_lr(nwk,
+				 step == SMART_START_LR_PRIME || step == SMART_START_LR_INCLUDE);
+	}
+	if (zwave_nwk_on_lr(nwk)) {
+		ret = zwave_nwk_lr_smart_start(nwk, step == SMART_START_LR_INCLUDE);
 	} else {
-		ret = send_smart_start(nwk, ZWAVE_CMD_SMART_START_INCLUDE);
-		nwk->smart_start_primed = false;
+		ret = send_smart_start(nwk, step == SMART_START_INCLUDE
+						    ? ZWAVE_CMD_SMART_START_INCLUDE
+						    : ZWAVE_CMD_SMART_START_PRIME);
+	}
+	if (step == SMART_START_INCLUDE) {
 		if (nwk->smart_start_requests < UINT8_MAX) {
 			nwk->smart_start_requests++;
 		}
-		uint32_t wait_s = smart_start_backoff(nwk->smart_start_requests);
-
-		k_work_reschedule_for_queue(&nwk->workq, dwork, K_SECONDS(wait_s));
+		/* From the last Inclusion Request to the next Prime, in each network. */
+		wait = lr_too ? K_SECONDS(smart_start_backoff(nwk->smart_start_requests,
+							      SMART_START_LR_MIN_S) -
+					  SMART_START_LR_GAP_S)
+			      : K_SECONDS(smart_start_backoff(nwk->smart_start_requests, 0));
+		nwk->smart_start_step = first;
+	} else {
+		nwk->smart_start_step = step + (lr_too ? 1 : 2);
 	}
+	k_work_reschedule_for_queue(&nwk->workq, dwork, wait);
 	if (ret != 0) {
 		LOG_WRN("SmartStart request failed: %d", ret);
 	}
@@ -452,7 +504,7 @@ void zwave_nwk_update_promiscuous(struct zwave_nwk *nwk)
  * A node that took Assign IDs is in the network, also when the rest of the inclusion never came:
  * it reports that, whatever ended learn mode.
  */
-static void learn_end(struct zwave_nwk *nwk, int event)
+void zwave_nwk_learn_end(struct zwave_nwk *nwk, int event)
 {
 	if (nwk->learn_included) {
 		nwk->learn_included = false;
@@ -479,14 +531,20 @@ static void learn_timeout_fn(struct k_work *work)
 	struct k_work_delayable *dwork = k_work_delayable_from_work(work);
 	struct zwave_nwk *nwk = CONTAINER_OF(dwork, struct zwave_nwk, learn_timeout);
 
-	if (nwk->learning) {
-		learn_end(nwk, ZWAVE_NWK_EVT_LEARN_TIMEOUT);
+	if (nwk->learning && nwk->learn_included && zwave_nwk_on_lr(nwk)) {
+		/* Not included before the last step (5006 clause 6.5.4.1.4): ask again. */
+		LOG_WRN("Long Range inclusion stopped halfway");
+		zwave_nwk_leave(nwk);
+		(void)zwave_nwk_smart_start(nwk, nwk->nwi_home_id, nwk->auth_home_id);
+	} else if (nwk->learning) {
+		zwave_nwk_learn_end(nwk, ZWAVE_NWK_EVT_LEARN_TIMEOUT);
 	}
 }
 
 /**
  * @brief Ask through the repeaters: a joining node with its Node Information Frame (5006 clause
- *	  4.5.4.2), a leaving one with an Exclude Request (5006 clause 4.5.5.3).
+ *	  4.5.4.2), a leaving one with an Exclude Request (5006 clause 4.5.5.3). Long Range has
+ *	  no repeaters: there it asks again.
  */
 static void learn_wide_fn(struct k_work *work)
 {
@@ -499,7 +557,9 @@ static void learn_wide_fn(struct k_work *work)
 	if (!nwk->learning || nwk->learn_included || nwk->learn_update) {
 		return;
 	}
-	if (len >= 0 && nwk->node_id == ZWAVE_NODE_ID_UNINIT) {
+	if (zwave_nwk_on_lr(nwk)) {
+		ret = zwave_nwk_lr_exclude_request(nwk);
+	} else if (len >= 0 && nwk->node_id == ZWAVE_NODE_ID_UNINIT) {
 		ret = send_inclusion_request(nwk, 0, true, buf, len);
 	} else if (len >= 0) {
 		buf[DL_CMD] = ZWAVE_CMD_EXCLUDE_REQUEST;
@@ -539,8 +599,11 @@ static void restart_learn_timeout(struct zwave_nwk *nwk)
 				    K_MSEC(CONFIG_ZWAVE_NWK_LEARN_TIMEOUT_MS));
 }
 
-void zwave_nwk_set_address(struct zwave_nwk *nwk, uint32_t home_id, uint8_t node_id)
+void zwave_nwk_set_address(struct zwave_nwk *nwk, uint32_t home_id, uint16_t node_id)
 {
+	if (IS_ENABLED(CONFIG_ZWAVE_NWK_LR)) {
+		zwave_nwk_use_lr(nwk, node_id >= ZWAVE_NODE_ID_LR_MIN);
+	}
 	k_mutex_lock(&nwk->lock, K_FOREVER);
 	nwk->home_id = home_id;
 	nwk->node_id = node_id;
@@ -555,8 +618,7 @@ uint32_t zwave_nwk_random_home_id(void)
 	return RANDOM_HOME_ID_BASE | sys_rand32_get();
 }
 
-/** Leave the network: NodeID 0, a random HomeID, no routes (5006 clause 4.5.5.1). */
-static void leave_network(struct zwave_nwk *nwk)
+void zwave_nwk_leave(struct zwave_nwk *nwk)
 {
 	nwk->learn_included = false;
 	memset(nwk->last_rate, 0, sizeof(nwk->last_rate));
@@ -576,7 +638,7 @@ void zwave_nwk_send_complete(struct zwave_nwk *nwk, uint8_t dst)
 	/* Sequence numbers 1..255, 0 meaning unused (5006 clause 4.3.2.7.1). */
 	nwk->complete_seq = nwk->complete_seq == UINT8_MAX ? 1 : nwk->complete_seq + 1;
 	complete[DL_PARAM] = nwk->complete_seq;
-	(void)reply(nwk, dst, complete, sizeof(complete));
+	(void)zwave_nwk_reply(nwk, dst, complete, sizeof(complete));
 }
 
 /**
@@ -664,11 +726,11 @@ static void get_nodes_in_range(struct zwave_nwk *nwk, uint8_t src, const uint8_t
 
 	memcpy(&info[DL_PARAM + 1], nwk->range_mask, ZWAVE_NWK_NODE_MASK_SIZE);
 	info[sizeof(info) - 1] = len > DL_PARAM ? p[DL_PARAM] : WAKE_UP_NONE;
-	(void)reply(nwk, src, info, sizeof(info));
+	(void)zwave_nwk_reply(nwk, src, info, sizeof(info));
 
 	/* A joining node ends learn mode when it returns Range Info (5006 clause 4.5.4.1). */
 	if (nwk->learning && nwk->learn_included) {
-		learn_end(nwk, ZWAVE_NWK_EVT_INCLUDED);
+		zwave_nwk_learn_end(nwk, ZWAVE_NWK_EVT_INCLUDED);
 	}
 }
 
@@ -857,8 +919,13 @@ static void forward_lost(struct zwave_nwk *nwk, uint8_t src, const uint8_t *p, u
 static void handle_dlpdu(struct zwave_nwk *nwk, const struct zwave_mac_frame *f, const uint8_t *p,
 			 uint8_t len)
 {
-	bool group = f->header_type == ZWAVE_MAC_HDR_MULTICAST || f->dst == ZWAVE_NODE_ID_BROADCAST;
+	bool group = f->header_type == ZWAVE_MAC_HDR_MULTICAST ||
+		     f->dst == ZWAVE_NODE_ID_BROADCAST || f->dst == ZWAVE_NODE_ID_LR_BROADCAST;
 
+	if (zwave_nwk_on_lr(nwk) && (len == 0 || p[DL_CC] < ZWAVE_CC_FIRST_APP)) {
+		zwave_nwk_lr_rx(nwk, f, p, len);
+		return;
+	}
 	if (len == 0 || p[DL_CC] == ZWAVE_CC_NO_OPERATION) {
 		return;
 	}
@@ -915,11 +982,11 @@ static void handle_dlpdu(struct zwave_nwk *nwk, const struct zwave_mac_frame *f,
 
 			if (node == ZWAVE_NODE_ID_UNINIT || home == 0) {
 				/* Either one alone is an exclusion too (5012 clause 3.20). */
-				leave_network(nwk);
+				zwave_nwk_leave(nwk);
 				if (home != 0) {
 					zwave_nwk_set_address(nwk, home, ZWAVE_NODE_ID_UNINIT);
 				}
-				learn_end(nwk, ZWAVE_NWK_EVT_EXCLUDED);
+				zwave_nwk_learn_end(nwk, ZWAVE_NWK_EVT_EXCLUDED);
 			} else {
 				/* A SmartStart inclusion ends the requests. */
 				nwk->smart_start = false;
@@ -1519,6 +1586,9 @@ static bool foreign_for_us(struct zwave_nwk *nwk, const struct zwave_mac_frame *
 	if (!nwk->learning) {
 		return false;
 	}
+	if (zwave_nwk_on_lr(nwk)) {
+		return zwave_nwk_lr_is_exclusion(nwk, f);
+	}
 
 	return f->dst == ZWAVE_NODE_ID_BROADCAST ||
 	       (nwk->node_id != ZWAVE_NODE_ID_UNINIT && f->dst == nwk->node_id &&
@@ -1550,14 +1620,22 @@ static void rx_work_fn(struct k_work *work)
 			handle_routed(nwk, f);
 			continue;
 		}
+		if (f->src > ZWAVE_NODE_ID_MAX) {
+			/*
+			 * shortcut: the controller is the only peer in Long Range, take 16-bit
+			 * sources when end nodes are to hear each other or its virtual nodes.
+			 */
+			continue;
+		}
 		/* Repeated frames say nothing about direct range. */
-		if (f->home_id == nwk->home_id && f->src <= ZWAVE_NODE_ID_MAX) {
+		if (f->home_id == nwk->home_id && f->rate != ZWAVE_RADIO_RATE_LR1) {
 			nwk->last_rate[f->src] = f->rate + 1;
 		}
 		if (f->header_type == ZWAVE_MAC_HDR_MULTICAST) {
 			for_us = f->dst != ZWAVE_NODE_ID_UNINIT && f->dst == nwk->node_id;
 		} else {
-			for_us = f->dst == nwk->node_id || f->dst == ZWAVE_NODE_ID_BROADCAST;
+			for_us = f->dst == nwk->node_id || f->dst == ZWAVE_NODE_ID_BROADCAST ||
+				 f->dst == ZWAVE_NODE_ID_LR_BROADCAST;
 			if (f->home_id == nwk->home_id && f->dst == nwk->node_id) {
 				zwave_nwk_set_last_route(nwk, f->src, NULL);
 			}
@@ -1607,7 +1685,8 @@ static void mac_rx(struct zwave_mac *mac, const struct zwave_mac_frame *f, void 
 
 	if (f->header_type == ZWAVE_MAC_HDR_ACK && !f->routed) {
 		/* Not queued: a controller sends many frames in a row, and hears others' ACKs. */
-		if (f->home_id == nwk->home_id && f->src <= ZWAVE_NODE_ID_MAX) {
+		if (f->home_id == nwk->home_id && f->src <= ZWAVE_NODE_ID_MAX &&
+		    f->rate != ZWAVE_RADIO_RATE_LR1) {
 			nwk->last_rate[f->src] = f->rate + 1;
 		}
 		return;
@@ -1702,10 +1781,10 @@ int zwave_nwk_init(struct zwave_nwk *nwk, const struct device *radio,
 	return zwave_mac_set_fl(&nwk->mac, info->fl_interval_ms);
 }
 
-int zwave_nwk_start(struct zwave_nwk *nwk, uint32_t home_id, uint8_t node_id)
+int zwave_nwk_start(struct zwave_nwk *nwk, uint32_t home_id, uint16_t node_id)
 {
 	if (home_id == 0) {
-		leave_network(nwk);
+		zwave_nwk_leave(nwk);
 	} else {
 		zwave_nwk_set_address(nwk, home_id, node_id);
 	}
@@ -1726,19 +1805,23 @@ int zwave_nwk_learn(struct zwave_nwk *nwk, bool on)
 	}
 	if (!on) {
 		if (nwk->learning) {
-			learn_end(nwk, -1);
+			zwave_nwk_learn_end(nwk, -1);
 		}
 		return 0;
 	}
 
 	if (nwk->learn_included) {
-		learn_end(nwk, ZWAVE_NWK_EVT_INCLUDED);
+		zwave_nwk_learn_end(nwk, ZWAVE_NWK_EVT_INCLUDED);
 	}
 	nwk->learning = true;
 	update_sleep(nwk);
 	zwave_nwk_update_promiscuous(nwk);
 	zwave_mac_set_ack_any_home(&nwk->mac, nwk->node_id != ZWAVE_NODE_ID_UNINIT);
 	restart_learn_timeout(nwk);
+	if (zwave_nwk_on_lr(nwk)) {
+		k_work_reschedule_for_queue(&nwk->workq, &nwk->learn_wide_work, LEARN_WIDE_GAP);
+		return zwave_nwk_lr_exclude_request(nwk);
+	}
 	k_work_reschedule_for_queue(&nwk->workq, &nwk->learn_wide_work, LEARN_CLASSIC_TIME);
 
 	/* Without waiting for a Transfer Presentation (5006 clause 4.5.4.1). */
@@ -2166,6 +2249,15 @@ static int send_reported(struct zwave_nwk *nwk, const struct zwave_nwk_tx *tx,
 			      (dst > ZWAVE_NODE_ID_MAX && dst != ZWAVE_NODE_ID_BROADCAST)))) {
 		return -EINVAL;
 	}
+	if (zwave_nwk_on_lr(nwk)) {
+		/* Direct range only. */
+		report->attempts = 1;
+		report->scheme = ZWAVE_NWK_SCHEME_DIRECT;
+		return tx->mcast_mask != NULL
+			       ? -EINVAL
+			       : send_direct_info(nwk, 0, 0, dst, tx->data, tx->len, tx->ack,
+						  ZWAVE_RADIO_RATE_LR1, 0, &report->mac);
+	}
 	reply_wait(nwk);
 	if (tx->mcast_mask != NULL || dst == ZWAVE_NODE_ID_BROADCAST || !tx->ack) {
 		return send_unacknowledged(nwk, tx, report);
@@ -2245,7 +2337,7 @@ uint32_t zwave_nwk_home_id(const struct zwave_nwk *nwk)
 	return nwk->home_id;
 }
 
-uint8_t zwave_nwk_node_id(const struct zwave_nwk *nwk)
+uint16_t zwave_nwk_node_id(const struct zwave_nwk *nwk)
 {
 	return nwk->node_id;
 }
@@ -2284,18 +2376,23 @@ void zwave_nwk_set_routes(struct zwave_nwk *nwk, const struct zwave_nwk_routes *
 
 int zwave_nwk_smart_start(struct zwave_nwk *nwk, uint32_t nwi_home_id, uint32_t auth_home_id)
 {
+	nwk->nwi_home_id = nwi_home_id;
+	nwk->auth_home_id = auth_home_id;
 	if (nwk->node_id != ZWAVE_NODE_ID_UNINIT) {
 		/* Already in a network: say so once (5006 clause 4.5.4.3.3). */
 		uint8_t info[DL_PARAM + sizeof(uint32_t)] = {ZWAVE_CC_PROTOCOL,
 							     ZWAVE_CMD_INCLUDED_NODE_INFO};
 
+		if (zwave_nwk_on_lr(nwk)) {
+			return zwave_nwk_lr_included_info(nwk);
+		}
 		sys_put_be32(nwi_home_id, &info[DL_PARAM]);
 		return send_inclusion_request(nwk, 0, false, info, sizeof(info));
 	}
 
 	k_work_cancel_delayable(&nwk->learn_timeout);
-	nwk->nwi_home_id = nwi_home_id;
-	nwk->smart_start_primed = false;
+	nwk->smart_start_step = SMART_START_LR_PRIME;
+	nwk->smart_start_lr_asked = false;
 	nwk->smart_start_requests = 0;
 	nwk->learn_included = false;
 	nwk->learning = true;
@@ -2318,7 +2415,7 @@ void zwave_nwk_smart_start_stop(struct zwave_nwk *nwk)
 	k_work_cancel_delayable(&nwk->smart_start_work);
 	if (!nwk->learn_included) {
 		nwk->learning = false;
-		leave_network(nwk);
+		zwave_nwk_leave(nwk);
 	}
 }
 
@@ -2343,7 +2440,8 @@ void zwave_nwk_secure_rx(struct zwave_nwk *nwk, uint8_t src, const uint8_t *data
 		.rate = rate_to(nwk, src),
 	};
 
-	if (len == 0 || data[DL_CC] != ZWAVE_CC_PROTOCOL) {
+	if (len == 0 ||
+	    data[DL_CC] != (zwave_nwk_on_lr(nwk) ? ZWAVE_CC_LONG_RANGE : ZWAVE_CC_PROTOCOL)) {
 		return;
 	}
 	nwk->rx_secure = true;

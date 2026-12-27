@@ -20,8 +20,11 @@ LOG_MODULE_DECLARE(zwave_app, CONFIG_ZWAVE_APP_LOG_LEVEL);
 /** HomeID and NodeID, as stored. */
 struct stored_id {
 	uint32_t home_id;
-	uint8_t node_id;
+	uint16_t node_id;
 } __packed;
+/** Its size before Long Range, whose NodeIDs do not fit a byte; the same, less the high byte. */
+#define STORED_ID_OLD_SIZE (sizeof(struct stored_id) - 1)
+BUILD_ASSERT(IS_ENABLED(CONFIG_LITTLE_ENDIAN));
 
 /** What was last stored or loaded; zwave_app_resume() applies it. */
 static struct stored_id id;
@@ -40,7 +43,8 @@ static int load(const char *key, size_t len, settings_read_cb read_cb, void *cb_
 
 	if (settings_name_steq(key, "id", NULL)) {
 		dst = &id;
-		size = sizeof(id);
+		id.node_id = 0;
+		size = len == STORED_ID_OLD_SIZE ? STORED_ID_OLD_SIZE : sizeof(id);
 	} else if (settings_name_steq(key, "routes", NULL)) {
 		dst = &routes;
 		size = sizeof(routes);
@@ -158,6 +162,10 @@ int zwave_app_resume(void)
 
 	if (ret != 0) {
 		return ret;
+	}
+	if (id.node_id >= ZWAVE_NODE_ID_LR_MIN && zwave_s2_highest() == ZWAVE_SEC_NONE) {
+		/* Restarted before S2 bootstrapping was over: not included (5006 6.5.4.1.4). */
+		memset(&id, 0, sizeof(id));
 	}
 	zwave_app_security_changed();
 

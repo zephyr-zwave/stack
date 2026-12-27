@@ -88,6 +88,8 @@
 #define NIF1_SPECIFIC_DEVICE  BIT(2)
 /** NIF octet 3: Speed Extension, 100 kbit/s (5006 Table 4.28). */
 #define NIF2_SPEED_100K       BIT(0)
+/** NIF octet 3 in Long Range: Supported Speed, 100 kbit/s (5006 Table 6.5). */
+#define LR_NIF2_SPEED_100K    BIT(1)
 /** NIF octets before the device classes. */
 #define NIF_CAPABILITY_LEN    3
 /** NIF octets before the Command Classes of an end node; a controller has one more. */
@@ -207,6 +209,36 @@ int zwave_nwk_nif_encode(const struct zwave_nwk_node_info *info, bool ch3, uint8
 	memcpy(p, info->cmd_classes, info->cmd_classes_len);
 
 	return n;
+}
+
+int zwave_nwk_lr_nif_encode(const struct zwave_nwk_node_info *info, enum zwave_lr_cmd cmd,
+			    uint8_t *buf, size_t size)
+{
+	const bool smart_start =
+		cmd == ZWAVE_LR_CMD_SMART_START_PRIME || cmd == ZWAVE_LR_CMD_SMART_START_INCLUDE;
+	uint8_t *p = buf;
+
+	/* The list has its length before it. */
+	if (size < DL_PARAM + NIF_HDR_LEN + 1 + info->cmd_classes_len ||
+	    info->cmd_classes_len > ZWAVE_NWK_MAX_NIF_CCS) {
+		return -ENOMEM;
+	}
+
+	*p++ = ZWAVE_CC_LONG_RANGE;
+	*p++ = cmd;
+	*p++ = info->fl_interval_ms == 0 ? NIF0_LISTENING : 0;
+	*p++ = (info->fl_interval_ms == ZWAVE_MAC_FL_1000MS ? NIF1_SENSOR_1000MS : 0) |
+	       (smart_start ? NIF1_BEAM : 0);
+	if (!smart_start) {
+		/* Tables 6.10 and 6.11 have no such octet. */
+		*p++ = LR_NIF2_SPEED_100K;
+	}
+	*p++ = info->generic;
+	*p++ = info->specific;
+	*p++ = info->cmd_classes_len;
+	memcpy(p, info->cmd_classes, info->cmd_classes_len);
+
+	return p + info->cmd_classes_len - buf;
 }
 
 int zwave_nwk_nif_decode(const uint8_t *p, uint8_t len, struct zwave_ctl_nif *nif)

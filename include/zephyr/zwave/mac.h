@@ -195,6 +195,11 @@ struct zwave_mac_tx {
 	 */
 	uint8_t channel;
 	/**
+	 * In Long Range, broadcast on the other channel than the MAC would choose: for a controller
+	 * that was not heard yet, so that its channel is not known.
+	 */
+	bool lr_other_channel;
+	/**
 	 * Data rate to use. Long Range has singlecasts and broadcasts only: neither @c mcast_mask,
 	 * @c explore, @c routed nor @c next_hop.
 	 */

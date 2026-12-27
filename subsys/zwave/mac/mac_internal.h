@@ -34,6 +34,27 @@ static inline bool zwave_mac_region_lr(enum zwave_radio_region region)
 }
 
 /**
+ * @brief The frequency plan of the same place for one of the two networks.
+ *
+ * @param region The plan in use.
+ * @param lr Whether Long Range is wanted, with both of its channels, or classic Z-Wave.
+ * @return The plan; @p region if there is no other.
+ */
+static inline enum zwave_radio_region zwave_mac_region_for(enum zwave_radio_region region, bool lr)
+{
+	switch (region) {
+	case ZWAVE_RADIO_REGION_US:
+	case ZWAVE_RADIO_REGION_US_LR:
+		return lr ? ZWAVE_RADIO_REGION_US_LR : ZWAVE_RADIO_REGION_US;
+	case ZWAVE_RADIO_REGION_EU:
+	case ZWAVE_RADIO_REGION_EU_LR:
+		return lr ? ZWAVE_RADIO_REGION_EU_LR : ZWAVE_RADIO_REGION_EU;
+	default:
+		return region;
+	}
+}
+
+/**
  * @brief Size of the FCS the radio appends at @p rate (G.9959 clauses 8.1.3.8, 8.1.3.9).
  *
  * @param rate Data rate.

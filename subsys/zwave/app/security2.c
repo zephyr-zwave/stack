@@ -91,8 +91,8 @@ enum kex_fail {
 #define MPAN_TRIES          5
 /** Smallest extension: Length and Type. */
 #define EXT_MIN_LEN         2
-/** AAD: Sender, Destination Tag, HomeID, Message Length, Sequence Number, flags. */
-#define AAD_FIXED_LEN       10
+/** AAD: Sender, Destination Tag, HomeID, Message Length, Sequence Number, flags; at most. */
+#define AAD_FIXED_LEN       12
 /** KEX Report and KEX Set: Echo flag. */
 #define KEX_ECHO            BIT(0)
 /** KEX Report and KEX Set: Request CSA flag. */
@@ -204,6 +204,9 @@ K_MUTEX_DEFINE(zwave_s2_lock);
 static struct zwave_s2_stored st;
 /* With another size, stored state is not loaded and an update would change the DSK. */
 BUILD_ASSERT(sizeof(struct zwave_s2_stored) == 81);
+/* Without one, no Long Range inclusion can succeed (5006 clause 6.5.4.1.4). */
+BUILD_ASSERT(!IS_ENABLED(CONFIG_ZWAVE_NWK_LR) || (CONFIG_ZWAVE_APP_S2_KEYS & AUTH_KEYS) != 0,
+	     "Long Range needs S2 Authenticated or Access Control");
 /** Network Layer Security enabled (5046 clause 4.2.7.1). */
 static uint8_t nls;
 /** Keys derived per Security Class, by enum zwave_sec; ZWAVE_SEC_TEMP holds the temporary keys. */
@@ -259,6 +262,12 @@ static K_WORK_DELAYABLE_DEFINE(boot_work, boot_timeout);
 static uint8_t key_bit(uint8_t sec)
 {
 	return BIT(sec - ZWAVE_SEC_S2_UNAUTH);
+}
+
+/** Whether the node is in a Long Range network. */
+static bool on_lr(void)
+{
+	return zwave_nwk_node_id(zwave_app_nwk()) >= ZWAVE_NODE_ID_LR_MIN;
 }
 
 static void random_bytes(uint8_t *out, size_t len)
@@ -345,18 +354,30 @@ static void span_forget(uint8_t peer, const struct span *keep)
 }
 
 /** Fill the AAD (5046 clause 4.2.6.4.6); @p ext is the unencrypted extension data. */
-static size_t build_aad(uint8_t *aad, uint8_t src, uint8_t dst, uint16_t msg_len, uint8_t seq,
+static size_t build_aad(uint8_t *aad, uint16_t src, uint16_t dst, uint16_t msg_len, uint8_t seq,
 			uint8_t flags, const uint8_t *ext, size_t ext_len)
 {
-	aad[0] = src;
-	aad[1] = dst;
-	sys_put_be32(zwave_nwk_home_id(zwave_app_nwk()), &aad[2]);
-	sys_put_be16(msg_len, &aad[6]);
-	aad[8] = seq;
-	aad[9] = flags;
-	memcpy(&aad[AAD_FIXED_LEN], ext, ext_len);
+	uint8_t *p = aad;
 
-	return AAD_FIXED_LEN + ext_len;
+	/* Both take two bytes if one needs them, as in Long Range. */
+	if (src > UINT8_MAX || dst > UINT8_MAX) {
+		sys_put_be16(src, p);
+		p += sizeof(uint16_t);
+		sys_put_be16(dst, p);
+		p += sizeof(uint16_t);
+	} else {
+		*p++ = src;
+		*p++ = dst;
+	}
+	sys_put_be32(zwave_nwk_home_id(zwave_app_nwk()), p);
+	p += sizeof(uint32_t);
+	sys_put_be16(msg_len, p);
+	p += sizeof(uint16_t);
+	*p++ = seq;
+	*p++ = flags;
+	memcpy(p, ext, ext_len);
+
+	return p + ext_len - aad;
 }
 
 /** Send a non-secure Security 2 command. Lock held. */
@@ -883,7 +904,8 @@ static void request_next_key(void)
 	LOG_INF("S2 bootstrapping done, keys %02x", st.granted);
 	zwave_store_s2();
 	zwave_app_security_changed();
-	zwave_app_s2_result(true);
+	/* In Long Range only keys that need authentication count (5006 clause 6.5.4.1.4). */
+	zwave_app_s2_result(st.granted != 0 || !on_lr());
 }
 
 static void boot_timeout(struct k_work *work)
@@ -1013,7 +1035,8 @@ static void bootstrap(const struct zwave_cc_ctx *ctx, const uint8_t *data, uint8
 			boot.report[2] = KEX_NLS_SUPPORT;
 			boot.report[3] = KEX_SCHEME_1;
 			boot.report[4] = KEX_CURVE_25519;
-			boot.report[5] = CONFIG_ZWAVE_APP_S2_KEYS & S2_KEYS;
+			/* Long Range has no other keys (5046 clause 7.2.9.1). */
+			boot.report[5] = CONFIG_ZWAVE_APP_S2_KEYS & (on_lr() ? AUTH_KEYS : S2_KEYS);
 			send_plain(ctx->src, boot.report, KEX_LEN);
 			boot_wait(BOOT_WAIT_KEX_SET, TB2);
 		} else if (cmd == S2_KEX_SET && boot.state == BOOT_WAIT_KEX_SET &&

@@ -110,7 +110,7 @@ int zwave_app_init(const struct device *radio, const struct zwave_app_info *info
  * @param node_id Stored NodeID, or 0.
  * @return 0, or an error of @ref zwave_nwk_start.
  */
-int zwave_app_start(uint32_t home_id, uint8_t node_id);
+int zwave_app_start(uint32_t home_id, uint16_t node_id);
 
 /**
  * @brief Start the node with the HomeID, NodeID, return routes and Lifeline that
@@ -194,8 +194,8 @@ int zwave_app_reset_locally(void);
  */
 int zwave_app_dsk(uint8_t dsk[ZWAVE_DSK_LEN]);
 
-/** Length of the QR code string (5044): 90 digits with ProductType and ProductID. */
-#define ZWAVE_QR_CODE_LEN 90
+/** Length of the QR code string (5044): with ProductType, ProductID and Supported Protocols. */
+#define ZWAVE_QR_CODE_LEN (IS_ENABLED(CONFIG_ZWAVE_NWK_LR) ? 96 : 90)
 
 /**
  * @brief Enter SmartStart Learn Mode (5006 clause 4.5.4.3): a node in no network asks to be
@@ -209,8 +209,9 @@ int zwave_app_dsk(uint8_t dsk[ZWAVE_DSK_LEN]);
 int zwave_app_smart_start(void);
 
 /**
- * @brief The SmartStart QR code string (5044): requested keys, DSK, ProductType and
- *	  ProductID. Print it as a QR code, type Text, error correction L.
+ * @brief The SmartStart QR code string (5044): requested keys, DSK, ProductType,
+ *	  ProductID and, with Long Range, Supported Protocols. Print it as a QR code, type Text,
+ *	  error correction L.
  *
  * @param buf Output, at least @ref ZWAVE_QR_CODE_LEN + 1 bytes.
  * @param size Size of @p buf.

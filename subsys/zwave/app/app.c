@@ -517,6 +517,9 @@ static enum zwave_cc_status protocol_handle(const struct zwave_cc_ctx *ctx, cons
 
 /* Only reached S2 encrypted at the highest class: the network layer handles the rest. */
 ZWAVE_CC_DEFINE(zwave_cc_protocol, .cc = ZWAVE_CC_PROTOCOL, .handle = protocol_handle);
+#if defined(CONFIG_ZWAVE_NWK_LR)
+ZWAVE_CC_DEFINE(zwave_cc_long_range, .cc = ZWAVE_CC_LONG_RANGE, .handle = protocol_handle);
+#endif
 
 int zwave_app_init(const struct device *radio, const struct zwave_app_info *info,
 		   const struct zwave_app_cb *cb)
@@ -554,7 +557,7 @@ int zwave_app_init(const struct device *radio, const struct zwave_app_info *info
 	return zwave_nwk_init(&nwk, radio, &nif, &nwk_cb);
 }
 
-int zwave_app_start(uint32_t home_id, uint8_t node_id)
+int zwave_app_start(uint32_t home_id, uint16_t node_id)
 {
 	int ret = zwave_s2_start();
 

@@ -22,6 +22,8 @@
 #define ZWAVE_CC_NO_OPERATION 0x00
 /** Z-Wave Protocol Command Class (5006 Table 4.22). */
 #define ZWAVE_CC_PROTOCOL     0x01
+/** Z-Wave Long Range Command Class (5006 clause 6.3). */
+#define ZWAVE_CC_LONG_RANGE   0x04
 /** Command Classes below this one belong to the network layer (5006 clause 4.3). */
 #define ZWAVE_CC_FIRST_APP    0x20
 
@@ -110,6 +112,12 @@
 static inline enum zwave_radio_rate zwave_nwk_default_rate(const struct zwave_nwk *nwk)
 {
 	return zwave_mac_ch3(&nwk->mac) ? ZWAVE_RADIO_RATE_R3 : ZWAVE_RADIO_RATE_R2;
+}
+
+/** Whether the node is on the channels of Long Range: in such a network, or asking to join one. */
+static inline bool zwave_nwk_on_lr(const struct zwave_nwk *nwk)
+{
+	return IS_ENABLED(CONFIG_ZWAVE_NWK_LR) && zwave_mac_region_lr(nwk->mac.region);
 }
 
 /** Z-Wave Protocol Command Class commands (5006 Table 4.24). */
@@ -323,6 +331,41 @@ void zwave_nwk_ehdr_encode(const struct zwave_nwk_ehdr *h, uint8_t buf[ZWAVE_NWK
 int zwave_nwk_nif_encode(const struct zwave_nwk_node_info *info, bool ch3, uint8_t *buf,
 			 size_t size);
 
+/** Z-Wave Long Range Command Class commands (5006 clause 6.3.1). */
+enum zwave_lr_cmd {
+	/** Node Information Frame. */
+	ZWAVE_LR_CMD_NODE_INFO = 0x01,
+	/** Request Node Information Frame. */
+	ZWAVE_LR_CMD_REQUEST_NODE_INFO = 0x02,
+	/** Assign IDs. */
+	ZWAVE_LR_CMD_ASSIGN_ID = 0x03,
+	/** Exclude Request. */
+	ZWAVE_LR_CMD_EXCLUDE_REQUEST = 0x23,
+	/** SmartStart Included Node Information. */
+	ZWAVE_LR_CMD_INCLUDED_NODE_INFO = 0x26,
+	/** SmartStart Prime. */
+	ZWAVE_LR_CMD_SMART_START_PRIME = 0x27,
+	/** SmartStart Inclusion Request. */
+	ZWAVE_LR_CMD_SMART_START_INCLUDE = 0x28,
+	/** Exclude Request Confirmation. */
+	ZWAVE_LR_CMD_EXCLUDE_CONFIRM = 0x29,
+	/** Non Secure Inclusion Step Complete. */
+	ZWAVE_LR_CMD_INCLUSION_STEP_COMPLETE = 0x2A,
+};
+
+/**
+ * @brief Encode what a node advertises, for Long Range.
+ *
+ * @param info What the node advertises.
+ * @param cmd Node Information Frame, Exclude Request, SmartStart Prime or Inclusion Request (5006
+ *	      clauses 6.3.1.2, 6.3.1.5, 6.3.1.7 and 6.3.1.8).
+ * @param buf Output.
+ * @param size Size of @p buf.
+ * @return Its length, or -ENOMEM.
+ */
+int zwave_nwk_lr_nif_encode(const struct zwave_nwk_node_info *info, enum zwave_lr_cmd cmd,
+			    uint8_t *buf, size_t size);
+
 /**
  * @brief Decode a Node Information Frame Command.
  *
@@ -397,7 +440,56 @@ int zwave_nwk_send_nwi_mode(struct zwave_nwk *nwk, uint8_t minutes);
 void zwave_nwk_send_complete(struct zwave_nwk *nwk, uint8_t dst);
 
 /** Take a new HomeID and NodeID. */
-void zwave_nwk_set_address(struct zwave_nwk *nwk, uint32_t home_id, uint8_t node_id);
+void zwave_nwk_set_address(struct zwave_nwk *nwk, uint32_t home_id, uint16_t node_id);
+
+/** Leave the network: NodeID 0, a random HomeID, no routes (5006 clause 4.5.5.1). */
+void zwave_nwk_leave(struct zwave_nwk *nwk);
+
+/** Leave learn mode and report @p event, if not negative; a node that took Assign IDs is included.
+ */
+void zwave_nwk_learn_end(struct zwave_nwk *nwk, int event);
+
+/** Answer a network command: S2 encrypted if it came so (5046 clause 4.2.7), else in the clear. */
+int zwave_nwk_reply(struct zwave_nwk *nwk, uint8_t dst, const uint8_t *data, uint8_t len);
+
+/** Whether the node can ask for a Long Range network too. */
+bool zwave_nwk_lr_able(const struct zwave_nwk *nwk);
+
+/** Go to the channels of Long Range or of classic Z-Wave, if not there already. */
+void zwave_nwk_use_lr(struct zwave_nwk *nwk, bool lr);
+
+/**
+ * @brief Broadcast a SmartStart Prime or Inclusion Request in Long Range (5006 clauses 6.3.1.7 and
+ *	  6.3.1.8); @ref zwave_nwk_use_lr first.
+ *
+ * @param nwk The network layer.
+ * @param include Whether it is the Inclusion Request.
+ * @return The result of @ref zwave_mac_send.
+ */
+int zwave_nwk_lr_smart_start(struct zwave_nwk *nwk, bool include);
+
+/** Tell a controller that this node is in a Long Range network already (5006 clause 6.3.1.6). */
+int zwave_nwk_lr_included_info(struct zwave_nwk *nwk);
+
+/** Ask to be excluded from a Long Range network (5006 clause 6.3.1.5). */
+int zwave_nwk_lr_exclude_request(struct zwave_nwk *nwk);
+
+/**
+ * @brief Whether a frame that is not on this node's HomeID confirms its exclusion (5006 clause
+ *	  6.5.5.2).
+ */
+bool zwave_nwk_lr_is_exclusion(const struct zwave_nwk *nwk, const struct zwave_mac_frame *f);
+
+/**
+ * @brief Handle a command for the network layer that came in Long Range.
+ *
+ * @param nwk The network layer.
+ * @param f The MPDU it came in; for the sender and the addressing.
+ * @param p The command, from its Command Class.
+ * @param len Its length.
+ */
+void zwave_nwk_lr_rx(struct zwave_nwk *nwk, const struct zwave_mac_frame *f, const uint8_t *p,
+		     uint8_t len);
 
 /**
  * @brief Remember the route that last worked to @p dst (5006 clause 4.5.1.3), or forget it.

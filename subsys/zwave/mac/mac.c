@@ -788,6 +788,7 @@ int zwave_mac_set_region(struct zwave_mac *mac, enum zwave_radio_region region)
 	ret = zwave_radio_set_region(mac->radio, region);
 	if (ret == 0) {
 		mac->region = region;
+		mac->lr_primary = 0;
 	}
 
 	return ret;
@@ -1166,7 +1167,8 @@ int zwave_mac_send(struct zwave_mac *mac, const struct zwave_mac_tx *tx)
 			break;
 		}
 		if (lr) {
-			channel = lr_channel(mac, attempt > MAX_FRAME_RETRIES);
+			channel = lr_channel(mac,
+					     tx->lr_other_channel || attempt > MAX_FRAME_RETRIES);
 			/* A frame that got no ACK goes again with all the power. */
 			if (attempt == 0) {
 				dbm = lr_power(mac, tx->dst, max_dbm);
