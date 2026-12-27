@@ -3,8 +3,9 @@
 // zwave-js as the host: start, add a light, switch it, remove it, with S2 and then with S0. With
 // long_range at the end, by SmartStart in Long Range instead; the light sleeps with sleeping.
 // With dual, the controller runs both networks and the light joins the classic one with S2.
+// With sensor or long_range sensor, device 1 is a sleeping door sensor instead of the light.
 // Usage: node zwave_js.mjs <sim_pace> <simulation id> <device number> <controller's output>
-//        [long_range [sleeping] | dual]
+//        [long_range [sleeping | sensor] | dual | sensor]
 //
 // zwave-js sees simulated time: its clock and timers are replaced, and each simulated
 // millisecond passes only once it has nothing left to do. Set ZWAVE_JS_LOG for its log.
@@ -30,7 +31,10 @@ const WORK = /Req|Request|Job/;
 
 const realTimeout = globalThis.setTimeout;
 const turn = () => new Promise((r) => setImmediate(r));
-const [pacePath, simId, dev, logFile, network, sleeping] = process.argv.slice(2);
+const [pacePath, simId, dev, logFile, ...options] = process.argv.slice(2);
+const network = options.find((o) => o === "long_range" || o === "dual");
+const sleeping = options.includes("sleeping");
+const sensor = options.includes("sensor");
 
 /** What a device prints when it starts. */
 async function printed(file, what) {
@@ -109,6 +113,12 @@ async function scenario(cacheDir) {
 		log("interviewed");
 		assert.equal(node.getHighestSecurityClass(), securityClass);
 
+		if (sensor) {
+			await watch(node);
+			await remove(node);
+			return;
+		}
+
 		const light = node.commandClasses["Binary Switch"];
 
 		if (sleeping) {
@@ -126,7 +136,48 @@ async function scenario(cacheDir) {
 			assert.equal((await light.get()).currentValue, on);
 			log("switched", on ? "on" : "off");
 		}
+		await remove(node);
+	}
 
+	/** Take the door's reports, and set the sensor to wake up every minute. */
+	async function watch(node) {
+		const wakeUp = node.commandClasses["Wake Up"];
+		/* Access Control, Door state: closed 0x17, open 0x16. */
+		const door = () => new Promise((r) => {
+			const listen = (_, args) => {
+				if (args.commandClassName === "Notification" &&
+				    args.propertyKey === "Door state") {
+					node.off("value updated", listen);
+					node.off("value added", listen);
+					r(args.newValue);
+				}
+			};
+
+			node.on("value updated", listen);
+			node.on("value added", listen);
+		});
+
+		assert(node.canSleep);
+		assert.equal(node.getValue({ commandClass: 0x84, property: "controllerNodeId" }), 1);
+		for (let i = 0, last; i < 3; i++) {
+			const value = await door();
+
+			log("door", value);
+			assert([0x16, 0x17].includes(value) && value !== last);
+			last = value;
+		}
+
+		/* Held until it wakes. */
+		await wakeUp.setInterval(60, 1);
+
+		const woken = event(node, "wake up");
+
+		await woken;
+		assert.equal((await wakeUp.getInterval()).wakeUpInterval, 60);
+		log("interval set");
+	}
+
+	async function remove(node) {
 		const removed = event(controller, "node removed");
 
 		assert(await controller.beginExclusion());
@@ -189,7 +240,9 @@ async function scenario(cacheDir) {
 		await round(InclusionStrategy.Security_S2, SecurityClass.S2_Unauthenticated);
 	} else {
 		await round(InclusionStrategy.Security_S2, SecurityClass.S2_Unauthenticated);
-		await round(InclusionStrategy.Security_S0, SecurityClass.S0_Legacy);
+		if (!sensor) {
+			await round(InclusionStrategy.Security_S0, SecurityClass.S0_Legacy);
+		}
 	}
 	await driver.destroy();
 }

@@ -10,9 +10,10 @@ source ${here}/../common/run.source
 
 # run_host <simulation id> <program> <its script in host/> [more of its arguments...]
 # The script gets: <sim_pace> <simulation id> <device number> <output of device 0>, and in
-# LIGHT_LOG the output of device 1, which gets the options in LIGHT_ARGS.
+# LIGHT_LOG the output of device 1, which gets the options in LIGHT_ARGS. EXE_SUFFIX names the
+# build in which device 1 is not the light.
 function run_host(){
-  local exe=./bs_${BOARD_TS}_tests_bsim_zwave_serial_api_prj_conf sim_id=$1
+  local exe=./bs_${BOARD_TS}_tests_bsim_zwave_serial_api_prj_conf${EXE_SUFFIX} sim_id=$1
   local pace=./sim_pace_${sim_id} log=./${sim_id}.log
   export LIGHT_LOG=./${sim_id}_light.log
 

@@ -14,3 +14,13 @@ tests:
     harness_config:
       fixture: bsim_multi_test
       bsim_exe_name: tests_bsim_zwave_serial_api_prj_conf
+      tests_scripts:
+        - tests_scripts/*.sh
+  bsim.zwave.serial_api.sensor:
+    extra_configs:
+      - CONFIG_ZWAVE_APP_NOTIFICATION_SENSOR=y
+    harness_config:
+      fixture: bsim_multi_test
+      bsim_exe_name: tests_bsim_zwave_serial_api_prj_conf_sensor
+      tests_scripts:
+        - tests_scripts/sensor

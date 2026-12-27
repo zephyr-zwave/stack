@@ -9,6 +9,9 @@
  * Device 0 is the controller; the test is its host, a program outside the simulation. Device 1
  * is a light that enters learn mode over and over, for the host to add and remove it. With
  * -smart_start it asks to be added by itself, and enters learn mode to leave only.
+ *
+ * Built as a Notification Sensor, device 1 is a sleeping door sensor instead of the light, whose
+ * door opens or closes every few seconds while it is in a network.
  */
 
 #include <bs_cmd_line.h>
@@ -28,6 +31,10 @@
 #define LEARN_PERIOD          K_SECONDS(60)
 /** The same with SmartStart: less than S2 bootstrapping waits for a host that does not do it. */
 #define LEARN_PERIOD_SMART    K_SECONDS(20)
+/** Time between two moves of the sensor's door. */
+#define DOOR_PERIOD           K_SECONDS(20)
+/** Generic Device Class: Notification Sensor (5046 clause 7.3.6.3). */
+#define GENERIC_SENSOR        0x07
 /** Generic Device Class: Binary Switch (5046 clause 7.3.5). */
 #define GENERIC_SWITCH_BINARY 0x10
 /** What the controller says it is; the host checks it. */
@@ -73,6 +80,19 @@ static void light_switch(bool on)
 	printk("light %s\n", on ? "on" : "off");
 }
 
+#if defined(CONFIG_ZWAVE_APP_NOTIFICATION_SENSOR)
+/** The sensor's door: it opens and closes by itself. */
+static void door_fn(struct k_work *work)
+{
+	k_work_reschedule(k_work_delayable_from_work(work), DOOR_PERIOD);
+	if (zwave_nwk_node_id(zwave_app_nwk()) != ZWAVE_NODE_ID_UNINIT) {
+		zwave_app_door_update(!zwave_app_door_get());
+	}
+}
+
+static K_WORK_DELAYABLE_DEFINE(door_work, door_fn);
+#endif
+
 /** Be the light. */
 static void light_run(void)
 {
@@ -86,6 +106,13 @@ static void light_run(void)
 		info.fl_interval_ms = ZWAVE_MAC_FL_1000MS;
 		info.role_type = ZWAVE_PLUS_ROLE_END_NODE_LISTENING_SLEEPING;
 	}
+
+#if defined(CONFIG_ZWAVE_APP_NOTIFICATION_SENSOR)
+	info.generic = GENERIC_SENSOR;
+	info.specific = 0x01;
+	info.role_type = ZWAVE_PLUS_ROLE_END_NODE_SLEEPING_REPORTING;
+	k_work_schedule(&door_work, DOOR_PERIOD);
+#endif
 
 	__ASSERT_NO_MSG(zwave_app_init(radio, &info, &cb) == 0);
 	__ASSERT_NO_MSG(settings_load() == 0);
@@ -107,6 +134,10 @@ static void light_run(void)
 		}
 		/* It may still be busy with the last one. */
 		(void)zwave_app_learn_mode(true);
+#if defined(CONFIG_ZWAVE_APP_NOTIFICATION_SENSOR)
+		/* Its button wakes it too, as in the sample. */
+		zwave_app_wake_up();
+#endif
 	}
 }
 
