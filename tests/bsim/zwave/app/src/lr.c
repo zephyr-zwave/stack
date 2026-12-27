@@ -65,6 +65,12 @@ static const struct zwave_app_info info = {
 	.fw_version = 1,
 };
 
+/** The same as a node that sleeps and wakes every second. */
+static struct zwave_app_info fl_info;
+
+/** Beam that the controller sends before its frames, for nodes that wake this often, or 0. */
+static uint16_t wake_up_ms;
+
 /** Switch state set by the stack, or -1. */
 static int switch_state;
 
@@ -92,7 +98,7 @@ static void peer_region(struct peer *p, enum zwave_radio_region region)
 /** Boot the node under test on the US plan, with what it stored. */
 static void boot_node(void)
 {
-	zwave_radio_stop(radio_b);
+	zassert_ok(zwave_mac_stop(&zwave_app_nwk()->mac));
 	k_sleep(SETTLE);
 	zassert_ok(zwave_app_init(radio_b, &info, &cb));
 	zassert_ok(zwave_mac_set_region(&zwave_app_nwk()->mac, ZWAVE_RADIO_REGION_US));
@@ -116,6 +122,7 @@ static void before(void *fixture)
 	on_lr = true;
 	requested = KEY_AUTH;
 	dut = NODE_LR;
+	wake_up_ms = 0;
 }
 
 ZTEST_SUITE(zwave_lr, NULL, NULL, before, harness_stop, NULL);
@@ -165,6 +172,7 @@ static const struct logged *heard(uint8_t cmd, uint8_t channel, int nth)
 static int ctl_send_on(uint32_t home_id, uint16_t dst, bool ack, const uint8_t *data, uint8_t len)
 {
 	const struct zwave_mac_tx tx = {
+		.wake_up_ms = wake_up_ms,
 		.home_id = home_id,
 		.dst = dst,
 		.seq = ++ctl.seq,
@@ -244,17 +252,15 @@ ZTEST(zwave_lr, test_nop)
 }
 
 /** Check what follows the Command in a Node Information Frame. */
-static void check_info(const struct logged *l, uint8_t capabilities, bool speed)
+static void check_info(const struct logged *l, uint8_t capabilities)
 {
 	const uint8_t *p = &l->data[2];
 
 	/* Always listening. */
 	zassert_equal(*p++, 0x80);
 	zassert_equal(*p++, capabilities);
-	if (speed) {
-		/* 100 kbit/s (5006 Table 6.5). */
-		zassert_equal(*p++, 0x02);
-	}
+	/* 100 kbit/s (5006 Table 6.5). */
+	zassert_equal(*p++, 0x02);
 	zassert_equal(*p++, GENERIC_SWITCH);
 	zassert_equal(*p++, 0x00);
 	zassert_equal(*p, l->len - (p + 1 - l->data), "Command Class List Length");
@@ -275,7 +281,7 @@ ZTEST(zwave_lr, test_node_info)
 	zassert_not_null(l);
 	zassert_equal(l->dst, CTL);
 	zassert_equal(l->home_id, HOME_ID);
-	check_info(l, 0x00, true);
+	check_info(l, 0x00);
 
 	send_from(&ctl, ZWAVE_NODE_ID_LR_BROADCAST, request, sizeof(request));
 	EXPECT_NONE(&ctl, CC_LR);
@@ -310,8 +316,8 @@ ZTEST(zwave_lr, test_smart_start_requests)
 		zassert_equal(p1->dst, ZWAVE_NODE_ID_LR_BROADCAST);
 		zassert_equal(r1->dst, ZWAVE_NODE_ID_LR_BROADCAST);
 		zassert_false(p1->ack_req);
-		check_info(p1, 0x10, false);
-		check_info(r1, 0x10, false);
+		check_info(p1, 0x10);
+		check_info(r1, 0x10);
 		zassert_within(r1->time - p1->time, REQUEST_MS, REQUEST_VARY_MS);
 		zassert_true(p2->time - r1->time <= SECOND_MAX_MS);
 	}
@@ -388,6 +394,34 @@ ZTEST(zwave_lr, test_smart_start_eu)
 	zassert_ok(zwave_mac_set_region(&zwave_app_nwk()->mac, ZWAVE_RADIO_REGION_EU));
 	zassert_ok(zwave_app_start(HOME_ID, NODE_LR));
 	join_and_work();
+}
+
+/** A node that sleeps joins, then hears a frame only after a beam (5008 clause 3.18). */
+ZTEST(zwave_lr, test_fl_node)
+{
+	const struct logged *l;
+
+	fl_info = info;
+	fl_info.fl_interval_ms = ZWAVE_MAC_FL_1000MS;
+	zassert_ok(zwave_mac_stop(&zwave_app_nwk()->mac));
+	k_sleep(SETTLE);
+	zassert_ok(zwave_app_init(radio_b, &fl_info, &cb));
+	zassert_ok(zwave_mac_set_region(&zwave_app_nwk()->mac, ZWAVE_RADIO_REGION_US));
+	zassert_ok(zwave_app_start(0, 0));
+
+	include();
+	s2_bootstrap_keys(KEY_AUTH);
+	k_sleep(K_SECONDS(10));
+	zassert_false(answers(), "does not sleep");
+
+	wake_up_ms = ZWAVE_MAC_FL_1000MS;
+	zassert_true(answers(), "missed the beam");
+	CTL_SEND(CC_LR, LR_REQUEST_NIF);
+	l = find(&ctl, (const uint8_t[]){CC_LR, LR_NIF}, 2);
+	zassert_not_null(l);
+	/* Not listening, Sensor 1000 ms. */
+	zassert_equal(l->data[2], 0x00);
+	zassert_equal(l->data[3], 0x40);
 }
 
 /** The network, the keys and the channels survive a reboot; the node tells it once (5008 3.7). */
@@ -536,7 +570,7 @@ ZTEST(zwave_lr, test_exclude)
 	zassert_equal(l->home_id, HOME_ID);
 	zassert_equal(l->src, NODE_LR);
 	zassert_equal(l->dst, ZWAVE_NODE_ID_LR_BROADCAST);
-	check_info(l, 0x00, true);
+	check_info(l, 0x00);
 
 	/* Another node's, or another network's, is not for this one. */
 	zassert_ok(send_ids(LR_CONFIRM, 0, NODE_LR, true, NODE_LR + 1, HOME_ID));

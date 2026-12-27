@@ -229,10 +229,9 @@ int zwave_nwk_lr_nif_encode(const struct zwave_nwk_node_info *info, enum zwave_l
 	*p++ = info->fl_interval_ms == 0 ? NIF0_LISTENING : 0;
 	*p++ = (info->fl_interval_ms == ZWAVE_MAC_FL_1000MS ? NIF1_SENSOR_1000MS : 0) |
 	       (smart_start ? NIF1_BEAM : 0);
-	if (!smart_start) {
-		/* Tables 6.10 and 6.11 have no such octet. */
-		*p++ = LR_NIF2_SPEED_100K;
-	}
+	/* Not in Tables 6.10 and 6.11, but in what they refer to, and Silicon Labs' nodes send it.
+	 */
+	*p++ = LR_NIF2_SPEED_100K;
 	*p++ = info->generic;
 	*p++ = info->specific;
 	*p++ = info->cmd_classes_len;
