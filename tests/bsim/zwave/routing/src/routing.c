@@ -111,7 +111,7 @@ static uint8_t report;
 /** Given at every one. */
 static K_SEM_DEFINE(report_sem, 0, K_SEM_MAX_LIMIT);
 
-static void ctl_event(struct zwave_ctl *c, enum zwave_ctl_event event, uint8_t node_id)
+static void ctl_event(struct zwave_ctl *c, enum zwave_ctl_event event, uint16_t node_id)
 {
 	ARG_UNUSED(c);
 

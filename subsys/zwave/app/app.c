@@ -490,7 +490,7 @@ static void on_event(struct zwave_nwk *n, enum zwave_nwk_event event)
 }
 
 /** Answers to network commands that came S2 encrypted (Network Layer Security). */
-static int secure_send(struct zwave_nwk *n, uint8_t dst, const uint8_t *data, uint8_t len)
+static int secure_send(struct zwave_nwk *n, uint16_t dst, const uint8_t *data, uint8_t len)
 {
 	ARG_UNUSED(n);
 

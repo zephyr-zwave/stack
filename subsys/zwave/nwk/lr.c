@@ -23,10 +23,6 @@ LOG_MODULE_DECLARE(zwave_nwk, CONFIG_ZWAVE_NWK_LOG_LEVEL);
 #define INCLUSION_STEP_TIMEOUT K_SECONDS(10)
 /** NodeID in Assign IDs and Exclude Request Confirmation: 12 bits. */
 #define IDS_NODE_MASK          GENMASK(11, 0)
-/** Offset of the HomeID in those. */
-#define IDS_HOME               (DL_PARAM + sizeof(uint16_t))
-/** Length of those (5006 clauses 6.3.1.4 and 6.3.1.9). */
-#define IDS_LEN                (IDS_HOME + sizeof(uint32_t))
 
 bool zwave_nwk_lr_able(const struct zwave_nwk *nwk)
 {
@@ -35,14 +31,13 @@ bool zwave_nwk_lr_able(const struct zwave_nwk *nwk)
 	       zwave_mac_region_lr(zwave_mac_region_for(nwk->mac.region, true));
 }
 
-void zwave_nwk_use_lr(struct zwave_nwk *nwk, bool lr)
+int zwave_nwk_change_region(struct zwave_nwk *nwk, enum zwave_radio_region region)
 {
-	const enum zwave_radio_region region = zwave_mac_region_for(nwk->mac.region, lr);
 	const bool started = nwk->mac.started;
 	int ret = 0;
 
-	if (nwk->ctl != NULL || region == nwk->mac.region) {
-		return;
+	if (region == nwk->mac.region) {
+		return 0;
 	}
 	if (started) {
 		ret = zwave_mac_stop(&nwk->mac);
@@ -58,6 +53,15 @@ void zwave_nwk_use_lr(struct zwave_nwk *nwk, bool lr)
 	}
 	if (ret != 0) {
 		LOG_ERR("changing the frequency plan failed: %d", ret);
+	}
+
+	return ret;
+}
+
+void zwave_nwk_use_lr(struct zwave_nwk *nwk, bool lr)
+{
+	if (nwk->ctl == NULL) {
+		(void)zwave_nwk_change_region(nwk, zwave_mac_region_for(nwk->mac.region, lr));
 	}
 }
 
@@ -104,11 +108,11 @@ static void assign_ids(struct zwave_nwk *nwk, const uint8_t *p, uint8_t len)
 	uint32_t home;
 
 	/* Only as the answer to an Inclusion Request. */
-	if (!nwk->smart_start || !nwk->smart_start_lr_asked || len < IDS_LEN) {
+	if (!nwk->smart_start || !nwk->smart_start_lr_asked || len < LR_IDS_LEN) {
 		return;
 	}
 	node = sys_get_be16(&p[DL_PARAM]) & IDS_NODE_MASK;
-	home = sys_get_be32(&p[IDS_HOME]);
+	home = sys_get_be32(&p[LR_IDS_HOME]);
 	if (!IN_RANGE(node, ZWAVE_NODE_ID_LR_MIN, ZWAVE_NODE_ID_LR_MAX) || home == 0) {
 		return;
 	}
@@ -122,10 +126,10 @@ static void assign_ids(struct zwave_nwk *nwk, const uint8_t *p, uint8_t len)
 static bool confirms_exclusion(const struct zwave_nwk *nwk, const uint8_t *p, uint8_t len)
 {
 	return nwk->learning && !nwk->learn_included && nwk->node_id != ZWAVE_NODE_ID_UNINIT &&
-	       len >= IDS_LEN && p[DL_CC] == ZWAVE_CC_LONG_RANGE &&
+	       len >= LR_IDS_LEN && p[DL_CC] == ZWAVE_CC_LONG_RANGE &&
 	       p[DL_CMD] == ZWAVE_LR_CMD_EXCLUDE_CONFIRM &&
 	       (sys_get_be16(&p[DL_PARAM]) & IDS_NODE_MASK) == nwk->node_id &&
-	       sys_get_be32(&p[IDS_HOME]) == nwk->home_id;
+	       sys_get_be32(&p[LR_IDS_HOME]) == nwk->home_id;
 }
 
 bool zwave_nwk_lr_is_exclusion(const struct zwave_nwk *nwk, const struct zwave_mac_frame *f)

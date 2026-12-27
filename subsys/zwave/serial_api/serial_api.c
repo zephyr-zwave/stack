@@ -9,8 +9,10 @@
  * Commands run one after another in a thread of their own, where sending a Z-Wave frame may
  * block. What a host may use is what Get Capabilities says: the command table below.
  *
- * shortcut: 8-bit NodeIDs only and no reduced power for adding nodes; needed with Z-Wave Long
- * Range, and for hosts that ask for the latter.
+ * NodeIDs have 8 or 16 bits, as the host chooses. The commands' functions get them with 16 bits
+ * either way: cmd_thread() sees to that.
+ *
+ * shortcut: no reduced power for adding nodes; needed for hosts that ask for it.
  */
 
 #include <errno.h>
@@ -110,6 +112,9 @@ enum sapi_cmd {
 	CMD_STOP_WATCHDOG = 0xD3,
 	CMD_SET_MAX_ROUTING_ATTEMPTS = 0xD4,
 	CMD_SHUTDOWN = 0xD9,
+	CMD_GET_LR_NODES = 0xDA,
+	CMD_GET_LR_CHANNEL = 0xDB,
+	CMD_SET_LR_CHANNEL = 0xDC,
 	CMD_SEND_NOP = 0xE9,
 	CMD_GET_MANUFACTURER_INFO = 0xEA,
 };
@@ -163,38 +168,68 @@ enum setup_cmd {
 	SETUP_UNSUPPORTED = 0x00,
 	SETUP_GET_SUPPORTED = 0x01,
 	SETUP_SET_TX_REPORT = 0x02,
+	SETUP_SET_LR_POWER = 0x03,
 	SETUP_SET_POWER = 0x04,
+	SETUP_GET_LR_POWER = 0x05,
+	SETUP_SET_LR_MAX_ID = 0x06,
+	SETUP_GET_LR_MAX_ID = 0x07,
 	SETUP_GET_POWER = 0x08,
 	SETUP_GET_MAX_PAYLOAD = 0x10,
+	SETUP_GET_LR_MAX_PAYLOAD = 0x11,
 	SETUP_SET_POWER_16 = 0x12,
 	SETUP_GET_POWER_16 = 0x13,
 	SETUP_GET_REGIONS = 0x15,
 	SETUP_GET_REGION_INFO = 0x16,
 	SETUP_GET_REGION = 0x20,
 	SETUP_SET_REGION = 0x40,
+	SETUP_SET_ID_TYPE = 0x80,
 };
 /** The highest of them. */
-#define SETUP_LAST SETUP_SET_REGION
+#define SETUP_LAST SETUP_SET_ID_TYPE
+
+/** NodeID Base Types: how many bytes a NodeID has. */
+#define ID_TYPE_8_BIT  0x01
+#define ID_TYPE_16_BIT 0x02
 
 /** RF Region: EU. */
-#define REGION_EU          0x00
+#define REGION_EU             0x00
 /** RF Region: the default one, EU. */
-#define REGION_DEFAULT     0xFF
+#define REGION_DEFAULT        0xFF
 /** RF Region: not known. */
-#define REGION_UNKNOWN     0xFE
-/** Protocol Mode of a region: Z-Wave without Long Range. */
-#define REGION_MODE_ZWAVE  BIT(0)
+#define REGION_UNKNOWN        0xFE
+/** Protocol Mode of a region: Z-Wave. */
+#define REGION_MODE_ZWAVE     BIT(0)
+/** Protocol Mode of a region: Z-Wave Long Range. */
+#define REGION_MODE_LR        BIT(1)
 /** Transmit powers a host may set, in 0.1 dBm. */
-#define POWER_MIN_DECI_DBM (-100)
-#define POWER_MAX_DECI_DBM 200
+#define POWER_MIN_DECI_DBM    (-100)
+#define POWER_MAX_DECI_DBM    200
+/** The same for the highest one in Long Range. */
+#define LR_POWER_MIN_DECI_DBM (-60)
+#define LR_POWER_MAX_DECI_DBM 200
 /** 0.1 dB in a dB. */
-#define DECI               10
+#define DECI                  10
 
 /**
  * Longest payload for Send Data, the one of R1 and R2 frames that carry a source route and an
  * S2 encapsulation; a node's rate is not known to the host.
  */
-#define MAX_PAYLOAD 46
+#define MAX_PAYLOAD    46
+/** The same in Long Range: a whole MSDU, as there are no routes. */
+#define LR_MAX_PAYLOAD 176
+
+/** Bytes of the list of Long Range nodes in one answer, and in one step of its offset. */
+#define LR_NODES_STEP 128
+
+/** Channel of Long Range: none. */
+#define LR_CHANNEL_NONE  0
+/** Channel of Long Range: A. */
+#define LR_CHANNEL_A     1
+/** Channel of Long Range: B. */
+#define LR_CHANNEL_B     2
+/** Where it is in the frequency plans of a controller, and what the host calls it. */
+#define LR_RADIO_CHANNEL 2
+#define LR_HOST_CHANNEL  3
 
 /** Tx Status: the destination has it. */
 #define TX_OK     0x00
@@ -220,6 +255,8 @@ enum setup_cmd {
 /** Tx Status Report: the destination needs a beam of this kind. */
 #define REPORT_BEAM_1000MS BIT(6)
 #define REPORT_BEAM_250MS  BIT(5)
+/** Tx Status Report: the data rate of Long Range. */
+#define REPORT_SPEED_LR    4
 /** RSSI and power that are not known. */
 #define DBM_UNKNOWN        ZWAVE_MAC_DBM_UNKNOWN
 /** The lowest of the RSSI values that are not one. */
@@ -344,6 +381,7 @@ enum restore_cmd {
 #define UPDATE_NIF_RECEIVED 0x84
 #define UPDATE_PRIME        0x85
 #define UPDATE_INCLUDED     0x86
+#define UPDATE_PRIME_LR     0x87
 
 /** Add and Remove Node: the mode, in the byte with the options. */
 #define MODE_MASK             0x0F
@@ -430,6 +468,8 @@ enum mode_status {
 
 /** Request for a Node Information Frame: PROTOCOL Command Class (5006 clause 4.3.2.2). */
 static const uint8_t request_nif[] = {0x01, 0x02};
+/** The same in Long Range (5006 clause 6.3.1.2). */
+static const uint8_t request_nif_lr[] = {0x04, 0x02};
 /** Time for a node to send it. */
 #define NIF_TIMEOUT K_SECONDS(2)
 
@@ -448,7 +488,7 @@ static struct zwave_ctl ctl;
 
 /** Settings entry of @ref radio_config. */
 #define RADIO_CONFIG_KEY "zwave_sapi/radio"
-/** What the host chose for the radio, in force after the next start. */
+/** What the host chose, most of it in force after the next start; new fields go last. */
 static struct {
 	/** RF Region. */
 	uint8_t region;
@@ -456,20 +496,41 @@ static struct {
 	int16_t normal;
 	/** What the radio emits when it is told 0 dBm, in 0.1 dBm. */
 	int16_t measured;
+	/** Highest transmit power in Long Range, in 0.1 dBm. */
+	int16_t lr_max;
+	/** Channel of Long Range. */
+	uint8_t lr_channel;
+	/** NodeID Base Type; at once. */
+	uint8_t id_type;
 } __packed radio_config = {
 	.normal = CONFIG_ZWAVE_MAC_TX_POWER_NORMAL_DBM * DECI,
+	.lr_max = CONFIG_ZWAVE_MAC_TX_POWER_NORMAL_DBM * DECI,
+	.lr_channel = LR_CHANNEL_A,
+	.id_type = ID_TYPE_8_BIT,
 };
 
 /** Frequency plans by RF Region. */
 static const struct {
 	uint8_t code;
 	enum zwave_radio_region region;
+	/** With Long Range: the plan with its channel B, and the RF Region without it. */
+	enum zwave_radio_region lr_b;
+	uint8_t includes;
 } regions[] = {
-	{0x00, ZWAVE_RADIO_REGION_EU},  {0x01, ZWAVE_RADIO_REGION_US},
-	{0x02, ZWAVE_RADIO_REGION_ANZ}, {0x03, ZWAVE_RADIO_REGION_HK},
-	{0x05, ZWAVE_RADIO_REGION_IN},  {0x06, ZWAVE_RADIO_REGION_IL},
-	{0x07, ZWAVE_RADIO_REGION_RU},  {0x08, ZWAVE_RADIO_REGION_CN},
-	{0x20, ZWAVE_RADIO_REGION_JP},  {0x21, ZWAVE_RADIO_REGION_KR},
+	{0x00, ZWAVE_RADIO_REGION_EU},
+	{0x01, ZWAVE_RADIO_REGION_US},
+	{0x02, ZWAVE_RADIO_REGION_ANZ},
+	{0x03, ZWAVE_RADIO_REGION_HK},
+	{0x05, ZWAVE_RADIO_REGION_IN},
+	{0x06, ZWAVE_RADIO_REGION_IL},
+	{0x07, ZWAVE_RADIO_REGION_RU},
+	{0x08, ZWAVE_RADIO_REGION_CN},
+#ifdef CONFIG_ZWAVE_NWK_LR
+	{0x09, ZWAVE_RADIO_REGION_US_LR_A, ZWAVE_RADIO_REGION_US_LR_B, 0x01},
+	{0x0B, ZWAVE_RADIO_REGION_EU_LR_A, ZWAVE_RADIO_REGION_EU_LR_B, 0x00},
+#endif
+	{0x20, ZWAVE_RADIO_REGION_JP},
+	{0x21, ZWAVE_RADIO_REGION_KR},
 };
 
 /** Whether callbacks of sent frames have a Tx Status Report. */
@@ -477,7 +538,7 @@ static bool tx_reports;
 /** Not 0 to give up the frame being sent. */
 static atomic_t tx_abort;
 /** Removes this node alone, for @ref remove_specific. */
-static uint8_t specific_id;
+static uint16_t specific_id;
 
 /** Command Classes to advertise, set by the host. */
 static uint8_t node_ccs[ZWAVE_NWK_MAX_NIF_CCS];
@@ -496,13 +557,13 @@ static struct {
 	/** Its session, 0 for no callbacks. */
 	uint8_t session;
 	/** The node it was about, or 0. */
-	uint8_t node_id;
+	uint16_t node_id;
 	/** A node was found and is being added or removed. */
 	bool busy;
 } mode;
 
 /** Nodes that did not answer the last frame: bit 0 of the first byte is NodeID 1. */
-static uint8_t failed[ZWAVE_NWK_NODE_MASK_SIZE];
+static uint8_t failed[DIV_ROUND_UP(ZWAVE_NODE_ID_LR_MAX, BITS_PER_BYTE)];
 
 /** The NodeID of which a Node Information Frame was requested, or 0. */
 static atomic_t nif_wanted;
@@ -546,9 +607,46 @@ static uint8_t update_session;
 static uint8_t suc_session;
 
 /** Set or clear a node's bit in a bitmask. */
-static void mask_write(uint8_t *mask, uint8_t node_id, bool value)
+static void mask_write(uint8_t *mask, uint16_t node_id, bool value)
 {
 	WRITE_BIT(mask[(node_id - 1) / BITS_PER_BYTE], (node_id - 1) % BITS_PER_BYTE, value);
+}
+
+/** Whether a node may have this NodeID. */
+static bool is_node(uint16_t id)
+{
+	return IN_RANGE(id, 1, ZWAVE_NODE_ID_MAX) ||
+	       IN_RANGE(id, ZWAVE_NODE_ID_LR_MIN, ZWAVE_NODE_ID_LR_MAX);
+}
+
+/** Whether a NodeID is of Long Range, or all of its nodes. */
+static bool is_lr(uint16_t id)
+{
+	return id >= ZWAVE_NODE_ID_LR_MIN;
+}
+
+/** Whether NodeIDs have 16 bits. */
+static bool wide_ids(void)
+{
+	return radio_config.id_type == ID_TYPE_16_BIT;
+}
+
+/** Take a NodeID as the host has it, with 8 or 16 bits. */
+static uint16_t take_id(const uint8_t *p)
+{
+	return wide_ids() ? sys_get_be16(p) : p[0];
+}
+
+/** Put one that way, 0 for one that does not fit; returns its length. */
+static size_t put_id(uint8_t *p, uint16_t id)
+{
+	if (wide_ids()) {
+		sys_put_be16(id, p);
+		return sizeof(id);
+	}
+	p[0] = id <= UINT8_MAX ? id : ZWAVE_NODE_ID_UNINIT;
+
+	return 1;
 }
 
 /** Basic Device Class of a node; the network layer has none for end nodes. */
@@ -562,20 +660,20 @@ static uint8_t basic_class(const struct zwave_ctl_node *node)
 }
 
 /** Send a frame of a node and what its Node Information Frame says, if any. */
-static void notify_node(uint8_t cmd, uint8_t first, uint8_t second, uint8_t node_id,
+static void notify_node(uint8_t cmd, uint8_t first, uint8_t second, uint16_t node_id,
 			const struct zwave_ctl_nif *nif)
 {
-	/* The list's length counts the three device classes as well. */
-	uint8_t payload[SAPI_MAX_PAYLOAD] = {first, second, node_id, 0};
-	size_t len = 4;
+	uint8_t payload[SAPI_MAX_PAYLOAD];
+	size_t len = 0;
 
-	if (cmd == CMD_APPLICATION_UPDATE) {
-		/* It has no session. */
-		payload[0] = second;
-		payload[1] = node_id;
-		payload[2] = 0;
-		len = 3;
+	if (cmd != CMD_APPLICATION_UPDATE) {
+		/* That one has no session. */
+		payload[len++] = first;
 	}
+	payload[len++] = second;
+	len += put_id(&payload[len], node_id);
+	/* The list's length counts the three device classes as well. */
+	payload[len++] = 0;
 	if (nif != NULL) {
 		uint8_t ccs_len = MIN(nif->cmd_classes_len, sizeof(payload) - len - 3);
 
@@ -590,7 +688,7 @@ static void notify_node(uint8_t cmd, uint8_t first, uint8_t second, uint8_t node
 }
 
 /** Send a callback of the last Add, Remove or Replace Failed Node command. */
-static void notify_mode(enum mode_status status, uint8_t node_id, const struct zwave_ctl_nif *nif)
+static void notify_mode(enum mode_status status, uint16_t node_id, const struct zwave_ctl_nif *nif)
 {
 	if (mode.cmd == CMD_REPLACE_FAILED_NODE) {
 		/* It tells less. */
@@ -608,16 +706,18 @@ static void notify_mode(enum mode_status status, uint8_t node_id, const struct z
 /** Send the callback of Set Learn Mode. */
 static void notify_learn(uint8_t status, uint8_t node_id)
 {
-	/* The last byte: no status message. */
-	const uint8_t payload[] = {learn_session, status, node_id, 0};
+	uint8_t payload[2 + sizeof(uint16_t) + 1] = {learn_session, status};
+	size_t len = 2 + put_id(&payload[2], node_id);
 
+	/* No status message. */
+	payload[len++] = 0;
 	if (learn_session != 0) {
-		notify(CMD_SET_LEARN_MODE, payload, sizeof(payload));
+		notify(CMD_SET_LEARN_MODE, payload, len);
 	}
 }
 
 /** Controller callback: adding, removing or asking a node made progress. */
-static void on_ctl_event(struct zwave_ctl *c, enum zwave_ctl_event event, uint8_t node_id)
+static void on_ctl_event(struct zwave_ctl *c, enum zwave_ctl_event event, uint16_t node_id)
 {
 	ARG_UNUSED(c);
 
@@ -682,7 +782,7 @@ static void on_ctl_event(struct zwave_ctl *c, enum zwave_ctl_event event, uint8_
 }
 
 /** Controller callback: a Node Information Frame came. */
-static void on_ctl_node_info(struct zwave_ctl *c, uint8_t node_id, const struct zwave_ctl_nif *nif)
+static void on_ctl_node_info(struct zwave_ctl *c, uint16_t node_id, const struct zwave_ctl_nif *nif)
 {
 	ARG_UNUSED(c);
 
@@ -699,7 +799,8 @@ static void on_ctl_node_info(struct zwave_ctl *c, uint8_t node_id, const struct 
 }
 
 /** Controller callback: another controller added or removed a node. */
-static void on_ctl_registered(struct zwave_ctl *c, uint8_t node_id, const struct zwave_ctl_nif *nif)
+static void on_ctl_registered(struct zwave_ctl *c, uint16_t node_id,
+			      const struct zwave_ctl_nif *nif)
 {
 	ARG_UNUSED(c);
 
@@ -710,12 +811,15 @@ static void on_ctl_registered(struct zwave_ctl *c, uint8_t node_id, const struct
 
 /** Controller callback: a node waits for SmartStart, or is in a network already. */
 static void on_ctl_smart_start(struct zwave_ctl *c, uint32_t nwi_home_id,
-			       const struct zwave_ctl_nif *nif)
+			       const struct zwave_ctl_nif *nif, bool lr)
 {
+	uint8_t payload[SAPI_MAX_PAYLOAD] = {nif == NULL ? UPDATE_INCLUDED
+					     : lr        ? UPDATE_PRIME_LR
+							 : UPDATE_PRIME};
 	/* Event, no NodeID, then the length of the rest or a reserved byte. */
-	uint8_t payload[SAPI_MAX_PAYLOAD] = {nif != NULL ? UPDATE_PRIME : UPDATE_INCLUDED};
+	const size_t length_at = 1 + put_id(&payload[1], ZWAVE_NODE_ID_UNINIT);
 	/* The Rx Status, of the second only, stays 0. */
-	size_t len = nif != NULL ? 3 : 4;
+	size_t len = length_at + (nif != NULL ? 1 : 2);
 	uint8_t ccs_len;
 
 	ARG_UNUSED(c);
@@ -731,7 +835,7 @@ static void on_ctl_smart_start(struct zwave_ctl *c, uint32_t nwi_home_id,
 		payload[len++] = nif->node.specific;
 		memcpy(&payload[len], nif->cmd_classes, ccs_len);
 		len += ccs_len;
-		payload[2] = len - 3;
+		payload[length_at] = len - length_at - 1;
 	}
 	notify(CMD_APPLICATION_UPDATE, payload, len);
 }
@@ -739,8 +843,8 @@ static void on_ctl_smart_start(struct zwave_ctl *c, uint32_t nwi_home_id,
 /** Network layer callback: an application frame came. */
 static void on_nwk_rx(struct zwave_nwk *n, const struct zwave_nwk_rx *rx)
 {
-	uint8_t payload[SAPI_MAX_PAYLOAD] = {0, rx->src, rx->len};
-	const size_t head = 3;
+	uint8_t payload[SAPI_MAX_PAYLOAD] = {0};
+	size_t head = 1 + put_id(&payload[1], rx->src);
 
 	ARG_UNUSED(n);
 
@@ -748,12 +852,13 @@ static void on_nwk_rx(struct zwave_nwk *n, const struct zwave_nwk_rx *rx)
 		payload[0] |= rx->multicast ? RX_MULTICAST : RX_BROADCAST;
 	}
 	payload[0] |= (rx->low_power ? RX_LOW_POWER : 0) | (rx->explore ? RX_EXPLORE : 0);
-	if (head + rx->len + 1 > sizeof(payload)) {
+	if (head + 1 + rx->len + 1 > sizeof(payload)) {
 		return;
 	}
+	payload[head++] = rx->len;
 	memcpy(&payload[head], rx->data, rx->len);
 	payload[head + rx->len] = (uint8_t)rx->rssi_dbm;
-	if (IN_RANGE(rx->src, 1, ZWAVE_NODE_ID_MAX)) {
+	if (is_node(rx->src)) {
 		mask_write(failed, rx->src, false);
 	}
 	notify(CMD_APPLICATION_COMMAND, payload, head + rx->len + 1);
@@ -767,9 +872,9 @@ static void on_nwk_event(struct zwave_nwk *n, enum zwave_nwk_event event)
 }
 
 /** Remember whether a node took a frame; returns the Tx Status of that. */
-static uint8_t tx_status(uint8_t dst, int ret)
+static uint8_t tx_status(uint16_t dst, int ret)
 {
-	if (IN_RANGE(dst, 1, ZWAVE_NODE_ID_MAX) && (ret == 0 || ret == -ETIMEDOUT)) {
+	if (is_node(dst) && (ret == 0 || ret == -ETIMEDOUT)) {
 		mask_write(failed, dst, ret != 0);
 	}
 
@@ -777,17 +882,17 @@ static uint8_t tx_status(uint8_t dst, int ret)
 }
 
 /** Send a Z-Wave frame, blocking; returns its Tx Status. */
-static uint8_t send(uint8_t dst, const uint8_t *data, uint8_t len)
+static uint8_t send(uint16_t dst, const uint8_t *data, uint8_t len)
 {
 	return tx_status(dst, zwave_nwk_send(&nwk, dst, data, len));
 }
 
-/** Fill in a Tx Status Report (5023 clause 4.2.10). */
+/** Fill in a Tx Status Report (5023 clause 4.2.10); @p lr for a frame of Long Range. */
 static void put_report(uint8_t p[REPORT_LEN], const struct zwave_nwk_tx_report *report,
-		       uint32_t time_ms)
+		       uint32_t time_ms, bool lr)
 {
 	const uint8_t hops = report->route.hops;
-	uint8_t speed = FIELD_GET(ZWAVE_NWK_ROUTE_RATE, report->route.flags);
+	uint8_t speed = lr ? REPORT_SPEED_LR : FIELD_GET(ZWAVE_NWK_ROUTE_RATE, report->route.flags);
 
 	switch (report->route.wake_up_ms) {
 	case ZWAVE_MAC_FL_1000MS:
@@ -806,8 +911,8 @@ static void put_report(uint8_t p[REPORT_LEN], const struct zwave_nwk_tx_report *
 	for (int i = 0; i < ZWAVE_NWK_MAX_REPEATERS; i++) {
 		p[4 + i] = (uint8_t)(i < hops ? report->repeater_rssi_dbm[i] : DBM_UNKNOWN);
 	}
-	p[8] = report->mac.ack_channel;
-	p[9] = report->mac.channel;
+	p[8] = lr ? LR_HOST_CHANNEL : report->mac.ack_channel;
+	p[9] = lr ? LR_HOST_CHANNEL : report->mac.channel;
 	p[10] = report->scheme;
 	memcpy(&p[11], report->route.repeaters, hops);
 	p[15] = speed;
@@ -815,12 +920,15 @@ static void put_report(uint8_t p[REPORT_LEN], const struct zwave_nwk_tx_report *
 	p[17] = report->failed_after;
 	p[18] = report->failed_before;
 	p[19] = (uint8_t)report->mac.power_dbm;
-	/* The noise, and what the destination's ACK says of itself with Long Range alone. */
-	memset(&p[20], DBM_UNKNOWN, REPORT_LEN - 20);
+	/* These are known in Long Range alone. */
+	p[20] = (uint8_t)report->mac.noise_dbm;
+	p[21] = (uint8_t)report->mac.ack_power_dbm;
+	p[22] = (uint8_t)report->mac.acked_rssi_dbm;
+	p[23] = (uint8_t)report->mac.ack_noise_dbm;
 }
 
 /** Send a frame as the host asks for, blocking, and its callback. */
-static void transmit(uint8_t cmd, uint8_t dst, const uint8_t *data, uint8_t len, uint8_t options,
+static void transmit(uint8_t cmd, uint16_t dst, const uint8_t *data, uint8_t len, uint8_t options,
 		     uint8_t session)
 {
 	const bool routed = (options & TX_OPTION_NO_ROUTE) == 0;
@@ -843,25 +951,26 @@ static void transmit(uint8_t cmd, uint8_t dst, const uint8_t *data, uint8_t len,
 	ret = zwave_nwk_send_tx(&nwk, &tx);
 	/* A frame without an ACK tells nothing of the node. */
 	payload[1] = tx.ack ? tx_status(dst, ret) : ret == 0 ? TX_OK : TX_FAIL;
-	put_report(&payload[2], &report, k_uptime_get_32() - start);
+	put_report(&payload[2], &report, k_uptime_get_32() - start, is_lr(dst));
 	if (session != 0) {
 		notify(cmd, payload, tx_reports ? sizeof(payload) : 2);
 	}
 }
 
 /** Network layer callback: have the host encrypt a network command and send it. */
-static int on_nwk_secure_send(struct zwave_nwk *n, uint8_t dst, const uint8_t *data, uint8_t len)
+static int on_nwk_secure_send(struct zwave_nwk *n, uint16_t dst, const uint8_t *data, uint8_t len)
 {
 	static uint8_t session;
-	uint8_t payload[SAPI_MAX_PAYLOAD] = {dst, len};
-	const size_t head = 2;
+	uint8_t payload[SAPI_MAX_PAYLOAD] = {0};
+	size_t head = put_id(payload, dst);
 	const size_t tail = 3;
 
 	ARG_UNUSED(n);
 
-	if (len < 2 || head + len + tail > sizeof(payload)) {
+	if (len < 2 || head + 1 + len + tail > sizeof(payload)) {
 		return -EINVAL;
 	}
+	payload[head++] = len;
 	memcpy(&payload[head], data, len);
 	/* No metadata: nothing here waits for what the host sends. */
 	if (data[1] < BITS_PER_BYTE * sizeof(uint64_t) &&
@@ -883,11 +992,20 @@ static int find_region(uint8_t code)
 	}
 	ARRAY_FOR_EACH(regions, i) {
 		if (regions[i].code == code) {
-			return regions[i].region;
+			return regions[i].lr_b != 0 && radio_config.lr_channel == LR_CHANNEL_B
+				       ? regions[i].lr_b
+				       : regions[i].region;
 		}
 	}
 
 	return -ENOENT;
+}
+
+/** A channel of the radio as the host counts them: that of Long Range is one of its own. */
+static uint8_t host_channel(uint8_t radio_channel)
+{
+	return zwave_ctl_has_lr(&ctl) && radio_channel == LR_RADIO_CHANNEL ? LR_HOST_CHANNEL
+									   : radio_channel;
 }
 
 /** Start the radio and the network as they are stored; both are stopped. */
@@ -900,6 +1018,8 @@ static int start_network(void)
 	}
 	zwave_mac_set_tx_power(
 		&nwk.mac, DIV_ROUND_CLOSEST(radio_config.normal - radio_config.measured, DECI));
+	zwave_mac_set_lr_tx_power(
+		&nwk.mac, DIV_ROUND_CLOSEST(radio_config.lr_max - radio_config.measured, DECI));
 
 	return zwave_ctl_start(&ctl);
 }
@@ -916,8 +1036,9 @@ static void notify_started(uint8_t reason)
 		node_info.cmd_classes_len,
 	};
 
-	/* The last byte, supported protocols, stays 0: no Z-Wave Long Range. */
 	memcpy(&payload[6], node_ccs, node_info.cmd_classes_len);
+	/* Supported protocols: bit 0 is Long Range. */
+	payload[6 + node_info.cmd_classes_len] = zwave_ctl_has_lr(&ctl);
 	notify(CMD_API_STARTED, payload, 6 + node_info.cmd_classes_len + 1);
 }
 
@@ -963,7 +1084,7 @@ static void get_controller_capabilities(const uint8_t *p, uint8_t len)
 {
 	const uint8_t own = zwave_nwk_node_id(&nwk);
 	struct zwave_ctl_role role;
-	uint8_t caps = CTL_CAP_NO_NODES;
+	uint8_t caps = zwave_ctl_next_lr_node(&ctl, 0) == 0 ? CTL_CAP_NO_NODES : 0;
 
 	ARG_UNUSED(p);
 	ARG_UNUSED(len);
@@ -1030,9 +1151,12 @@ static void get_protocol_version(const uint8_t *p, uint8_t len)
 static void setup_supported(void)
 {
 	static const uint8_t cmds[] = {
-		SETUP_GET_SUPPORTED,   SETUP_SET_TX_REPORT, SETUP_SET_POWER,    SETUP_GET_POWER,
-		SETUP_GET_MAX_PAYLOAD, SETUP_SET_POWER_16,  SETUP_GET_POWER_16, SETUP_GET_REGIONS,
-		SETUP_GET_REGION_INFO, SETUP_GET_REGION,    SETUP_SET_REGION,
+		SETUP_GET_SUPPORTED,      SETUP_SET_TX_REPORT,   SETUP_SET_POWER,
+		SETUP_GET_POWER,          SETUP_GET_MAX_PAYLOAD, SETUP_SET_POWER_16,
+		SETUP_GET_POWER_16,       SETUP_GET_REGIONS,     SETUP_GET_REGION_INFO,
+		SETUP_GET_REGION,         SETUP_SET_REGION,      SETUP_SET_LR_POWER,
+		SETUP_GET_LR_POWER,       SETUP_SET_LR_MAX_ID,   SETUP_GET_LR_MAX_ID,
+		SETUP_GET_LR_MAX_PAYLOAD, SETUP_SET_ID_TYPE,
 	};
 	/* Those that are one bit, then all as a bitmask that starts at sub command 1. */
 	uint8_t res[2 + DIV_ROUND_UP(SETUP_LAST, BITS_PER_BYTE)] = {SETUP_GET_SUPPORTED};
@@ -1046,6 +1170,12 @@ static void setup_supported(void)
 	respond(CMD_SETUP, res, sizeof(res));
 }
 
+/** Store what the host chose; returns whether it could. */
+static bool save_config(void)
+{
+	return settings_save_one(RADIO_CONFIG_KEY, &radio_config, sizeof(radio_config)) == 0;
+}
+
 /** Store the transmit power; returns whether it could. */
 static bool set_power(int16_t normal, int16_t measured)
 {
@@ -1055,7 +1185,28 @@ static bool set_power(int16_t normal, int16_t measured)
 	radio_config.normal = normal;
 	radio_config.measured = measured;
 
-	return settings_save_one(RADIO_CONFIG_KEY, &radio_config, sizeof(radio_config)) == 0;
+	return save_config();
+}
+
+/** Store the highest one in Long Range; returns whether it could. */
+static bool set_lr_power(int16_t max)
+{
+	if (!IN_RANGE(max, LR_POWER_MIN_DECI_DBM, LR_POWER_MAX_DECI_DBM)) {
+		return false;
+	}
+	radio_config.lr_max = max;
+
+	return save_config();
+}
+
+/** Store the NodeID Base Type, 8 bits if it is not one; returns whether it is, and could. */
+static bool set_id_type(uint8_t type)
+{
+	const bool valid = type == ID_TYPE_8_BIT || type == ID_TYPE_16_BIT;
+
+	radio_config.id_type = valid ? type : ID_TYPE_8_BIT;
+
+	return save_config() && valid;
 }
 
 /** Store the RF Region; returns whether it could. */
@@ -1066,7 +1217,7 @@ static bool set_region(uint8_t code)
 	}
 	radio_config.region = code;
 
-	return settings_save_one(RADIO_CONFIG_KEY, &radio_config, sizeof(radio_config)) == 0;
+	return save_config();
 }
 
 /** Request: sub command and its fields. */
@@ -1075,9 +1226,11 @@ static void setup(const uint8_t *p, uint8_t len)
 	uint8_t res[2 + ARRAY_SIZE(regions)] = {p[0]};
 	/* Of the request, by sub command. */
 	const uint8_t need = p[0] == SETUP_SET_POWER_16 ? 5
-			     : p[0] == SETUP_SET_POWER  ? 3
+			     : p[0] == SETUP_SET_POWER || p[0] == SETUP_SET_LR_POWER ||
+					     p[0] == SETUP_SET_LR_MAX_ID
+				     ? 3
 			     : p[0] == SETUP_SET_TX_REPORT || p[0] == SETUP_GET_REGION_INFO ||
-					     p[0] == SETUP_SET_REGION
+					     p[0] == SETUP_SET_REGION || p[0] == SETUP_SET_ID_TYPE
 				     ? 2
 				     : 1;
 	size_t res_len = 2;
@@ -1113,6 +1266,27 @@ static void setup(const uint8_t *p, uint8_t len)
 		sys_put_be16((uint16_t)radio_config.measured, &res[3]);
 		res_len = 5;
 		break;
+	case SETUP_SET_LR_POWER:
+		res[1] = set_lr_power((int16_t)sys_get_be16(&p[1]));
+		break;
+	case SETUP_GET_LR_POWER:
+		sys_put_be16((uint16_t)radio_config.lr_max, &res[1]);
+		res_len = 3;
+		break;
+	case SETUP_SET_LR_MAX_ID:
+		res[1] = zwave_ctl_set_lr_max_id(&ctl, sys_get_be16(&p[1])) == 0;
+		break;
+	case SETUP_GET_LR_MAX_ID:
+		sys_put_be16(zwave_ctl_lr_max_id(&ctl), &res[1]);
+		sys_put_be16(ZWAVE_NODE_ID_LR_MAX, &res[3]);
+		res_len = 5;
+		break;
+	case SETUP_GET_LR_MAX_PAYLOAD:
+		res[1] = LR_MAX_PAYLOAD;
+		break;
+	case SETUP_SET_ID_TYPE:
+		res[1] = set_id_type(p[1]);
+		break;
 	case SETUP_GET_REGIONS:
 		res[1] = ARRAY_SIZE(regions);
 		ARRAY_FOR_EACH(regions, i) {
@@ -1121,11 +1295,14 @@ static void setup(const uint8_t *p, uint8_t len)
 		res_len = 2 + ARRAY_SIZE(regions);
 		break;
 	case SETUP_GET_REGION_INFO:
-		/* No region includes another: that is for those with Long Range. */
 		res[1] = REGION_UNKNOWN;
-		if (find_region(p[1]) >= 0) {
-			res[1] = p[1];
-			res[2] = REGION_MODE_ZWAVE;
+		ARRAY_FOR_EACH(regions, i) {
+			if (regions[i].code == (p[1] == REGION_DEFAULT ? REGION_EU : p[1])) {
+				res[1] = p[1];
+				res[2] = REGION_MODE_ZWAVE |
+					 (regions[i].lr_b != 0 ? REGION_MODE_LR : 0);
+				res[3] = regions[i].includes;
+			}
 		}
 		res_len = 4;
 		break;
@@ -1146,14 +1323,17 @@ static void setup(const uint8_t *p, uint8_t len)
 /** Request: destination, length, data, Tx options, session. */
 static void send_data(const uint8_t *p, uint8_t len)
 {
-	uint8_t data_len = p[1];
+	const uint16_t dst = sys_get_be16(p);
+	const uint8_t data_len = p[2];
+	const uint8_t *data = &p[3];
 
-	if (data_len == 0 || data_len > MAX_PAYLOAD || len < 2 + data_len + 2) {
+	if (data_len == 0 || data_len > (is_lr(dst) ? LR_MAX_PAYLOAD : MAX_PAYLOAD) ||
+	    len < 3 + data_len + 2) {
 		respond_byte(CMD_SEND_DATA, STATUS_FAIL);
 		return;
 	}
 	respond_byte(CMD_SEND_DATA, STATUS_OK);
-	transmit(CMD_SEND_DATA, p[0], &p[2], data_len, p[2 + data_len], p[2 + data_len + 1]);
+	transmit(CMD_SEND_DATA, dst, data, data_len, data[data_len], data[data_len + 1]);
 }
 
 /** Request: number of destinations and their NodeIDs, length, data, Tx options, session. */
@@ -1161,18 +1341,22 @@ static void send_data_multicast(const uint8_t *p, uint8_t len)
 {
 	uint8_t mask[ZWAVE_NWK_NODE_MASK_SIZE] = {0};
 	const uint8_t count = p[0];
-	const uint8_t *data = &p[1 + count + 1];
+	const uint8_t id_len = wide_ids() ? sizeof(uint16_t) : 1;
+	const size_t length_at = 1 + count * id_len;
+	const uint8_t *data = &p[length_at + 1];
 	uint8_t data_len;
 	int ret;
 
-	for (int i = 1; i <= count && i < len; i++) {
-		if (IN_RANGE(p[i], 1, ZWAVE_NODE_ID_MAX)) {
-			mask_write(mask, p[i], true);
+	/* shortcut: none of Long Range, which has no multicast in 5009; send one by one if asked.
+	 */
+	for (size_t i = 1; i < length_at && i + id_len <= len; i += id_len) {
+		if (IN_RANGE(take_id(&p[i]), 1, ZWAVE_NODE_ID_MAX)) {
+			mask_write(mask, take_id(&p[i]), true);
 		}
 	}
-	data_len = len > 1 + count ? p[1 + count] : 0;
+	data_len = len > length_at ? p[length_at] : 0;
 	if (count == 0 || data_len == 0 || data_len > MAX_PAYLOAD ||
-	    len < 1 + count + 1 + data_len + 2) {
+	    len < length_at + 1 + data_len + 2) {
 		respond_byte(CMD_SEND_DATA_MULTICAST, STATUS_FAIL);
 		return;
 	}
@@ -1200,7 +1384,7 @@ static void send_nop(const uint8_t *p, uint8_t len)
 	ARG_UNUSED(len);
 
 	respond_byte(CMD_SEND_NOP, STATUS_OK);
-	transmit(CMD_SEND_NOP, p[0], nop, sizeof(nop), p[1], p[2]);
+	transmit(CMD_SEND_NOP, sys_get_be16(p), nop, sizeof(nop), p[2], p[3]);
 }
 
 /** Request: destination, Tx options, session. */
@@ -1209,36 +1393,38 @@ static void send_node_info(const uint8_t *p, uint8_t len)
 	ARG_UNUSED(len);
 
 	respond_byte(CMD_SEND_NODE_INFO, STATUS_OK);
-	call_back(CMD_SEND_NODE_INFO, p[2],
-		  zwave_nwk_send_node_info(&nwk, p[0]) == 0 ? TX_OK : TX_FAIL);
+	call_back(CMD_SEND_NODE_INFO, p[3],
+		  zwave_nwk_send_node_info(&nwk, sys_get_be16(p)) == 0 ? TX_OK : TX_FAIL);
 }
 
 /** Request: NodeID, by how many dB to lower the power, session. */
 static void send_test_frame(const uint8_t *p, uint8_t len)
 {
+	const uint16_t dst = sys_get_be16(p);
+
 	ARG_UNUSED(len);
 
-	if (p[1] > TEST_DAMPING_MAX) {
+	if (p[2] > TEST_DAMPING_MAX) {
 		respond_byte(CMD_SEND_TEST_FRAME, STATUS_FAIL);
 		return;
 	}
 	respond_byte(CMD_SEND_TEST_FRAME, STATUS_OK);
-	call_back(CMD_SEND_TEST_FRAME, p[2],
-		  tx_status(p[0], zwave_nwk_send_test(&nwk, p[0], p[1], true)));
+	call_back(CMD_SEND_TEST_FRAME, p[3],
+		  tx_status(dst, zwave_nwk_send_test(&nwk, dst, p[2], true)));
 }
 
 /** Request: destination, length, data, length of metadata, metadata, session. */
 static void send_protocol_data(const uint8_t *p, uint8_t len)
 {
-	const uint8_t data_len = p[1];
-	const size_t meta_at = 2 + data_len;
+	const uint8_t data_len = p[2];
+	const size_t meta_at = 3 + data_len;
 
 	if (data_len == 0 || len <= meta_at || len < meta_at + 1 + p[meta_at] + 1) {
 		respond_byte(CMD_SEND_PROTOCOL_DATA, STATUS_FAIL);
 		return;
 	}
 	respond_byte(CMD_SEND_PROTOCOL_DATA, STATUS_OK);
-	transmit(CMD_SEND_PROTOCOL_DATA, p[0], &p[2], data_len, TX_OPTIONS_ALL,
+	transmit(CMD_SEND_PROTOCOL_DATA, sys_get_be16(p), &p[3], data_len, TX_OPTIONS_ALL,
 		 p[meta_at + 1 + p[meta_at]]);
 }
 
@@ -1251,8 +1437,8 @@ static void transfer_protocol_cc(const uint8_t *p, uint8_t len)
 	k_sched_lock();
 	/* A node with NLS says nothing in the clear; that the key is its highest, the host knows.
 	 */
-	ok = len >= 3 + p[2] && p[1] != 0 &&
-	     zwave_nwk_secure_rx_queue(&nwk, p[0], &p[3], p[2]) == 0;
+	ok = len >= 4 + p[3] && p[2] != 0 &&
+	     zwave_nwk_secure_rx_queue(&nwk, sys_get_be16(p), &p[4], p[3]) == 0;
 	respond_byte(CMD_TRANSFER_PROTOCOL_CC, ok ? STATUS_OK : STATUS_FAIL);
 	k_sched_unlock();
 }
@@ -1263,19 +1449,20 @@ static void enable_nls(const uint8_t *p, uint8_t len)
 	ARG_UNUSED(len);
 
 	respond_byte(CMD_ENABLE_NLS,
-		     zwave_ctl_enable_nls(&ctl, p[0]) == 0 ? STATUS_OK : STATUS_FAIL);
+		     zwave_ctl_enable_nls(&ctl, sys_get_be16(p)) == 0 ? STATUS_OK : STATUS_FAIL);
 }
 
 /** Request: NodeID. */
 static void get_nls_state(const uint8_t *p, uint8_t len)
 {
-	const bool own = p[0] == zwave_nwk_node_id(&nwk);
+	const uint16_t node_id = sys_get_be16(p);
+	const bool own = node_id == zwave_nwk_node_id(&nwk);
 	bool on = false;
 
 	ARG_UNUSED(len);
 
 	/* Of the module: whether any node has it. */
-	for (int id = own ? 1 : p[0]; id <= (own ? ZWAVE_NODE_ID_MAX : p[0]); id++) {
+	for (int id = own ? 1 : node_id; id <= (own ? ZWAVE_NODE_ID_MAX : node_id); id++) {
 		on = on || zwave_ctl_nls(&ctl, id);
 	}
 	/* shortcut: the module does not know that a node could, only that the host turned it on. */
@@ -1321,7 +1508,7 @@ static void get_tx_timers(const uint8_t *p, uint8_t len)
 
 	(void)zwave_radio_tx_time(config->radio, ms);
 	ARRAY_FOR_EACH(ms, i) {
-		sys_put_be32(ms[i], &res[i * sizeof(uint32_t)]);
+		sys_put_be32(ms[i], &res[host_channel(i) * sizeof(uint32_t)]);
 	}
 	respond(CMD_GET_TX_TIMERS, res, sizeof(res));
 }
@@ -1333,13 +1520,13 @@ static void get_background_rssi(const uint8_t *p, uint8_t len)
 	ARG_UNUSED(p);
 	ARG_UNUSED(len);
 
-	ARRAY_FOR_EACH(res, i) {
+	memset(res, DBM_UNKNOWN, sizeof(res));
+	for (uint8_t i = 0; i < ZWAVE_RADIO_MAX_CHANNELS; i++) {
 		int8_t dbm;
 
-		res[i] = i < ZWAVE_RADIO_MAX_CHANNELS &&
-					 zwave_radio_get_rssi(config->radio, i, &dbm) == 0
-				 ? (uint8_t)dbm
-				 : DBM_UNKNOWN;
+		if (zwave_radio_get_rssi(config->radio, i, &dbm) == 0) {
+			res[host_channel(i)] = (uint8_t)dbm;
+		}
 	}
 	respond(CMD_GET_BACKGROUND_RSSI, res, sizeof(res));
 }
@@ -1348,12 +1535,16 @@ static void get_background_rssi(const uint8_t *p, uint8_t len)
 static void set_lbt_threshold(const uint8_t *p, uint8_t len)
 {
 	const int8_t dbm = (int8_t)p[1];
+	uint8_t ch = 0;
 
 	ARG_UNUSED(len);
 
+	while (ch < ZWAVE_RADIO_MAX_CHANNELS && host_channel(ch) != p[0]) {
+		ch++;
+	}
 	respond_byte(CMD_SET_LBT_THRESHOLD,
-		     dbm < RSSI_RESERVED && p[0] < ZWAVE_RADIO_MAX_CHANNELS &&
-				     zwave_radio_set_cca_threshold(config->radio, p[0], dbm) == 0
+		     dbm < RSSI_RESERVED && ch < ZWAVE_RADIO_MAX_CHANNELS &&
+				     zwave_radio_set_cca_threshold(config->radio, ch, dbm) == 0
 			     ? STATUS_OK
 			     : STATUS_FAIL);
 }
@@ -1382,6 +1573,63 @@ static void get_protocol_status(const uint8_t *p, uint8_t len)
 
 	respond_byte(CMD_GET_PROTOCOL_STATUS,
 		     zwave_ctl_is_serving(&ctl) ? PROTOCOL_SUC : PROTOCOL_IDLE);
+}
+
+/** Request: offset, in units of @ref LR_NODES_STEP bytes. */
+static void get_lr_nodes(const uint8_t *p, uint8_t len)
+{
+	uint8_t res[3 + LR_NODES_STEP] = {false, p[0], 0};
+	const uint32_t first = ZWAVE_NODE_ID_LR_MIN + p[0] * LR_NODES_STEP * BITS_PER_BYTE;
+	uint16_t id = first > ZWAVE_NODE_ID_LR_MAX ? 0 : zwave_ctl_next_lr_node(&ctl, first - 1);
+
+	ARG_UNUSED(len);
+
+	while (id != 0 && id - first < LR_NODES_STEP * BITS_PER_BYTE) {
+		/* Bit 0 of the first byte is the first of them. */
+		mask_write(&res[3], id - first + 1, true);
+		res[2] = (id - first) / BITS_PER_BYTE + 1;
+		id = zwave_ctl_next_lr_node(&ctl, id);
+	}
+	res[0] = id != 0;
+	respond(CMD_GET_LR_NODES, res, 3 + res[2]);
+}
+
+static void get_lr_channel(const uint8_t *p, uint8_t len)
+{
+	/* The second byte stays 0: the module does not choose the channel by itself. */
+	const uint8_t res[] = {zwave_ctl_has_lr(&ctl) ? radio_config.lr_channel : LR_CHANNEL_NONE,
+			       0};
+
+	ARG_UNUSED(p);
+	ARG_UNUSED(len);
+
+	respond(CMD_GET_LR_CHANNEL, res, sizeof(res));
+}
+
+/** Request: channel; in force at once, if the region has Long Range. */
+static void set_lr_channel(const uint8_t *p, uint8_t len)
+{
+	bool ok = p[0] == LR_CHANNEL_A || p[0] == LR_CHANNEL_B;
+
+	ARG_UNUSED(len);
+
+	if (ok) {
+		radio_config.lr_channel = p[0];
+		ok = save_config();
+	}
+	if (ok && zwave_ctl_has_lr(&ctl)) {
+		/* By the plan that runs: another region is for the next start. */
+		ARRAY_FOR_EACH(regions, i) {
+			if (regions[i].lr_b != 0 && (regions[i].region == nwk.mac.region ||
+						     regions[i].lr_b == nwk.mac.region)) {
+				ok = zwave_nwk_change_region(
+					     &nwk, p[0] == LR_CHANNEL_B ? regions[i].lr_b
+									: regions[i].region) == 0;
+				break;
+			}
+		}
+	}
+	respond_byte(CMD_SET_LR_CHANNEL, ok ? STATUS_OK : STATUS_FAIL);
 }
 
 static void shutdown(const uint8_t *p, uint8_t len)
@@ -1504,14 +1752,14 @@ static void get_library_version(const uint8_t *p, uint8_t len)
 
 static void get_network_ids(const uint8_t *p, uint8_t len)
 {
-	uint8_t res[sizeof(uint32_t) + 1];
+	uint8_t res[sizeof(uint32_t) + sizeof(uint16_t)];
 
 	ARG_UNUSED(p);
 	ARG_UNUSED(len);
 
 	sys_put_be32(zwave_nwk_home_id(&nwk), res);
-	res[sizeof(uint32_t)] = zwave_nwk_node_id(&nwk);
-	respond(CMD_GET_NETWORK_IDS, res, sizeof(res));
+	respond(CMD_GET_NETWORK_IDS, res,
+		sizeof(uint32_t) + put_id(&res[sizeof(uint32_t)], zwave_nwk_node_id(&nwk)));
 }
 
 /** Request: NodeID. */
@@ -1522,7 +1770,7 @@ static void get_node_protocol_info(const uint8_t *p, uint8_t len)
 
 	ARG_UNUSED(len);
 
-	if (zwave_ctl_node(&ctl, p[0], &node) == 0) {
+	if (zwave_ctl_node(&ctl, sys_get_be16(p), &node) == 0) {
 		memcpy(res, node.capability, sizeof(node.capability));
 		res[sizeof(node.capability)] = basic_class(&node);
 		res[sizeof(node.capability) + 1] = node.generic;
@@ -1610,17 +1858,17 @@ static void add_node(const uint8_t *p, uint8_t len)
 
 	switch (p[0] & MODE_MASK) {
 	case MODE_SMART_START:
-		if ((p[0] & MODE_OPTION_LR) == 0) {
-			ret = zwave_ctl_smart_start(&ctl, true);
-		}
+		/* Of both networks: the event tells which one. */
+		ret = zwave_ctl_smart_start(&ctl, true);
 		break;
 	case MODE_SMART_START_ADD:
-		if (mode.busy || len < SMART_START_LEN || (p[0] & MODE_OPTION_LR) != 0) {
+		if (mode.busy || len < SMART_START_LEN) {
 			break;
 		}
 		start_mode(CMD_ADD_NODE, p[1]);
 		ret = zwave_ctl_smart_start_add(&ctl, sys_get_be32(&p[SMART_START_NWI]),
-						sys_get_be32(&p[SMART_START_AUTH]));
+						sys_get_be32(&p[SMART_START_AUTH]),
+						(p[0] & MODE_OPTION_LR) != 0);
 		if (ret == 0) {
 			return;
 		}
@@ -1648,11 +1896,11 @@ static int remove_specific(struct zwave_ctl *c, enum zwave_ctl_scope scope)
 /** Request: options and mode, NodeID, session. */
 static void remove_specific_node(const uint8_t *p, uint8_t len)
 {
-	const uint8_t mode_and_session[] = {p[0], p[2]};
+	const uint8_t mode_and_session[] = {p[0], p[3]};
 
 	ARG_UNUSED(len);
 
-	specific_id = p[1];
+	specific_id = sys_get_be16(&p[1]);
 	run_mode(CMD_REMOVE_SPECIFIC_NODE, remove_specific, mode_and_session);
 }
 
@@ -1682,41 +1930,49 @@ static void remove_node(const uint8_t *p, uint8_t len)
 static void get_suc_node_id(const uint8_t *p, uint8_t len)
 {
 	struct zwave_ctl_role role;
+	uint8_t res[sizeof(uint16_t)];
 
 	ARG_UNUSED(p);
 	ARG_UNUSED(len);
 
 	zwave_ctl_get_role(&ctl, &role);
-	respond_byte(CMD_GET_SUC_NODE_ID, role.suc_id);
+	respond(CMD_GET_SUC_NODE_ID, res, put_id(res, role.suc_id));
 }
 
 /** Request: NodeID, whether to be the SUC, Tx options, capabilities, session. */
 static void set_suc_node_id(const uint8_t *p, uint8_t len)
 {
+	const uint16_t node_id = sys_get_be16(p);
 	int ret;
 
 	ARG_UNUSED(len);
 
+	if (is_lr(node_id)) {
+		respond_byte(CMD_SET_SUC_NODE_ID, STATUS_FAIL);
+		return;
+	}
 	/* The answer of another controller may come before this thread goes on. */
-	suc_session = p[4];
+	suc_session = p[5];
 	/* shortcut: a SUC is always a SIS, as 5006 clause 4.5.7.3 has it. */
-	ret = zwave_ctl_set_suc(&ctl, p[0], p[1] != 0);
+	ret = zwave_ctl_set_suc(&ctl, node_id, p[2] != 0);
 	respond_byte(CMD_SET_SUC_NODE_ID, ret == 0 ? STATUS_OK : STATUS_FAIL);
 	if (ret != 0) {
 		suc_session = 0;
-	} else if (p[0] == zwave_nwk_node_id(&nwk)) {
+	} else if (node_id == zwave_nwk_node_id(&nwk)) {
 		suc_session = 0;
-		call_back(CMD_SET_SUC_NODE_ID, p[4], SUC_SET);
+		call_back(CMD_SET_SUC_NODE_ID, p[5], SUC_SET);
 	}
 }
 
 /** Request: NodeID, Tx options, session. */
 static void send_suc_node_id(const uint8_t *p, uint8_t len)
 {
+	const uint16_t dst = sys_get_be16(p);
+
 	ARG_UNUSED(len);
 
 	respond_byte(CMD_SEND_SUC_NODE_ID, STATUS_OK);
-	call_back(CMD_SEND_SUC_NODE_ID, p[2], tx_status(p[0], zwave_ctl_send_suc_id(&ctl, p[0])));
+	call_back(CMD_SEND_SUC_NODE_ID, p[3], tx_status(dst, zwave_ctl_send_suc_id(&ctl, dst)));
 }
 
 /** Request: session. */
@@ -1803,44 +2059,46 @@ static void explore_exclusion(const uint8_t *p, uint8_t len)
 /** Request: NodeID. The Node Information Frame follows as an Application Update. */
 static void request_node_info(const uint8_t *p, uint8_t len)
 {
+	const uint16_t dst = sys_get_be16(p);
+
 	ARG_UNUSED(len);
 
 	respond_byte(CMD_REQUEST_NODE_INFO, STATUS_OK);
 	k_sem_reset(&nif_sem);
-	atomic_set(&nif_wanted, p[0]);
-	if (send(p[0], request_nif, sizeof(request_nif)) == TX_OK &&
+	atomic_set(&nif_wanted, dst);
+	if (send(dst, is_lr(dst) ? request_nif_lr : request_nif, sizeof(request_nif)) == TX_OK &&
 	    k_sem_take(&nif_sem, NIF_TIMEOUT) == 0) {
 		return;
 	}
-	if (atomic_cas(&nif_wanted, p[0], 0)) {
+	if (atomic_cas(&nif_wanted, dst, 0)) {
 		notify_node(CMD_APPLICATION_UPDATE, 0, UPDATE_NIF_FAILED, ZWAVE_NODE_ID_UNINIT,
 			    NULL);
 	}
 }
 
 /** Whether a node did not take the last frame. */
-static bool has_failed(uint8_t node_id)
+static bool has_failed(uint16_t node_id)
 {
-	const uint8_t bit = node_id - 1;
+	const uint16_t bit = node_id - 1;
 
-	return IN_RANGE(node_id, 1, ZWAVE_NODE_ID_MAX) &&
-	       (failed[bit / BITS_PER_BYTE] & BIT(bit % BITS_PER_BYTE)) != 0;
+	return is_node(node_id) && (failed[bit / BITS_PER_BYTE] & BIT(bit % BITS_PER_BYTE)) != 0;
 }
 
 /** Answer Remove or Replace Failed Node. Request: NodeID, session; returns whether to go on. */
 static bool failed_node_starts(uint8_t cmd, const uint8_t *p)
 {
 	struct zwave_ctl_role role;
+	const uint16_t node_id = sys_get_be16(p);
 	uint8_t status = FAILED_STARTED;
 
 	zwave_ctl_get_role(&ctl, &role);
 	if (!role.primary && !role.sis) {
 		status |= FAILED_NOT_PRIMARY;
 	}
-	if (p[1] == 0) {
+	if (p[2] == 0) {
 		status |= FAILED_NO_SESSION;
 	}
-	if (!has_failed(p[0]) || zwave_ctl_node(&ctl, p[0], NULL) != 0) {
+	if (!has_failed(node_id) || zwave_ctl_node(&ctl, node_id, NULL) != 0) {
 		status |= FAILED_NOT_IN_LIST;
 	}
 	if (mode.busy) {
@@ -1854,6 +2112,7 @@ static bool failed_node_starts(uint8_t cmd, const uint8_t *p)
 /** Request: NodeID, session. */
 static void replace_failed_node(const uint8_t *p, uint8_t len)
 {
+	const uint16_t node_id = sys_get_be16(p);
 	int ret;
 
 	ARG_UNUSED(len);
@@ -1862,13 +2121,13 @@ static void replace_failed_node(const uint8_t *p, uint8_t len)
 		return;
 	}
 	mode.cmd = CMD_REPLACE_FAILED_NODE;
-	mode.session = p[1];
+	mode.session = p[2];
 	mode.node_id = ZWAVE_NODE_ID_UNINIT;
-	ret = zwave_ctl_replace_failed(&ctl, p[0]);
+	ret = zwave_ctl_replace_failed(&ctl, node_id);
 	if (ret == -EADDRINUSE) {
-		mask_write(failed, p[0], false);
+		mask_write(failed, node_id, false);
 	}
-	call_back(CMD_REPLACE_FAILED_NODE, p[1],
+	call_back(CMD_REPLACE_FAILED_NODE, p[2],
 		  ret == 0             ? REPLACE_READY
 		  : ret == -EADDRINUSE ? FAILED_NODE_OK
 				       : REPLACE_FAILED);
@@ -1877,6 +2136,7 @@ static void replace_failed_node(const uint8_t *p, uint8_t len)
 /** Request: NodeID, session. */
 static void remove_failed_node(const uint8_t *p, uint8_t len)
 {
+	const uint16_t node_id = sys_get_be16(p);
 	int ret;
 
 	ARG_UNUSED(len);
@@ -1884,11 +2144,11 @@ static void remove_failed_node(const uint8_t *p, uint8_t len)
 	if (!failed_node_starts(CMD_REMOVE_FAILED_NODE, p)) {
 		return;
 	}
-	ret = zwave_ctl_remove_failed(&ctl, p[0]);
+	ret = zwave_ctl_remove_failed(&ctl, node_id);
 	if (ret == 0 || ret == -EADDRINUSE) {
-		mask_write(failed, p[0], false);
+		mask_write(failed, node_id, false);
 	}
-	call_back(CMD_REMOVE_FAILED_NODE, p[1],
+	call_back(CMD_REMOVE_FAILED_NODE, p[2],
 		  ret == 0             ? FAILED_REMOVED
 		  : ret == -EADDRINUSE ? FAILED_NODE_OK
 				       : FAILED_NOT_REMOVED);
@@ -1899,27 +2159,32 @@ static void is_failed_node(const uint8_t *p, uint8_t len)
 {
 	ARG_UNUSED(len);
 
-	respond_byte(CMD_IS_FAILED_NODE, has_failed(p[0]));
+	respond_byte(CMD_IS_FAILED_NODE, has_failed(sys_get_be16(p)));
 }
 
 /** Request: NodeID, destination of the routes, session. */
 static void assign_return_route(const uint8_t *p, uint8_t len)
 {
+	const uint16_t node_id = sys_get_be16(p);
+
 	ARG_UNUSED(len);
 
 	respond_byte(CMD_ASSIGN_RETURN_ROUTE, STATUS_OK);
-	call_back(CMD_ASSIGN_RETURN_ROUTE, p[2],
-		  tx_status(p[0], zwave_ctl_assign_return_routes(&ctl, p[0], p[1])));
+	call_back(CMD_ASSIGN_RETURN_ROUTE, p[4],
+		  tx_status(node_id,
+			    zwave_ctl_assign_return_routes(&ctl, node_id, sys_get_be16(&p[2]))));
 }
 
 /** Request: NodeID, session. */
 static void delete_return_route(const uint8_t *p, uint8_t len)
 {
+	const uint16_t node_id = sys_get_be16(p);
+
 	ARG_UNUSED(len);
 
 	respond_byte(CMD_DELETE_RETURN_ROUTE, STATUS_OK);
-	call_back(CMD_DELETE_RETURN_ROUTE, p[1],
-		  tx_status(p[0], zwave_ctl_delete_return_routes(&ctl, p[0], false)));
+	call_back(CMD_DELETE_RETURN_ROUTE, p[2],
+		  tx_status(node_id, zwave_ctl_delete_return_routes(&ctl, node_id, false)));
 }
 
 /** Take a route from a command: its repeaters, then its data rate. */
@@ -1940,83 +2205,97 @@ static struct zwave_nwk_route get_route(const uint8_t *p)
 /** Request: NodeID, destination of the routes, the first route, session. */
 static void assign_priority_return_route(const uint8_t *p, uint8_t len)
 {
-	const struct zwave_nwk_route route = get_route(&p[2]);
+	const uint16_t node_id = sys_get_be16(p);
+	const struct zwave_nwk_route route = get_route(&p[4]);
 
 	ARG_UNUSED(len);
 
 	respond_byte(CMD_ASSIGN_PRIORITY_RETURN_ROUTE, STATUS_OK);
-	call_back(
-		CMD_ASSIGN_PRIORITY_RETURN_ROUTE, p[2 + ROUTE_LEN],
-		tx_status(p[0], zwave_ctl_assign_priority_return_route(&ctl, p[0], p[1], &route)));
+	call_back(CMD_ASSIGN_PRIORITY_RETURN_ROUTE, p[4 + ROUTE_LEN],
+		  tx_status(node_id, zwave_ctl_assign_priority_return_route(
+					     &ctl, node_id, sys_get_be16(&p[2]), &route)));
 }
 
 /** Request: NodeID, session. */
 static void assign_suc_return_route(const uint8_t *p, uint8_t len)
 {
+	const uint16_t node_id = sys_get_be16(p);
+
 	ARG_UNUSED(len);
 
 	respond_byte(CMD_ASSIGN_SUC_RETURN_ROUTE, STATUS_OK);
-	call_back(CMD_ASSIGN_SUC_RETURN_ROUTE, p[1],
-		  tx_status(p[0], zwave_ctl_assign_suc_return_routes(&ctl, p[0], NULL)));
+	call_back(CMD_ASSIGN_SUC_RETURN_ROUTE, p[2],
+		  tx_status(node_id, zwave_ctl_assign_suc_return_routes(&ctl, node_id, NULL)));
 }
 
 /** Request: NodeID, the first route, session. */
 static void assign_priority_suc_return_route(const uint8_t *p, uint8_t len)
 {
-	const struct zwave_nwk_route route = get_route(&p[1]);
+	const uint16_t node_id = sys_get_be16(p);
+	const struct zwave_nwk_route route = get_route(&p[2]);
 
 	ARG_UNUSED(len);
 
 	respond_byte(CMD_ASSIGN_PRIORITY_SUC_RETURN_ROUTE, STATUS_OK);
-	call_back(CMD_ASSIGN_PRIORITY_SUC_RETURN_ROUTE, p[1 + ROUTE_LEN],
-		  tx_status(p[0], zwave_ctl_assign_suc_return_routes(&ctl, p[0], &route)));
+	call_back(CMD_ASSIGN_PRIORITY_SUC_RETURN_ROUTE, p[2 + ROUTE_LEN],
+		  tx_status(node_id, zwave_ctl_assign_suc_return_routes(&ctl, node_id, &route)));
 }
 
 /** Request: NodeID, session. */
 static void delete_suc_return_route(const uint8_t *p, uint8_t len)
 {
+	const uint16_t node_id = sys_get_be16(p);
+
 	ARG_UNUSED(len);
 
 	respond_byte(CMD_DELETE_SUC_RETURN_ROUTE, STATUS_OK);
-	call_back(CMD_DELETE_SUC_RETURN_ROUTE, p[1],
-		  tx_status(p[0], zwave_ctl_delete_return_routes(&ctl, p[0], true)));
+	call_back(CMD_DELETE_SUC_RETURN_ROUTE, p[2],
+		  tx_status(node_id, zwave_ctl_delete_return_routes(&ctl, node_id, true)));
 }
 
 /** Request: NodeID, and the route unless it is to be forgotten. */
 static void set_priority_route(const uint8_t *p, uint8_t len)
 {
-	uint8_t res[] = {p[0], STATUS_FAIL};
+	const uint16_t node_id = sys_get_be16(p);
+	uint8_t res[sizeof(node_id) + 1];
+	size_t res_len = put_id(res, node_id);
 	struct zwave_nwk_route route;
+	int ret = -EINVAL;
 
-	if (len == 1) {
-		res[1] = zwave_ctl_set_priority_route(&ctl, p[0], NULL) == 0;
-	} else if (len >= 1 + ROUTE_LEN && p[ROUTE_LEN] <= ZWAVE_RADIO_RATE_R3 + 1) {
-		route = get_route(&p[1]);
-		res[1] = zwave_ctl_set_priority_route(&ctl, p[0], &route) == 0;
+	if (len == sizeof(node_id)) {
+		ret = zwave_ctl_set_priority_route(&ctl, node_id, NULL);
+	} else if (len >= sizeof(node_id) + ROUTE_LEN &&
+		   p[sizeof(node_id) + ZWAVE_NWK_MAX_REPEATERS] <= ZWAVE_RADIO_RATE_R3 + 1) {
+		route = get_route(&p[sizeof(node_id)]);
+		ret = zwave_ctl_set_priority_route(&ctl, node_id, &route);
 	}
-	respond(CMD_SET_PRIORITY_ROUTE, res, sizeof(res));
+	res[res_len++] = ret == 0 ? STATUS_OK : STATUS_FAIL;
+	respond(CMD_SET_PRIORITY_ROUTE, res, res_len);
 }
 
 /** Request: NodeID. */
 static void get_priority_route(const uint8_t *p, uint8_t len)
 {
-	uint8_t res[2 + ROUTE_LEN] = {p[0], ROUTE_NONE};
+	const uint16_t node_id = sys_get_be16(p);
+	uint8_t res[sizeof(node_id) + 1 + ROUTE_LEN] = {0};
+	const size_t kind_at = put_id(res, node_id);
 	struct zwave_nwk_route route = {0};
 
 	ARG_UNUSED(len);
 
-	if (zwave_ctl_priority_route(&ctl, p[0], &route)) {
-		res[1] = ROUTE_PRIORITY;
-	} else if (zwave_nwk_last_route(&nwk, p[0], &route)) {
-		res[1] = ROUTE_LAST;
+	res[kind_at] = ROUTE_NONE;
+	if (zwave_ctl_priority_route(&ctl, node_id, &route)) {
+		res[kind_at] = ROUTE_PRIORITY;
+	} else if (zwave_nwk_last_route(&nwk, node_id, &route)) {
+		res[kind_at] = ROUTE_LAST;
 	}
-	memcpy(&res[2], route.repeaters, route.hops);
-	res[2 + ZWAVE_NWK_MAX_REPEATERS] = FIELD_GET(ZWAVE_NWK_ROUTE_RATE, route.flags);
-	respond(CMD_GET_PRIORITY_ROUTE, res, sizeof(res));
+	memcpy(&res[kind_at + 1], route.repeaters, route.hops);
+	res[kind_at + ROUTE_LEN] = FIELD_GET(ZWAVE_NWK_ROUTE_RATE, route.flags);
+	respond(CMD_GET_PRIORITY_ROUTE, res, kind_at + 1 + ROUTE_LEN);
 }
 
 /** Have a node look for its neighbours. That has callbacks but no response. */
-static void discover(uint8_t cmd, uint8_t node_id, bool fl_only, uint8_t session)
+static void discover(uint8_t cmd, uint16_t node_id, bool fl_only, uint8_t session)
 {
 	int ret;
 
@@ -2039,7 +2318,7 @@ static void request_neighbor_update(const uint8_t *p, uint8_t len)
 {
 	ARG_UNUSED(len);
 
-	discover(CMD_REQUEST_NEIGHBOR_UPDATE, p[0], false, p[1]);
+	discover(CMD_REQUEST_NEIGHBOR_UPDATE, sys_get_be16(p), false, p[2]);
 }
 
 /** Request: NodeID, kind of nodes to look for, session. */
@@ -2047,7 +2326,7 @@ static void request_type_neighbor_update(const uint8_t *p, uint8_t len)
 {
 	ARG_UNUSED(len);
 
-	discover(CMD_REQUEST_TYPE_NEIGHBOR_UPDATE, p[0], p[1] == TYPE_FL, p[2]);
+	discover(CMD_REQUEST_TYPE_NEIGHBOR_UPDATE, sys_get_be16(p), p[2] == TYPE_FL, p[3]);
 }
 
 /** Add a route to the answer of @ref get_routing_table. */
@@ -2056,7 +2335,8 @@ static void put_entry(uint8_t *res, uint8_t kind, const struct zwave_nwk_route *
 {
 	const uint8_t rate = FIELD_GET(ZWAVE_NWK_ROUTE_RATE, route->flags);
 	/* A calculated one has none: 40 kbit/s, or 100 kbit/s in the plans with three channels. */
-	const uint8_t calculated = zwave_radio_region_channel(nwk.mac.region, 2) != NULL
+	const uint8_t calculated = (zwave_radio_region_channel(nwk.mac.region, 2)->rates &
+				    BIT(ZWAVE_RADIO_RATE_R3)) != 0
 					   ? ZWAVE_RADIO_RATE_R3
 					   : ZWAVE_RADIO_RATE_R2;
 	uint8_t *p = &res[1 + res[0] * ENTRY_LEN];
@@ -2070,26 +2350,25 @@ static void put_entry(uint8_t *res, uint8_t kind, const struct zwave_nwk_route *
 	res[0]++;
 }
 
-/** Request: NodeID. */
+/** Request: NodeID, of 8 bits (5023 clause 4.4.3.18); zwave-js sends 16 after it chose those. */
 static void get_routing_table(const uint8_t *p, uint8_t len)
 {
 	uint8_t res[1 + (2 + ENTRIES_CALCULATED) * ENTRY_LEN] = {0};
 	struct zwave_nwk_route routes[ENTRIES_CALCULATED] = {0};
 	struct zwave_ctl_node node;
+	const uint16_t node_id = len > 1 ? take_id(p) : p[0];
 	uint16_t wake_up_ms;
 	uint8_t count;
 
-	ARG_UNUSED(len);
-
-	if (p[0] != zwave_nwk_node_id(&nwk) && zwave_ctl_node(&ctl, p[0], &node) == 0) {
+	if (node_id != zwave_nwk_node_id(&nwk) && zwave_ctl_node(&ctl, node_id, &node) == 0) {
 		wake_up_ms = zwave_ctl_node_fl_interval_ms(&node);
-		if (zwave_ctl_priority_route(&ctl, p[0], &routes[0])) {
+		if (zwave_ctl_priority_route(&ctl, node_id, &routes[0])) {
 			put_entry(res, ENTRY_PRIORITY, &routes[0], wake_up_ms);
 		}
-		if (zwave_nwk_last_route(&nwk, p[0], &routes[0])) {
+		if (zwave_nwk_last_route(&nwk, node_id, &routes[0])) {
 			put_entry(res, ENTRY_LAST, &routes[0], wake_up_ms);
 		}
-		count = zwave_ctl_routes(&ctl, zwave_nwk_node_id(&nwk), p[0], routes,
+		count = zwave_ctl_routes(&ctl, zwave_nwk_node_id(&nwk), node_id, routes,
 					 ARRAY_SIZE(routes));
 		for (int i = 0; i < count; i++) {
 			put_entry(res, ENTRY_CALCULATED, &routes[i], wake_up_ms);
@@ -2099,7 +2378,7 @@ static void get_routing_table(const uint8_t *p, uint8_t len)
 }
 
 /** Restore the routes to a node: number of them, and each as @ref get_routing_table has it. */
-static int restore_routes(uint8_t node_id, const uint8_t *p, uint8_t len)
+static int restore_routes(uint16_t node_id, const uint8_t *p, uint8_t len)
 {
 	int ret = zwave_ctl_node(&ctl, node_id, NULL);
 
@@ -2134,6 +2413,8 @@ static void network_restore(const uint8_t *p, uint8_t len)
 	/* Without sub command and session. */
 	const uint8_t *data = &p[1];
 	const uint8_t data_len = len - 2;
+	/* The fields after the NodeID, which three of them have. */
+	const size_t at = wide_ids() ? sizeof(uint16_t) : 1;
 	struct zwave_ctl_node node = {0};
 	uint8_t status = RESTORE_ERROR;
 
@@ -2148,28 +2429,28 @@ static void network_restore(const uint8_t *p, uint8_t len)
 		}
 		break;
 	case RESTORE_NODE:
-		if (data_len >= 1 + RESTORE_NODE_LEN) {
-			memcpy(node.capability, &data[1], sizeof(node.capability));
-			node.generic = data[1 + sizeof(node.capability)];
-			node.specific = data[1 + sizeof(node.capability) + 1];
+		if (data_len >= at + RESTORE_NODE_LEN) {
+			memcpy(node.capability, &data[at], sizeof(node.capability));
+			node.generic = data[at + sizeof(node.capability)];
+			node.specific = data[at + sizeof(node.capability) + 1];
 			/* shortcut: a portable one is not told apart; it counts for no rule here.
 			 */
 			node.basic = (node.capability[1] & CAPABILITY_CONTROLLER) != 0
 					     ? ZWAVE_NWK_BASIC_STATIC_CONTROLLER
 					     : ZWAVE_NWK_BASIC_END_NODE;
-			if (zwave_ctl_restore_node(&ctl, data[0], &node) == 0) {
+			if (zwave_ctl_restore_node(&ctl, take_id(data), &node) == 0) {
 				status = RESTORE_OK;
 			}
 		}
 		break;
 	case RESTORE_NEIGHBORS:
-		if (data_len >= 1 + ZWAVE_NWK_NODE_MASK_SIZE &&
-		    zwave_ctl_restore_neighbours(&ctl, data[0], &data[1]) == 0) {
+		if (data_len >= at + ZWAVE_NWK_NODE_MASK_SIZE &&
+		    zwave_ctl_restore_neighbours(&ctl, take_id(data), &data[at]) == 0) {
 			status = RESTORE_OK;
 		}
 		break;
 	case RESTORE_ROUTES:
-		if (data_len >= 2 && restore_routes(data[0], &data[1], data_len - 1) == 0) {
+		if (data_len > at && restore_routes(take_id(data), &data[at], data_len - at) == 0) {
 			status = RESTORE_OK;
 		}
 		break;
@@ -2306,11 +2587,11 @@ static void firmware_confirm(void)
 static void get_neighbors(const uint8_t *p, uint8_t len)
 {
 	uint8_t res[ZWAVE_NWK_NODE_MASK_SIZE];
-
-	ARG_UNUSED(len);
+	/* 8 bits always (5023 clause 4.4.3.16), but zwave-js sends 16 after it chose those. */
+	const bool wide = wide_ids() && len > 3;
 
 	/* shortcut: bad links are not told apart, as nothing measures them yet. */
-	zwave_ctl_neighbours(&ctl, p[0], p[2] != 0, res);
+	zwave_ctl_neighbours(&ctl, wide ? take_id(p) : p[0], p[wide ? 3 : 2] != 0, res);
 	respond(CMD_GET_NEIGHBORS, res, sizeof(res));
 }
 
@@ -2328,10 +2609,14 @@ static void get_capabilities(const uint8_t *p, uint8_t len);
 static const struct {
 	/** Its identifier. */
 	uint8_t id;
-	/** Shortest payload; a shorter one is ignored. */
+	/** Shortest payload, with NodeIDs of 8 bits; a shorter one is ignored. */
 	uint8_t min_len;
 	/** Runs it, or NULL for a frame that only the module sends, or that never gets here. */
 	void (*run)(const uint8_t *payload, uint8_t len);
+	/** How many NodeIDs it has that are as long as the host chose, one after the other... */
+	uint8_t ids;
+	/** ...and where. Some commands take theirs by themselves. */
+	uint8_t ids_at;
 } commands[] = {
 	{CMD_GET_INIT_DATA, 0, get_init_data},
 	{CMD_SET_NODE_INFO, 4, set_node_info},
@@ -2344,8 +2629,8 @@ static const struct {
 	{CMD_API_STARTED, 0, NULL},
 	{CMD_SETUP, 1, setup},
 	{CMD_SET_RECEIVE_MODE, 1, set_receive_mode},
-	{CMD_SEND_NODE_INFO, 3, send_node_info},
-	{CMD_SEND_DATA, 2, send_data},
+	{CMD_SEND_NODE_INFO, 3, send_node_info, 1},
+	{CMD_SEND_DATA, 2, send_data, 1},
 	{CMD_SEND_DATA_MULTICAST, 2, send_data_multicast},
 	{CMD_GET_LIBRARY_VERSION, 0, get_library_version},
 	{CMD_SEND_DATA_ABORT, 0, NULL},
@@ -2358,47 +2643,47 @@ static const struct {
 #ifdef CONFIG_ZWAVE_SERIAL_API_FIRMWARE_UPDATE
 	{CMD_FIRMWARE_UPDATE, 2, firmware_update},
 #endif
-	{CMD_REMOVE_SPECIFIC_NODE, 3, remove_specific_node},
-	{CMD_GET_NODE_PROTOCOL_INFO, 1, get_node_protocol_info},
+	{CMD_REMOVE_SPECIFIC_NODE, 3, remove_specific_node, 1, 1},
+	{CMD_GET_NODE_PROTOCOL_INFO, 1, get_node_protocol_info, 1},
 	{CMD_SET_DEFAULT, 1, set_default},
-	{CMD_ASSIGN_RETURN_ROUTE, 3, assign_return_route},
-	{CMD_DELETE_RETURN_ROUTE, 2, delete_return_route},
-	{CMD_REQUEST_NEIGHBOR_UPDATE, 2, request_neighbor_update},
+	{CMD_ASSIGN_RETURN_ROUTE, 3, assign_return_route, 2},
+	{CMD_DELETE_RETURN_ROUTE, 2, delete_return_route, 1},
+	{CMD_REQUEST_NEIGHBOR_UPDATE, 2, request_neighbor_update, 1},
 	{CMD_APPLICATION_UPDATE, 0, NULL},
 	{CMD_ADD_NODE, 2, add_node},
 	{CMD_REMOVE_NODE, 2, remove_node},
 	{CMD_CREATE_PRIMARY, 2, create_primary},
 	{CMD_ADD_PRIMARY, 2, add_primary},
-	{CMD_ASSIGN_PRIORITY_RETURN_ROUTE, 3 + ROUTE_LEN, assign_priority_return_route},
+	{CMD_ASSIGN_PRIORITY_RETURN_ROUTE, 3 + ROUTE_LEN, assign_priority_return_route, 2},
 	{CMD_SET_LEARN_MODE, 2, set_learn_mode},
-	{CMD_ASSIGN_SUC_RETURN_ROUTE, 2, assign_suc_return_route},
+	{CMD_ASSIGN_SUC_RETURN_ROUTE, 2, assign_suc_return_route, 1},
 	{CMD_REQUEST_NETWORK_UPDATE, 1, request_network_update},
-	{CMD_SET_SUC_NODE_ID, 5, set_suc_node_id},
-	{CMD_DELETE_SUC_RETURN_ROUTE, 2, delete_suc_return_route},
+	{CMD_SET_SUC_NODE_ID, 5, set_suc_node_id, 1},
+	{CMD_DELETE_SUC_RETURN_ROUTE, 2, delete_suc_return_route, 1},
 	{CMD_GET_SUC_NODE_ID, 0, get_suc_node_id},
-	{CMD_SEND_SUC_NODE_ID, 3, send_suc_node_id},
-	{CMD_ASSIGN_PRIORITY_SUC_RETURN_ROUTE, 2 + ROUTE_LEN, assign_priority_suc_return_route},
+	{CMD_SEND_SUC_NODE_ID, 3, send_suc_node_id, 1},
+	{CMD_ASSIGN_PRIORITY_SUC_RETURN_ROUTE, 2 + ROUTE_LEN, assign_priority_suc_return_route, 1},
 	{CMD_EXPLORE_INCLUSION, 0, explore_inclusion},
 	{CMD_EXPLORE_EXCLUSION, 0, explore_exclusion},
-	{CMD_REQUEST_NODE_INFO, 1, request_node_info},
-	{CMD_REMOVE_FAILED_NODE, 2, remove_failed_node},
-	{CMD_IS_FAILED_NODE, 1, is_failed_node},
-	{CMD_REPLACE_FAILED_NODE, 2, replace_failed_node},
+	{CMD_REQUEST_NODE_INFO, 1, request_node_info, 1},
+	{CMD_REMOVE_FAILED_NODE, 2, remove_failed_node, 1},
+	{CMD_IS_FAILED_NODE, 1, is_failed_node, 1},
+	{CMD_REPLACE_FAILED_NODE, 2, replace_failed_node, 1},
 #ifdef CONFIG_ZWAVE_SERIAL_API_AES
 	{CMD_ENCRYPT_AES, 2 * AES_LEN, encrypt_aes},
 #endif
-	{CMD_REQUEST_TYPE_NEIGHBOR_UPDATE, 3, request_type_neighbor_update},
-	{CMD_TRANSFER_PROTOCOL_CC, 3, transfer_protocol_cc},
-	{CMD_ENABLE_NLS, 1, enable_nls},
-	{CMD_GET_NLS_STATE, 1, get_nls_state},
+	{CMD_REQUEST_TYPE_NEIGHBOR_UPDATE, 3, request_type_neighbor_update, 1},
+	{CMD_TRANSFER_PROTOCOL_CC, 3, transfer_protocol_cc, 1},
+	{CMD_ENABLE_NLS, 1, enable_nls, 1},
+	{CMD_GET_NLS_STATE, 1, get_nls_state, 1},
 	{CMD_REQUEST_ENCRYPTION, 0, encryption_done},
 	{CMD_GET_NEIGHBORS, 3, get_neighbors},
 	{CMD_GET_ROUTING_TABLE, 1, get_routing_table},
 	{CMD_LOCK_LAST_ROUTES, 1, lock_last_routes},
-	{CMD_GET_PRIORITY_ROUTE, 1, get_priority_route},
-	{CMD_SET_PRIORITY_ROUTE, 1, set_priority_route},
-	{CMD_SEND_PROTOCOL_DATA, 4, send_protocol_data},
-	{CMD_SEND_TEST_FRAME, 3, send_test_frame},
+	{CMD_GET_PRIORITY_ROUTE, 1, get_priority_route, 1},
+	{CMD_SET_PRIORITY_ROUTE, 1, set_priority_route, 1},
+	{CMD_SEND_PROTOCOL_DATA, 4, send_protocol_data, 1},
+	{CMD_SEND_TEST_FRAME, 3, send_test_frame, 1},
 	{CMD_GET_PROTOCOL_STATUS, 0, get_protocol_status},
 #ifdef CONFIG_ZWAVE_SERIAL_API_WATCHDOG
 	{CMD_START_WATCHDOG, 0, start_watchdog},
@@ -2406,7 +2691,10 @@ static const struct {
 #endif
 	{CMD_SET_MAX_ROUTING_ATTEMPTS, 1, set_max_routing_attempts},
 	{CMD_SHUTDOWN, 0, shutdown},
-	{CMD_SEND_NOP, 3, send_nop},
+	{CMD_GET_LR_NODES, 1, get_lr_nodes},
+	{CMD_GET_LR_CHANNEL, 0, get_lr_channel},
+	{CMD_SET_LR_CHANNEL, 1, set_lr_channel},
+	{CMD_SEND_NOP, 3, send_nop, 1},
 	{CMD_GET_MANUFACTURER_INFO, 0, get_manufacturer_info},
 };
 
@@ -2426,10 +2714,32 @@ static void get_capabilities(const uint8_t *p, uint8_t len)
 	respond(CMD_GET_CAPABILITIES, res, sizeof(res));
 }
 
+/**
+ * @brief Give the NodeIDs of a command 16 bits, if the host sends 8.
+ *
+ * @param out Where to put the command: 2 bytes for each of them longer than it is.
+ * @param frame The command.
+ * @param ids How many NodeIDs it has.
+ * @param at Where they are.
+ * @return Its new length.
+ */
+static uint8_t widen(uint8_t *out, const struct sapi_frame *frame, uint8_t ids, uint8_t at)
+{
+	memcpy(out, frame->payload, at);
+	for (uint8_t i = 0; i < ids; i++) {
+		sys_put_be16(frame->payload[at + i], &out[at + i * sizeof(uint16_t)]);
+	}
+	memcpy(&out[at + ids * sizeof(uint16_t)], &frame->payload[at + ids], frame->len - at - ids);
+
+	return frame->len + ids;
+}
+
 /** The commands' thread. */
 static void cmd_thread(void *p1, void *p2, void *p3)
 {
 	static struct sapi_frame frame;
+	/* No command has more than two NodeIDs to widen. */
+	static uint8_t widened[SAPI_MAX_PAYLOAD + 2];
 
 	ARG_UNUSED(p1);
 	ARG_UNUSED(p2);
@@ -2440,13 +2750,20 @@ static void cmd_thread(void *p1, void *p2, void *p3)
 
 		sapi_link_receive(&frame);
 		ARRAY_FOR_EACH(commands, i) {
+			const uint8_t ids = commands[i].ids;
+
 			if (commands[i].id == frame.id && commands[i].run != NULL &&
-			    frame.len >= commands[i].min_len) {
+			    frame.len >= commands[i].min_len + (wide_ids() ? ids : 0)) {
 				known = true;
 #ifdef CONFIG_ZWAVE_SERIAL_API_FIRMWARE_UPDATE
 				firmware_confirm();
 #endif
-				commands[i].run(frame.payload, frame.len);
+				if (ids == 0 || wide_ids()) {
+					commands[i].run(frame.payload, frame.len);
+				} else {
+					commands[i].run(widened, widen(widened, &frame, ids,
+								       commands[i].ids_at));
+				}
 			}
 		}
 		if (!known) {
@@ -2480,8 +2797,11 @@ int zwave_serial_api_start(const struct zwave_serial_api_config *cfg)
 	}
 	if (ret == 0) {
 		ARRAY_FOR_EACH(regions, i) {
-			if (regions[i].region == nwk.mac.region) {
+			const bool b = regions[i].lr_b != 0 && regions[i].lr_b == nwk.mac.region;
+
+			if (b || regions[i].region == nwk.mac.region) {
 				radio_config.region = regions[i].code;
+				radio_config.lr_channel = b ? LR_CHANNEL_B : LR_CHANNEL_A;
 			}
 		}
 		/* Without what the host stored, the defaults stay. */

@@ -158,9 +158,16 @@ static uint8_t channel_for(struct zwave_nwk *nwk, enum zwave_radio_rate rate)
 	return 0;
 }
 
+/** Whether @p id is one that a node may have, in classic Z-Wave or Long Range. */
+static bool is_node(uint16_t id)
+{
+	return IN_RANGE(id, 1, ZWAVE_NODE_ID_MAX) ||
+	       IN_RANGE(id, ZWAVE_NODE_ID_LR_MIN, ZWAVE_NODE_ID_LR_MAX);
+}
+
 /** Send a direct-range frame as @ref zwave_nwk_send_direct does, and tell what became of it. */
 static int send_direct_info(struct zwave_nwk *nwk, uint32_t home_id, uint32_t ack_home_id,
-			    uint8_t dst, const uint8_t *data, uint8_t len, bool ack,
+			    uint16_t dst, const uint8_t *data, uint8_t len, bool ack,
 			    enum zwave_radio_rate rate, uint16_t wake_up_ms,
 			    struct zwave_mac_tx_info *info)
 {
@@ -171,7 +178,8 @@ static int send_direct_info(struct zwave_nwk *nwk, uint32_t home_id, uint32_t ac
 		.ack_home_id = ack_home_id,
 		.dst = lr_broadcast ? ZWAVE_NODE_ID_LR_BROADCAST : dst,
 		.seq = next_seq(nwk),
-		.ack_req = ack && dst != ZWAVE_NODE_ID_BROADCAST,
+		.ack_req =
+			ack && dst != ZWAVE_NODE_ID_BROADCAST && dst != ZWAVE_NODE_ID_LR_BROADCAST,
 		/* Slower than the node is known to support (G.9959 clause 8.1.3.3.4). */
 		.speed_modified =
 			dst <= ZWAVE_NODE_ID_MAX && rate + 1 < (nwk->last_rate[dst] & ~RATE_FAILED),
@@ -193,7 +201,7 @@ static int send_direct_info(struct zwave_nwk *nwk, uint32_t home_id, uint32_t ac
 }
 
 int zwave_nwk_send_direct(struct zwave_nwk *nwk, uint32_t home_id, uint32_t ack_home_id,
-			  uint8_t dst, const uint8_t *data, uint8_t len, bool ack,
+			  uint16_t dst, const uint8_t *data, uint8_t len, bool ack,
 			  enum zwave_radio_rate rate, uint16_t wake_up_ms)
 {
 	return send_direct_info(nwk, home_id, ack_home_id, dst, data, len, ack, rate, wake_up_ms,
@@ -201,7 +209,7 @@ int zwave_nwk_send_direct(struct zwave_nwk *nwk, uint32_t home_id, uint32_t ack_
 }
 
 /** Send a direct-range frame on this node's HomeID; see @ref zwave_nwk_send_direct. */
-static int send_direct(struct zwave_nwk *nwk, uint8_t dst, const uint8_t *data, uint8_t len,
+static int send_direct(struct zwave_nwk *nwk, uint16_t dst, const uint8_t *data, uint8_t len,
 		       bool ack, enum zwave_radio_rate rate)
 {
 	return zwave_nwk_send_direct(nwk, 0, 0, dst, data, len, ack, rate, 0);
@@ -214,9 +222,9 @@ static int send_direct(struct zwave_nwk *nwk, uint8_t dst, const uint8_t *data, 
  * @param node NodeID.
  * @return Data rate.
  */
-static enum zwave_radio_rate rate_to(struct zwave_nwk *nwk, uint8_t node)
+static enum zwave_radio_rate rate_to(struct zwave_nwk *nwk, uint16_t node)
 {
-	if (zwave_nwk_on_lr(nwk)) {
+	if (zwave_nwk_on_lr(nwk) || node >= ZWAVE_NODE_ID_LR_MIN) {
 		return ZWAVE_RADIO_RATE_LR1;
 	}
 	if (node <= ZWAVE_NODE_ID_MAX && nwk->last_rate[node] != 0 &&
@@ -227,13 +235,14 @@ static enum zwave_radio_rate rate_to(struct zwave_nwk *nwk, uint8_t node)
 	return zwave_nwk_default_rate(nwk);
 }
 
-int zwave_nwk_send_test(struct zwave_nwk *nwk, uint8_t dst, uint8_t damping_db, bool slow)
+int zwave_nwk_send_test(struct zwave_nwk *nwk, uint16_t dst, uint8_t damping_db, bool slow)
 {
 	static const uint8_t nop[] = {NOP_CC};
-	/* The plans with three channels have R3 alone. */
-	const enum zwave_radio_rate rate =
-		slow && zwave_nwk_default_rate(nwk) != ZWAVE_RADIO_RATE_R3 ? ZWAVE_RADIO_RATE_R1
-									   : rate_to(nwk, dst);
+	const enum zwave_radio_rate known = rate_to(nwk, dst);
+	/* The plans with three channels have R3 alone, and Long Range has one data rate. */
+	const bool slower = slow && known != ZWAVE_RADIO_RATE_LR1 &&
+			    zwave_nwk_default_rate(nwk) != ZWAVE_RADIO_RATE_R3;
+	const enum zwave_radio_rate rate = slower ? ZWAVE_RADIO_RATE_R1 : known;
 	const struct zwave_mac_tx tx = {
 		.dst = dst,
 		.seq = next_seq(nwk),
@@ -245,14 +254,14 @@ int zwave_nwk_send_test(struct zwave_nwk *nwk, uint8_t dst, uint8_t damping_db, 
 		.payload_len = sizeof(nop),
 	};
 
-	if (dst == ZWAVE_NODE_ID_UNINIT || dst > ZWAVE_NODE_ID_MAX) {
+	if (!is_node(dst)) {
 		return -EINVAL;
 	}
 
 	return zwave_mac_send(&nwk->mac, &tx);
 }
 
-int zwave_nwk_reply(struct zwave_nwk *nwk, uint8_t dst, const uint8_t *data, uint8_t len)
+int zwave_nwk_reply(struct zwave_nwk *nwk, uint16_t dst, const uint8_t *data, uint8_t len)
 {
 	if (nwk->rx_secure && nwk->cb->secure_send != NULL) {
 		return nwk->cb->secure_send(nwk, dst, data, len);
@@ -315,8 +324,16 @@ int zwave_nwk_send_nif(struct zwave_nwk *nwk, uint8_t dst, enum zwave_radio_rate
 	return send_direct(nwk, dst, buf, len, false, rate);
 }
 
-int zwave_nwk_send_node_info(struct zwave_nwk *nwk, uint8_t dst)
+int zwave_nwk_send_node_info(struct zwave_nwk *nwk, uint16_t dst)
 {
+	uint8_t buf[ZWAVE_RADIO_MAX_FRAME_SIZE];
+	int len;
+
+	if (rate_to(nwk, dst) == ZWAVE_RADIO_RATE_LR1) {
+		len = zwave_nwk_lr_nif_encode(nwk->info, ZWAVE_LR_CMD_NODE_INFO, buf, sizeof(buf));
+		return len < 0 ? len : send_direct(nwk, dst, buf, len, false, ZWAVE_RADIO_RATE_LR1);
+	}
+
 	return zwave_nwk_send_nif(nwk, dst, rate_to(nwk, dst));
 }
 
@@ -922,8 +939,12 @@ static void handle_dlpdu(struct zwave_nwk *nwk, const struct zwave_mac_frame *f,
 	bool group = f->header_type == ZWAVE_MAC_HDR_MULTICAST ||
 		     f->dst == ZWAVE_NODE_ID_BROADCAST || f->dst == ZWAVE_NODE_ID_LR_BROADCAST;
 
-	if (zwave_nwk_on_lr(nwk) && (len == 0 || p[DL_CC] < ZWAVE_CC_FIRST_APP)) {
-		zwave_nwk_lr_rx(nwk, f, p, len);
+	if (f->rate == ZWAVE_RADIO_RATE_LR1 && (len == 0 || p[DL_CC] < ZWAVE_CC_FIRST_APP)) {
+		if (IS_ENABLED(CONFIG_ZWAVE_NWK_CONTROLLER) && nwk->ctl != NULL) {
+			zwave_ctl_lr_rx(nwk->ctl, f, p, len);
+		} else {
+			zwave_nwk_lr_rx(nwk, f, p, len);
+		}
 		return;
 	}
 	if (len == 0 || p[DL_CC] == ZWAVE_CC_NO_OPERATION) {
@@ -1620,10 +1641,11 @@ static void rx_work_fn(struct k_work *work)
 			handle_routed(nwk, f);
 			continue;
 		}
-		if (f->src > ZWAVE_NODE_ID_MAX) {
+		if (f->src > ZWAVE_NODE_ID_MAX &&
+		    (nwk->ctl == NULL || f->rate != ZWAVE_RADIO_RATE_LR1)) {
 			/*
-			 * shortcut: the controller is the only peer in Long Range, take 16-bit
-			 * sources when end nodes are to hear each other or its virtual nodes.
+			 * shortcut: the controller is the only peer of an end node in Long Range,
+			 * take 16-bit sources when end nodes are to hear each other.
 			 */
 			continue;
 		}
@@ -1636,7 +1658,8 @@ static void rx_work_fn(struct k_work *work)
 		} else {
 			for_us = f->dst == nwk->node_id || f->dst == ZWAVE_NODE_ID_BROADCAST ||
 				 f->dst == ZWAVE_NODE_ID_LR_BROADCAST;
-			if (f->home_id == nwk->home_id && f->dst == nwk->node_id) {
+			if (f->home_id == nwk->home_id && f->dst == nwk->node_id &&
+			    f->rate != ZWAVE_RADIO_RATE_LR1) {
 				zwave_nwk_set_last_route(nwk, f->src, NULL);
 			}
 		}
@@ -1838,14 +1861,14 @@ int zwave_nwk_learn_wide(struct zwave_nwk *nwk)
 	return 0;
 }
 
-int zwave_nwk_secure_rx_queue(struct zwave_nwk *nwk, uint8_t src, const uint8_t *data, uint8_t len)
+int zwave_nwk_secure_rx_queue(struct zwave_nwk *nwk, uint16_t src, const uint8_t *data, uint8_t len)
 {
 	struct zwave_nwk_rx_item item = {
 		.f = {.src = src, .payload_len = len},
 		.secure = true,
 	};
 
-	if (src == ZWAVE_NODE_ID_UNINIT || src > ZWAVE_NODE_ID_MAX || len > sizeof(item.payload)) {
+	if (!is_node(src) || len > sizeof(item.payload)) {
 		return -EINVAL;
 	}
 	memcpy(item.payload, data, len);
@@ -1857,7 +1880,7 @@ int zwave_nwk_secure_rx_queue(struct zwave_nwk *nwk, uint8_t src, const uint8_t 
 	return 0;
 }
 
-bool zwave_nwk_last_route(struct zwave_nwk *nwk, uint8_t dst, struct zwave_nwk_route *route)
+bool zwave_nwk_last_route(struct zwave_nwk *nwk, uint16_t dst, struct zwave_nwk_route *route)
 {
 	const uint8_t rate = dst <= ZWAVE_NODE_ID_MAX ? nwk->last_rate[dst] : 0;
 	bool found = false;
@@ -2231,10 +2254,37 @@ static int send_unacknowledged(struct zwave_nwk *nwk, const struct zwave_nwk_tx 
 	return zwave_mac_send(&nwk->mac, &frame);
 }
 
+/** Send a frame in Long Range: in direct range only. */
+static int send_lr(struct zwave_nwk *nwk, const struct zwave_nwk_tx *tx,
+		   struct zwave_nwk_tx_report *report)
+{
+	struct zwave_ctl_node node;
+	int ret;
+
+	report->attempts = 1;
+	report->scheme = ZWAVE_NWK_SCHEME_DIRECT;
+	ret = send_direct_info(nwk, 0, 0, tx->dst, tx->data, tx->len, tx->ack, ZWAVE_RADIO_RATE_LR1,
+			       0, &report->mac);
+	/* An FL node may still be awake: without the beam first, as in classic Z-Wave. */
+	if (ret == -ETIMEDOUT && IS_ENABLED(CONFIG_ZWAVE_NWK_CONTROLLER) && nwk->ctl != NULL &&
+	    zwave_ctl_node(nwk->ctl, tx->dst, &node) == 0) {
+		report->route.wake_up_ms = zwave_ctl_node_fl_interval_ms(&node);
+		if (report->route.wake_up_ms != 0 && !given_up(tx)) {
+			report->attempts++;
+			ret = send_direct_info(nwk, 0, 0, tx->dst, tx->data, tx->len, true,
+					       ZWAVE_RADIO_RATE_LR1, report->route.wake_up_ms,
+					       &report->mac);
+		}
+	}
+
+	return ret;
+}
+
 /** What @ref zwave_nwk_send_tx does, with a report in any case. */
 static int send_reported(struct zwave_nwk *nwk, const struct zwave_nwk_tx *tx,
 			 struct zwave_nwk_tx_report *report)
 {
+	/* Of classic Z-Wave. */
 	const uint8_t dst = tx->dst;
 	struct zwave_nwk_route list[MAX_CANDIDATES] = {0};
 	uint16_t wake_up_ms;
@@ -2244,19 +2294,13 @@ static int send_reported(struct zwave_nwk *nwk, const struct zwave_nwk_tx *tx,
 	if (nwk->node_id == ZWAVE_NODE_ID_UNINIT) {
 		return -ENOTCONN;
 	}
-	if (tx->len == 0 || (tx->mcast_mask == NULL &&
-			     (dst == ZWAVE_NODE_ID_UNINIT ||
-			      (dst > ZWAVE_NODE_ID_MAX && dst != ZWAVE_NODE_ID_BROADCAST)))) {
+	if (tx->len == 0 ||
+	    (tx->mcast_mask == NULL && !is_node(tx->dst) && tx->dst != ZWAVE_NODE_ID_BROADCAST &&
+	     tx->dst != ZWAVE_NODE_ID_LR_BROADCAST)) {
 		return -EINVAL;
 	}
-	if (zwave_nwk_on_lr(nwk)) {
-		/* Direct range only. */
-		report->attempts = 1;
-		report->scheme = ZWAVE_NWK_SCHEME_DIRECT;
-		return tx->mcast_mask != NULL
-			       ? -EINVAL
-			       : send_direct_info(nwk, 0, 0, dst, tx->data, tx->len, tx->ack,
-						  ZWAVE_RADIO_RATE_LR1, 0, &report->mac);
+	if (zwave_nwk_on_lr(nwk) || (tx->mcast_mask == NULL && tx->dst >= ZWAVE_NODE_ID_LR_MIN)) {
+		return tx->mcast_mask != NULL ? -EINVAL : send_lr(nwk, tx, report);
 	}
 	reply_wait(nwk);
 	if (tx->mcast_mask != NULL || dst == ZWAVE_NODE_ID_BROADCAST || !tx->ack) {
@@ -2305,8 +2349,14 @@ static int send_reported(struct zwave_nwk *nwk, const struct zwave_nwk_tx *tx,
 
 int zwave_nwk_send_tx(struct zwave_nwk *nwk, const struct zwave_nwk_tx *tx)
 {
-	struct zwave_nwk_tx_report report = {.mac.ack_rssi_dbm = ZWAVE_MAC_DBM_UNKNOWN,
-					     .mac.power_dbm = ZWAVE_MAC_DBM_UNKNOWN};
+	struct zwave_nwk_tx_report report = {
+		.mac = {.ack_rssi_dbm = ZWAVE_MAC_DBM_UNKNOWN,
+			.power_dbm = ZWAVE_MAC_DBM_UNKNOWN,
+			.noise_dbm = ZWAVE_MAC_DBM_UNKNOWN,
+			.ack_power_dbm = ZWAVE_MAC_DBM_UNKNOWN,
+			.acked_rssi_dbm = ZWAVE_MAC_DBM_UNKNOWN,
+			.ack_noise_dbm = ZWAVE_MAC_DBM_UNKNOWN},
+	};
 	int ret;
 
 	memset(report.repeater_rssi_dbm, ZWAVE_MAC_DBM_UNKNOWN, sizeof(report.repeater_rssi_dbm));
@@ -2318,7 +2368,7 @@ int zwave_nwk_send_tx(struct zwave_nwk *nwk, const struct zwave_nwk_tx *tx)
 	return ret;
 }
 
-int zwave_nwk_send(struct zwave_nwk *nwk, uint8_t dst, const uint8_t *data, uint8_t len)
+int zwave_nwk_send(struct zwave_nwk *nwk, uint16_t dst, const uint8_t *data, uint8_t len)
 {
 	const struct zwave_nwk_tx tx = {
 		.dst = dst,
@@ -2430,7 +2480,7 @@ void zwave_nwk_set_nls(struct zwave_nwk *nwk, bool on)
 	nwk->nls = on;
 }
 
-void zwave_nwk_secure_rx(struct zwave_nwk *nwk, uint8_t src, const uint8_t *data, uint8_t len)
+void zwave_nwk_secure_rx(struct zwave_nwk *nwk, uint16_t src, const uint8_t *data, uint8_t len)
 {
 	const struct zwave_mac_frame f = {
 		.home_id = nwk->home_id,
@@ -2440,8 +2490,8 @@ void zwave_nwk_secure_rx(struct zwave_nwk *nwk, uint8_t src, const uint8_t *data
 		.rate = rate_to(nwk, src),
 	};
 
-	if (len == 0 ||
-	    data[DL_CC] != (zwave_nwk_on_lr(nwk) ? ZWAVE_CC_LONG_RANGE : ZWAVE_CC_PROTOCOL)) {
+	if (len == 0 || data[DL_CC] != (f.rate == ZWAVE_RADIO_RATE_LR1 ? ZWAVE_CC_LONG_RANGE
+								       : ZWAVE_CC_PROTOCOL)) {
 		return;
 	}
 	nwk->rx_secure = true;

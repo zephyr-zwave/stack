@@ -29,6 +29,14 @@ extern "C" {
  * with the NodeID server: the SIS. One that joins a network is a secondary controller there; if
  * the network has a SIS it can add and remove nodes too, as an inclusion controller (5006 clause
  * 4.5.7).
+ *
+ * On a frequency plan with a channel of Long Range (ZWAVE_RADIO_REGION_US_LR_A and the like), the
+ * primary controller runs a Long Range network too, on the same HomeID (5006 chapter 6): nodes
+ * with a NodeID from @ref ZWAVE_NODE_ID_LR_MIN that SmartStart adds, without neighbours or routes.
+ * The functions about those answer -ENOENT for them.
+ *
+ * shortcut: other controllers are not told of the Long Range nodes, and Network Layer Security is
+ * for classic nodes; needed for a network with two controllers, or once such nodes ask for it.
  * @{
  */
 
@@ -145,25 +153,26 @@ struct zwave_ctl;
 /** Callbacks of a controller, called in the network layer's thread. */
 struct zwave_ctl_cb {
 	/** Adding or removing a node made progress. */
-	void (*event)(struct zwave_ctl *ctl, enum zwave_ctl_event event, uint8_t node_id);
+	void (*event)(struct zwave_ctl *ctl, enum zwave_ctl_event event, uint16_t node_id);
 	/**
 	 * A node sent its Node Information Frame. A node being added is reported here, with its
 	 * new NodeID, before @ref ZWAVE_CTL_EVT_NODE_ADDED, and a removed one, with the NodeID
 	 * of the event, before @ref ZWAVE_CTL_EVT_NODE_REMOVED. Optional.
 	 */
-	void (*node_info)(struct zwave_ctl *ctl, uint8_t node_id, const struct zwave_ctl_nif *nif);
+	void (*node_info)(struct zwave_ctl *ctl, uint16_t node_id, const struct zwave_ctl_nif *nif);
 	/**
 	 * A node waits to be added by SmartStart on this NWI HomeID, which its DSK tells (5006
 	 * Figure 4.11); see @ref zwave_ctl_smart_start_add. Without @p nif, the node is in a
-	 * network already. Optional.
+	 * network already. @p lr tells that it asked in Long Range. Optional.
 	 */
 	void (*smart_start)(struct zwave_ctl *ctl, uint32_t nwi_home_id,
-			    const struct zwave_ctl_nif *nif);
+			    const struct zwave_ctl_nif *nif, bool lr);
 	/**
 	 * Another controller added or changed a node or, without @p nif, removed one: told by it
 	 * to the SUC, or by the SUC or primary controller to this one. Optional.
 	 */
-	void (*registered)(struct zwave_ctl *ctl, uint8_t node_id, const struct zwave_ctl_nif *nif);
+	void (*registered)(struct zwave_ctl *ctl, uint16_t node_id,
+			   const struct zwave_ctl_nif *nif);
 };
 
 /** Controller state; owned by the caller, all fields private. */
@@ -187,7 +196,8 @@ struct zwave_ctl {
 	uint32_t nwi_home_id;
 	uint32_t auth_home_id;
 	uint8_t reserved_id;
-	uint8_t only_id;
+	uint16_t only_id;
+	bool lr;
 	bool fl_only;
 	uint8_t nls[ZWAVE_NWK_NODE_MASK_SIZE];
 	uint8_t peer;
@@ -209,8 +219,18 @@ struct zwave_ctl {
 		uint8_t node_id;
 		uint8_t suc_id;
 		uint8_t role;
+		uint16_t last_lr_id;
+		uint16_t lr_max_id;
 	} __packed home;
 	struct zwave_ctl_node nodes[ZWAVE_NODE_ID_MAX];
+	struct zwave_ctl_lr_node {
+		uint16_t id;
+		struct {
+			uint8_t capability[3];
+			uint8_t generic;
+			uint8_t specific;
+		} info;
+	} lr_nodes[CONFIG_ZWAVE_NWK_LR_NODES];
 	/** @endcond */
 };
 
@@ -291,7 +311,7 @@ int zwave_ctl_remove_node(struct zwave_ctl *ctl, enum zwave_ctl_scope scope);
  * @retval -ENOENT No such node.
  * @return Otherwise see @ref zwave_ctl_remove_node.
  */
-int zwave_ctl_remove_specific(struct zwave_ctl *ctl, enum zwave_ctl_scope scope, uint8_t node_id);
+int zwave_ctl_remove_specific(struct zwave_ctl *ctl, enum zwave_ctl_scope scope, uint16_t node_id);
 
 /**
  * @brief Start or stop giving the primary controller role to a controller in learn mode, which
@@ -339,11 +359,49 @@ int zwave_ctl_smart_start(struct zwave_ctl *ctl, bool on);
  * @param nwi_home_id Its NWI HomeID.
  * @param auth_home_id Bytes 13 to 16 of its DSK; the function makes the Auth HomeID of them (5006
  *		       Figure 4.12).
+ * @param lr Whether to add it to the Long Range network (5006 clause 6.5.2) instead of the classic
+ *	     one.
  * @retval 0 Waiting for the node.
  * @retval -EPERM Not the primary controller.
+ * @retval -ENOTSUP No Long Range: see @ref zwave_ctl_has_lr.
  * @retval -EBUSY A node is being added or removed right now.
  */
-int zwave_ctl_smart_start_add(struct zwave_ctl *ctl, uint32_t nwi_home_id, uint32_t auth_home_id);
+int zwave_ctl_smart_start_add(struct zwave_ctl *ctl, uint32_t nwi_home_id, uint32_t auth_home_id,
+			      bool lr);
+
+/**
+ * @brief Whether the frequency plan has a channel of Long Range for this controller.
+ *
+ * @param ctl The controller.
+ */
+bool zwave_ctl_has_lr(const struct zwave_ctl *ctl);
+
+/**
+ * @brief Go through the nodes of Long Range, by NodeID.
+ *
+ * @param ctl The controller.
+ * @param after The last one, or 0 for the first.
+ * @return The next NodeID, or 0 if there is none.
+ */
+uint16_t zwave_ctl_next_lr_node(struct zwave_ctl *ctl, uint16_t after);
+
+/**
+ * @brief The highest NodeID that the controller gives to a node in Long Range.
+ *
+ * @param ctl The controller.
+ */
+uint16_t zwave_ctl_lr_max_id(const struct zwave_ctl *ctl);
+
+/**
+ * @brief Set it; kept in settings. Nodes that are in the network keep theirs.
+ *
+ * @param ctl The controller.
+ * @param max_id From @ref ZWAVE_NODE_ID_LR_MIN to @ref ZWAVE_NODE_ID_LR_MAX.
+ * @retval 0 Done.
+ * @retval -EINVAL Another NodeID.
+ * @return Another error of settings.
+ */
+int zwave_ctl_set_lr_max_id(struct zwave_ctl *ctl, uint16_t max_id);
 
 /**
  * @brief Start or stop learn mode (5006 clauses 4.5.2, 4.5.4 and 4.5.5).
@@ -388,7 +446,7 @@ int zwave_ctl_request_update(struct zwave_ctl *ctl);
  * @retval -EBUSY The controller does something else.
  * @return Another error of settings or of @ref zwave_nwk_send.
  */
-int zwave_ctl_set_suc(struct zwave_ctl *ctl, uint8_t node_id, bool on);
+int zwave_ctl_set_suc(struct zwave_ctl *ctl, uint16_t node_id, bool on);
 
 /**
  * @brief Tell a controller which node is the SUC (5006 clause 4.3.2.17).
@@ -399,7 +457,7 @@ int zwave_ctl_set_suc(struct zwave_ctl *ctl, uint8_t node_id, bool on);
  * @retval -ENOENT No such controller in the network.
  * @return Another error of @ref zwave_nwk_send.
  */
-int zwave_ctl_send_suc_id(struct zwave_ctl *ctl, uint8_t node_id);
+int zwave_ctl_send_suc_id(struct zwave_ctl *ctl, uint16_t node_id);
 
 /**
  * @brief The roles of this controller and of the SUC.
@@ -423,7 +481,7 @@ void zwave_ctl_get_role(struct zwave_ctl *ctl, struct zwave_ctl_role *role);
  * @retval -EBUSY A node is being added or removed.
  * @return Another error of @ref zwave_nwk_send.
  */
-int zwave_ctl_remove_failed(struct zwave_ctl *ctl, uint8_t node_id);
+int zwave_ctl_remove_failed(struct zwave_ctl *ctl, uint16_t node_id);
 
 /**
  * @brief Add a node, also through repeaters, that gets the NodeID of one that no longer answers
@@ -437,9 +495,10 @@ int zwave_ctl_remove_failed(struct zwave_ctl *ctl, uint8_t node_id);
  * @param node_id Its NodeID.
  * @retval 0 Waiting for the new node.
  * @retval -EPERM This controller gets no NodeIDs for nodes.
+ * @retval -ENOTSUP A node of Long Range.
  * @return Otherwise see @ref zwave_ctl_remove_failed.
  */
-int zwave_ctl_replace_failed(struct zwave_ctl *ctl, uint8_t node_id);
+int zwave_ctl_replace_failed(struct zwave_ctl *ctl, uint16_t node_id);
 
 /**
  * @brief Ask a node of the network anew which nodes it reaches (5006 clause 4.3.2.4).
@@ -454,7 +513,7 @@ int zwave_ctl_replace_failed(struct zwave_ctl *ctl, uint8_t node_id);
  * @retval -ENOTSUP It does not always listen.
  * @retval -EBUSY The controller adds or removes nodes, or does this already.
  */
-int zwave_ctl_update_neighbours(struct zwave_ctl *ctl, uint8_t node_id, bool fl_only);
+int zwave_ctl_update_neighbours(struct zwave_ctl *ctl, uint16_t node_id, bool fl_only);
 
 /**
  * @brief The nodes in direct range of a node, as it or they found.
@@ -464,7 +523,7 @@ int zwave_ctl_update_neighbours(struct zwave_ctl *ctl, uint8_t node_id, bool fl_
  * @param repeaters_only Leave out the nodes that do not repeat.
  * @param mask Filled in: bit 0 of the first octet is NodeID 1. All 0 for an unknown node.
  */
-void zwave_ctl_neighbours(struct zwave_ctl *ctl, uint8_t node_id, bool repeaters_only,
+void zwave_ctl_neighbours(struct zwave_ctl *ctl, uint16_t node_id, bool repeaters_only,
 			  uint8_t mask[ZWAVE_NWK_NODE_MASK_SIZE]);
 
 /**
@@ -480,7 +539,7 @@ void zwave_ctl_neighbours(struct zwave_ctl *ctl, uint8_t node_id, bool repeaters
  * @retval -ENOENT One of them is not in the network, or @p node_id is a controller.
  * @return An error of @ref zwave_nwk_send.
  */
-int zwave_ctl_assign_return_routes(struct zwave_ctl *ctl, uint8_t node_id, uint8_t dst);
+int zwave_ctl_assign_return_routes(struct zwave_ctl *ctl, uint16_t node_id, uint16_t dst);
 
 /**
  * @brief The same, with a route that the node is to try first (5006 clause 4.3.2.31).
@@ -491,7 +550,7 @@ int zwave_ctl_assign_return_routes(struct zwave_ctl *ctl, uint8_t node_id, uint8
  * @param priority That route; of its @c flags the data rate counts, @c wake_up_ms does not.
  * @return See @ref zwave_ctl_assign_return_routes.
  */
-int zwave_ctl_assign_priority_return_route(struct zwave_ctl *ctl, uint8_t node_id, uint8_t dst,
+int zwave_ctl_assign_priority_return_route(struct zwave_ctl *ctl, uint16_t node_id, uint16_t dst,
 					   const struct zwave_nwk_route *priority);
 
 /**
@@ -503,7 +562,7 @@ int zwave_ctl_assign_priority_return_route(struct zwave_ctl *ctl, uint8_t node_i
  * @param priority The route to try first, or NULL.
  * @return See @ref zwave_ctl_assign_return_routes; -ENOENT without a SUC too.
  */
-int zwave_ctl_assign_suc_return_routes(struct zwave_ctl *ctl, uint8_t node_id,
+int zwave_ctl_assign_suc_return_routes(struct zwave_ctl *ctl, uint16_t node_id,
 				       const struct zwave_nwk_route *priority);
 
 /**
@@ -518,7 +577,7 @@ int zwave_ctl_assign_suc_return_routes(struct zwave_ctl *ctl, uint8_t node_id,
  * @retval -EINVAL No such route: a repeater or the data rate is missing.
  * @return Another error of settings.
  */
-int zwave_ctl_set_priority_route(struct zwave_ctl *ctl, uint8_t node_id,
+int zwave_ctl_set_priority_route(struct zwave_ctl *ctl, uint16_t node_id,
 				 const struct zwave_nwk_route *route);
 
 /**
@@ -529,7 +588,7 @@ int zwave_ctl_set_priority_route(struct zwave_ctl *ctl, uint8_t node_id,
  * @param route Filled in, if there is one.
  * @return Whether there is one.
  */
-bool zwave_ctl_priority_route(struct zwave_ctl *ctl, uint8_t node_id,
+bool zwave_ctl_priority_route(struct zwave_ctl *ctl, uint16_t node_id,
 			      struct zwave_nwk_route *route);
 
 /**
@@ -540,7 +599,7 @@ bool zwave_ctl_priority_route(struct zwave_ctl *ctl, uint8_t node_id,
  * @param suc Those to the SUC instead.
  * @return See @ref zwave_ctl_assign_return_routes.
  */
-int zwave_ctl_delete_return_routes(struct zwave_ctl *ctl, uint8_t node_id, bool suc);
+int zwave_ctl_delete_return_routes(struct zwave_ctl *ctl, uint16_t node_id, bool suc);
 
 /**
  * @brief Look up a node.
@@ -551,7 +610,7 @@ int zwave_ctl_delete_return_routes(struct zwave_ctl *ctl, uint8_t node_id, bool 
  * @retval 0 Found.
  * @retval -ENOENT No such node.
  */
-int zwave_ctl_node(struct zwave_ctl *ctl, uint8_t node_id, struct zwave_ctl_node *node);
+int zwave_ctl_node(struct zwave_ctl *ctl, uint16_t node_id, struct zwave_ctl_node *node);
 
 /**
  * @brief Whether a node has Network Layer Security: the commands to it that it covers go through
@@ -560,7 +619,7 @@ int zwave_ctl_node(struct zwave_ctl *ctl, uint8_t node_id, struct zwave_ctl_node
  * @param ctl The controller.
  * @param node_id The node.
  */
-bool zwave_ctl_nls(const struct zwave_ctl *ctl, uint8_t node_id);
+bool zwave_ctl_nls(const struct zwave_ctl *ctl, uint16_t node_id);
 
 /**
  * @brief Note that a node has Network Layer Security (5046 clause 4.2.7), until it leaves; kept in
@@ -572,7 +631,7 @@ bool zwave_ctl_nls(const struct zwave_ctl *ctl, uint8_t node_id);
  * @retval -ENOENT No such node.
  * @return Another error of settings.
  */
-int zwave_ctl_enable_nls(struct zwave_ctl *ctl, uint8_t node_id);
+int zwave_ctl_enable_nls(struct zwave_ctl *ctl, uint16_t node_id);
 
 /**
  * @brief Take the HomeID and NodeID this controller had in a network, as its primary controller,
@@ -596,9 +655,10 @@ int zwave_ctl_restore_home(struct zwave_ctl *ctl, uint32_t home_id, uint8_t node
  * @param node What the list had.
  * @retval 0 Done, or it is this controller's own NodeID.
  * @retval -EINVAL Not valid.
+ * @retval -ENOMEM No room for another node of Long Range.
  * @return Another error of settings.
  */
-int zwave_ctl_restore_node(struct zwave_ctl *ctl, uint8_t node_id,
+int zwave_ctl_restore_node(struct zwave_ctl *ctl, uint16_t node_id,
 			   const struct zwave_ctl_node *node);
 
 /**
@@ -610,7 +670,7 @@ int zwave_ctl_restore_node(struct zwave_ctl *ctl, uint8_t node_id,
  * @retval 0 Done.
  * @retval -ENOENT No such node.
  */
-int zwave_ctl_restore_neighbours(struct zwave_ctl *ctl, uint8_t node_id,
+int zwave_ctl_restore_neighbours(struct zwave_ctl *ctl, uint16_t node_id,
 				 const uint8_t mask[ZWAVE_NWK_NODE_MASK_SIZE]);
 
 /**
@@ -624,7 +684,7 @@ int zwave_ctl_restore_neighbours(struct zwave_ctl *ctl, uint8_t node_id,
  * @param max Number of @p routes.
  * @return How many were found.
  */
-uint8_t zwave_ctl_routes(struct zwave_ctl *ctl, uint8_t from, uint8_t to,
+uint8_t zwave_ctl_routes(struct zwave_ctl *ctl, uint16_t from, uint16_t to,
 			 struct zwave_nwk_route *routes, uint8_t max);
 
 /**

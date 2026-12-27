@@ -113,7 +113,7 @@ static bool nif_switch;
 /** Value of the last Binary Switch Report, or -1. */
 static int report;
 
-static void ctl_event(struct zwave_ctl *c, enum zwave_ctl_event event, uint8_t node_id)
+static void ctl_event(struct zwave_ctl *c, enum zwave_ctl_event event, uint16_t node_id)
 {
 	ARG_UNUSED(c);
 
@@ -125,7 +125,7 @@ static void ctl_event(struct zwave_ctl *c, enum zwave_ctl_event event, uint8_t n
 	k_sem_give(&event_sem);
 }
 
-static void ctl_node_info(struct zwave_ctl *c, uint8_t node_id, const struct zwave_ctl_nif *nif)
+static void ctl_node_info(struct zwave_ctl *c, uint16_t node_id, const struct zwave_ctl_nif *nif)
 {
 	ARG_UNUSED(c);
 

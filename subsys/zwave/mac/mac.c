@@ -221,10 +221,21 @@ static k_timeout_t backoff(uint8_t pause_ms)
 		      sys_rand32_get() % (MAX_RETRANSMIT_DELAY_MS - MIN_RETRANSMIT_DELAY_MS - 1));
 }
 
+/** What nothing is known of yet. */
+static const struct zwave_mac_tx_info no_ack = {
+	.ack_rssi_dbm = ZWAVE_MAC_DBM_UNKNOWN,
+	.noise_dbm = ZWAVE_MAC_DBM_UNKNOWN,
+	.ack_power_dbm = ZWAVE_MAC_DBM_UNKNOWN,
+	.acked_rssi_dbm = ZWAVE_MAC_DBM_UNKNOWN,
+	.ack_noise_dbm = ZWAVE_MAC_DBM_UNKNOWN,
+};
+
 /** The transmit power @p damping_db below the normal or low one, in dBm. */
-static int8_t damped_power(const struct zwave_mac *mac, bool low_power, uint8_t damping_db)
+static int8_t damped_power(const struct zwave_mac *mac, bool lr, bool low_power, uint8_t damping_db)
 {
-	return (low_power ? CONFIG_ZWAVE_MAC_TX_POWER_LOW_DBM : mac->normal_power_dbm) - damping_db;
+	const int8_t normal = lr ? mac->lr_power_dbm : mac->normal_power_dbm;
+
+	return (low_power ? CONFIG_ZWAVE_MAC_TX_POWER_LOW_DBM : normal) - damping_db;
 }
 
 /** Set the transmit power, if it is another. */
@@ -382,7 +393,7 @@ static int radio_tx(struct zwave_mac *mac, uint8_t channel, enum zwave_radio_rat
 		    const uint8_t *psdu, uint8_t len, bool low_power, uint8_t damping_db,
 		    uint32_t flags)
 {
-	set_power(mac, damped_power(mac, low_power, damping_db));
+	set_power(mac, damped_power(mac, rate == ZWAVE_RADIO_RATE_LR1, low_power, damping_db));
 
 	return zwave_radio_tx(mac->radio, channel, rate, psdu, len, flags);
 }
@@ -462,7 +473,7 @@ static uint8_t ack_damping(const struct zwave_mac_frame *rx)
 static void send_ack(struct zwave_mac *mac, const struct zwave_mac_frame *rx)
 {
 	const bool lr = rx->rate == ZWAVE_RADIO_RATE_LR1;
-	const int8_t lr_dbm = lr_power(mac, rx->src, mac->normal_power_dbm);
+	const int8_t lr_dbm = lr_power(mac, rx->src, mac->lr_power_dbm);
 	const struct zwave_mac_frame ack = {
 		.ch3 = rx->ch3,
 		.home_id = mac->home_id,
@@ -560,8 +571,14 @@ static void radio_rx(const struct device *dev, const struct zwave_radio_rx_frame
 
 	if (f.header_type == ZWAVE_MAC_HDR_ACK && ack_matches(mac, &f) &&
 	    atomic_cas(&mac->ack_wanted, true, false)) {
-		mac->ack_channel = f.channel;
-		mac->ack_rssi_dbm = f.rssi_dbm;
+		mac->ack_info = no_ack;
+		mac->ack_info.ack_channel = f.channel;
+		mac->ack_info.ack_rssi_dbm = f.rssi_dbm;
+		if (lr) {
+			mac->ack_info.ack_power_dbm = f.tx_power_dbm;
+			mac->ack_info.acked_rssi_dbm = f.acked_rssi_dbm;
+			mac->ack_info.ack_noise_dbm = f.noise_dbm;
+		}
 		stay_awake(mac);
 		k_sem_give(&mac->ack_sem);
 	}
@@ -762,6 +779,7 @@ int zwave_mac_init(struct zwave_mac *mac, const struct device *radio, zwave_mac_
 		/* Unknown until the first transmission sets it. */
 		.tx_power_dbm = INT8_MIN,
 		.normal_power_dbm = CONFIG_ZWAVE_MAC_TX_POWER_NORMAL_DBM,
+		.lr_power_dbm = CONFIG_ZWAVE_MAC_TX_POWER_NORMAL_DBM,
 		.lr_loss_db = LR_LOSS_UNKNOWN,
 		.lr_peer_seq = -1,
 	};
@@ -797,6 +815,11 @@ int zwave_mac_set_region(struct zwave_mac *mac, enum zwave_radio_region region)
 void zwave_mac_set_tx_power(struct zwave_mac *mac, int8_t dbm)
 {
 	mac->normal_power_dbm = dbm;
+}
+
+void zwave_mac_set_lr_tx_power(struct zwave_mac *mac, int8_t dbm)
+{
+	mac->lr_power_dbm = dbm;
 }
 
 /** Turn the radio off after a frame if @ref zwave_mac_receive asked for it; @c tx_lock held. */
@@ -1034,7 +1057,7 @@ static int tx_fragmented_beam(struct zwave_mac *mac, const struct zwave_mac_tx *
 		}
 		ret = -EBUSY;
 	}
-	set_power(mac, damped_power(mac, tx->low_power, tx->damping_db));
+	set_power(mac, damped_power(mac, lr, tx->low_power, tx->damping_db));
 	mac->ack_src = tx->dst;
 	mac->ack_home_id[0] = home_id;
 	mac->ack_home_id[1] = home_id;
@@ -1079,7 +1102,7 @@ static bool lr_tx_valid(const struct zwave_mac_tx *tx)
 int zwave_mac_send(struct zwave_mac *mac, const struct zwave_mac_tx *tx)
 {
 	const bool lr = tx->rate == ZWAVE_RADIO_RATE_LR1;
-	const int8_t max_dbm = damped_power(mac, tx->low_power, tx->damping_db);
+	const int8_t max_dbm = damped_power(mac, lr, tx->low_power, tx->damping_db);
 	struct zwave_mac_frame f = {
 		.ch3 = zwave_mac_ch3(mac),
 		.home_id = tx->home_id != 0 || tx->no_home ? tx->home_id : mac->home_id,
@@ -1098,6 +1121,7 @@ int zwave_mac_send(struct zwave_mac *mac, const struct zwave_mac_tx *tx)
 		.mcast_mask = tx->mcast_mask,
 		.payload = tx->payload,
 		.payload_len = tx->payload_len,
+		.noise_dbm = ZWAVE_MAC_DBM_UNKNOWN,
 	};
 	const struct zwave_radio_beam beam = {
 		.node_id = tx->dst,
@@ -1133,7 +1157,7 @@ int zwave_mac_send(struct zwave_mac *mac, const struct zwave_mac_tx *tx)
 	}
 
 	k_mutex_lock(&mac->tx_lock, K_FOREVER);
-	mac->ack_rssi_dbm = ZWAVE_MAC_DBM_UNKNOWN;
+	mac->ack_info = no_ack;
 	ret = mac->started ? wake(mac) : -ENETDOWN;
 	if (ret != 0) {
 		goto out;
@@ -1191,8 +1215,14 @@ int zwave_mac_send(struct zwave_mac *mac, const struct zwave_mac_tx *tx)
 	stay_awake(mac);
 out:
 	if (tx->info != NULL) {
-		tx->info->ack_channel = mac->ack_channel;
-		tx->info->ack_rssi_dbm = ret == 0 ? mac->ack_rssi_dbm : ZWAVE_MAC_DBM_UNKNOWN;
+		const struct zwave_mac_tx_info *ack = ret == 0 ? &mac->ack_info : &no_ack;
+
+		tx->info->ack_channel = mac->ack_info.ack_channel;
+		tx->info->ack_rssi_dbm = ack->ack_rssi_dbm;
+		tx->info->ack_power_dbm = ack->ack_power_dbm;
+		tx->info->acked_rssi_dbm = ack->acked_rssi_dbm;
+		tx->info->ack_noise_dbm = ack->ack_noise_dbm;
+		tx->info->noise_dbm = lr ? f.noise_dbm : ZWAVE_MAC_DBM_UNKNOWN;
 	}
 	(void)rest(mac);
 	k_mutex_unlock(&mac->tx_lock);

@@ -136,6 +136,14 @@ struct zwave_mac_tx_info {
 	uint8_t ack_channel;
 	/** Signal strength of the ACK, in dBm, or @ref ZWAVE_MAC_DBM_UNKNOWN if none came. */
 	int8_t ack_rssi_dbm;
+	/** Long Range: noise on the channel, or @ref ZWAVE_MAC_DBM_UNKNOWN, as the next ones. */
+	int8_t noise_dbm;
+	/** Long Range: power the ACK was sent with... */
+	int8_t ack_power_dbm;
+	/** ...signal strength the other end received the frame with... */
+	int8_t acked_rssi_dbm;
+	/** ...and the noise there. */
+	int8_t ack_noise_dbm;
 };
 
 /** A transmit request (MD-DATA.request). */
@@ -247,6 +255,7 @@ struct zwave_mac {
 	bool started;
 	int8_t tx_power_dbm;
 	int8_t normal_power_dbm;
+	int8_t lr_power_dbm;
 	bool rx_off;
 	struct k_mutex tx_lock;
 	struct k_sem ack_sem;
@@ -256,8 +265,7 @@ struct zwave_mac {
 	uint16_t ack_dst;
 	uint8_t ack_seq;
 	uint32_t ack_home_id[2];
-	uint8_t ack_channel;
-	int8_t ack_rssi_dbm;
+	struct zwave_mac_tx_info ack_info;
 	uint16_t fl_interval_ms;
 	bool sleep_allowed;
 	bool asleep;
@@ -306,6 +314,15 @@ int zwave_mac_set_region(struct zwave_mac *mac, enum zwave_radio_region region);
  * @param dbm The power, in dBm.
  */
 void zwave_mac_set_tx_power(struct zwave_mac *mac, int8_t dbm);
+
+/**
+ * @brief Set another highest transmit power in Long Range than
+ *	  CONFIG_ZWAVE_MAC_TX_POWER_NORMAL_DBM; nodes that are near get less.
+ *
+ * @param mac The MAC.
+ * @param dbm The power, in dBm.
+ */
+void zwave_mac_set_lr_tx_power(struct zwave_mac *mac, int8_t dbm);
 
 /**
  * @brief Turn the receiver of an always listening node off when it does not send, or on again

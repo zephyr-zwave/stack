@@ -110,8 +110,18 @@ config ZWAVE_NWK_LR
 	  An end node can also join a Z-Wave Long Range network (5006 chapter
 	  6). It asks for SmartStart inclusion on the classic channels and on
 	  those of Long Range in turn, and stays with the network that takes
-	  it. A controller runs a classic network only. The European limits
+	  it. A controller on a frequency plan with a Long Range channel
+	  runs such a network next to the classic one. The European limits
 	  on transmitting (EN 300 220) are not enforced.
+
+config ZWAVE_NWK_LR_NODES
+	int "Long Range nodes of a controller" if ZWAVE_NWK_CONTROLLER && ZWAVE_NWK_LR
+	default 128 if ZWAVE_NWK_CONTROLLER && ZWAVE_NWK_LR
+	default 1
+	range 1 3745
+	help
+	  How many nodes its Long Range network can have; 8 bytes of RAM
+	  each.
 
 config ZWAVE_NWK_SHELL
 	bool "Z-Wave network layer shell"

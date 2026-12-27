@@ -110,7 +110,7 @@ static void wait_step(enum step step)
 	k_sleep(K_TIMEOUT_ABS_MS(step * STEP_S * MSEC_PER_SEC));
 }
 
-static void ctl_event(struct zwave_ctl *c, enum zwave_ctl_event event, uint8_t node_id)
+static void ctl_event(struct zwave_ctl *c, enum zwave_ctl_event event, uint16_t node_id)
 {
 	const struct event e = {event, node_id};
 
@@ -121,7 +121,7 @@ static void ctl_event(struct zwave_ctl *c, enum zwave_ctl_event event, uint8_t n
 	}
 }
 
-static void ctl_registered(struct zwave_ctl *c, uint8_t node_id, const struct zwave_ctl_nif *nif)
+static void ctl_registered(struct zwave_ctl *c, uint16_t node_id, const struct zwave_ctl_nif *nif)
 {
 	ARG_UNUSED(c);
 

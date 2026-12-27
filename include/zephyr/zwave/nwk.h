@@ -94,7 +94,7 @@ enum zwave_nwk_event {
 /** An application frame received (NLDE data indication). */
 struct zwave_nwk_rx {
 	/** Source NodeID. */
-	uint8_t src;
+	uint16_t src;
 	/** Whether it was broadcast or multicast rather than singlecast. */
 	bool group;
 	/** Whether it was multicast. */
@@ -155,7 +155,7 @@ struct zwave_nwk_cb {
 	 * that it covers to a node with @ref zwave_ctl_nls. It must not wait for something that
 	 * comes in this thread or through zwave_nwk_send(). Optional.
 	 */
-	int (*secure_send)(struct zwave_nwk *nwk, uint8_t dst, const uint8_t *data, uint8_t len);
+	int (*secure_send)(struct zwave_nwk *nwk, uint16_t dst, const uint8_t *data, uint8_t len);
 };
 
 /** A controller assigned this return route; it may be direct range. */
@@ -190,7 +190,7 @@ struct zwave_nwk_route {
  * @param route Filled in; 0 hops for direct range.
  * @return Whether there is one.
  */
-bool zwave_nwk_last_route(struct zwave_nwk *nwk, uint8_t dst, struct zwave_nwk_route *route);
+bool zwave_nwk_last_route(struct zwave_nwk *nwk, uint16_t dst, struct zwave_nwk_route *route);
 
 /** How a frame was sent, last. */
 enum zwave_nwk_scheme {
@@ -228,8 +228,11 @@ struct zwave_nwk_tx_report {
 
 /** A frame to send with @ref zwave_nwk_send_tx. */
 struct zwave_nwk_tx {
-	/** Destination NodeID, or @ref ZWAVE_NODE_ID_BROADCAST. Ignored for multicast. */
-	uint8_t dst;
+	/**
+	 * Destination NodeID, @ref ZWAVE_NODE_ID_BROADCAST or, on a controller with Long Range,
+	 * @ref ZWAVE_NODE_ID_LR_BROADCAST. Ignored for multicast.
+	 */
+	uint16_t dst;
 	/** Multicast: the destinations, @ref ZWAVE_NWK_NODE_MASK_SIZE bytes; otherwise NULL. */
 	const uint8_t *mcast_mask;
 	/** The DLPDU. */
@@ -424,7 +427,7 @@ void zwave_nwk_smart_start_stop(struct zwave_nwk *nwk);
  * @retval -ENOTCONN The node is in no network.
  * @retval -EINVAL Bad destination or length.
  */
-int zwave_nwk_send(struct zwave_nwk *nwk, uint8_t dst, const uint8_t *data, uint8_t len);
+int zwave_nwk_send(struct zwave_nwk *nwk, uint16_t dst, const uint8_t *data, uint8_t len);
 
 /**
  * @brief Send an application frame, with a choice of how; @ref zwave_nwk_send uses all there is.
@@ -444,7 +447,7 @@ int zwave_nwk_send_tx(struct zwave_nwk *nwk, const struct zwave_nwk_tx *tx);
  * @param dst Destination NodeID, or @ref ZWAVE_NODE_ID_BROADCAST.
  * @return The result of @ref zwave_mac_send.
  */
-int zwave_nwk_send_node_info(struct zwave_nwk *nwk, uint8_t dst);
+int zwave_nwk_send_node_info(struct zwave_nwk *nwk, uint16_t dst);
 
 /**
  * @brief Keep the last working routes as they are, or let them change with each frame again.
@@ -473,7 +476,7 @@ void zwave_nwk_set_max_calculated(struct zwave_nwk *nwk, uint8_t max);
  * @retval -EINVAL Not the NodeID of a single node.
  * @retval other The result of @ref zwave_mac_send.
  */
-int zwave_nwk_send_test(struct zwave_nwk *nwk, uint8_t dst, uint8_t damping_db, bool slow);
+int zwave_nwk_send_test(struct zwave_nwk *nwk, uint16_t dst, uint8_t damping_db, bool slow);
 
 /**
  * @brief HomeID of the node.
@@ -519,6 +522,15 @@ void zwave_nwk_get_routes(struct zwave_nwk *nwk, struct zwave_nwk_routes *routes
 void zwave_nwk_set_routes(struct zwave_nwk *nwk, const struct zwave_nwk_routes *routes);
 
 /**
+ * @brief Change the frequency plan, also of a network layer that is started.
+ *
+ * @param nwk The network layer.
+ * @param region The plan.
+ * @return 0, or an error of the MAC, which then goes on with the old plan.
+ */
+int zwave_nwk_change_region(struct zwave_nwk *nwk, enum zwave_radio_region region);
+
+/**
  * @brief Keep an FL node awake, e.g. while it waits for a slow peer. It sleeps by itself
  *	  otherwise, except in learn mode and in no network. Does nothing on an AL node.
  *
@@ -547,7 +559,7 @@ void zwave_nwk_set_nls(struct zwave_nwk *nwk, bool on);
  * @param data The command.
  * @param len Its length.
  */
-void zwave_nwk_secure_rx(struct zwave_nwk *nwk, uint8_t src, const uint8_t *data, uint8_t len);
+void zwave_nwk_secure_rx(struct zwave_nwk *nwk, uint16_t src, const uint8_t *data, uint8_t len);
 
 /**
  * @brief The same from any thread: the network layer's handles it later.
@@ -560,7 +572,8 @@ void zwave_nwk_secure_rx(struct zwave_nwk *nwk, uint8_t src, const uint8_t *data
  * @retval -EINVAL Bad NodeID or length.
  * @retval -ENOMEM The queue is full.
  */
-int zwave_nwk_secure_rx_queue(struct zwave_nwk *nwk, uint8_t src, const uint8_t *data, uint8_t len);
+int zwave_nwk_secure_rx_queue(struct zwave_nwk *nwk, uint16_t src, const uint8_t *data,
+			      uint8_t len);
 
 /**
  * @brief In learn mode, ask through the repeaters now rather than after the time direct range is

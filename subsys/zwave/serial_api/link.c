@@ -44,8 +44,8 @@ LOG_MODULE_REGISTER(zwave_serial_api, CONFIG_ZWAVE_SERIAL_API_LOG_LEVEL);
 /** Time before retransmission n, from 0 (5023 clause 3.4.2). */
 #define RETRY_BACKOFF(n) K_MSEC(100 + (n) * 1000)
 
-/** Bytes from the interrupt: two of the longest commands. */
-#define RX_RING_SIZE  128
+/** Bytes from the host that wait for the thread: a whole frame, which it may send at once. */
+#define RX_RING_SIZE  (SAPI_MAX_PAYLOAD + 5)
 /** Bytes to take from the UART at once. */
 #define RX_CHUNK_SIZE 16
 

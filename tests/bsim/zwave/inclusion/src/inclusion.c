@@ -140,7 +140,7 @@ static K_SEM_DEFINE(included_sem, 0, 1);
 /** Given at every answer. */
 static K_SEM_DEFINE(answer_sem, 0, 1);
 
-static void ctl_event(struct zwave_ctl *c, enum zwave_ctl_event event, uint8_t node_id)
+static void ctl_event(struct zwave_ctl *c, enum zwave_ctl_event event, uint16_t node_id)
 {
 	ARG_UNUSED(c);
 
@@ -153,15 +153,16 @@ static void ctl_event(struct zwave_ctl *c, enum zwave_ctl_event event, uint8_t n
 
 /** Add the node as soon as it is there: what an application with its DSK does. */
 static void ctl_smart_start(struct zwave_ctl *c, uint32_t nwi_home_id,
-			    const struct zwave_ctl_nif *nif)
+			    const struct zwave_ctl_nif *nif, bool lr)
 {
 	zassert_equal(nwi_home_id, NWI_HOME_ID);
+	zassert_false(lr);
 	if (nif == NULL) {
 		k_sem_give(&included_sem);
 		return;
 	}
 	zassert_equal(nif->node.generic, GENERIC_SWITCH_BINARY);
-	zassert_ok(zwave_ctl_smart_start_add(c, nwi_home_id, AUTH_DSK_BYTES));
+	zassert_ok(zwave_ctl_smart_start_add(c, nwi_home_id, AUTH_DSK_BYTES, false));
 	k_sem_give(&prime_sem);
 }
 
@@ -237,7 +238,7 @@ ZTEST(zwave_inclusion, test_over_repeater)
 	zassert_ok(zwave_ctl_smart_start(&ctl, false));
 
 	/* A node that does not come: the wait ends by itself. */
-	zassert_ok(zwave_ctl_smart_start_add(&ctl, NWI_HOME_ID, AUTH_HOME_ID));
+	zassert_ok(zwave_ctl_smart_start_add(&ctl, NWI_HOME_ID, AUTH_HOME_ID, false));
 	expect(ZWAVE_CTL_EVT_NODE_FAILED, ZWAVE_NODE_ID_UNINIT);
 	zassert_ok(zwave_ctl_update_neighbours(&ctl, REPEATER, false), "still waiting");
 	expect(ZWAVE_CTL_EVT_NEIGHBOURS_UPDATED, REPEATER);

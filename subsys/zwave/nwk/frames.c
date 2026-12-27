@@ -270,6 +270,25 @@ int zwave_nwk_nif_decode(const uint8_t *p, uint8_t len, struct zwave_ctl_nif *ni
 	return 0;
 }
 
+int zwave_nwk_lr_nif_decode(const uint8_t *p, uint8_t len, struct zwave_ctl_nif *nif)
+{
+	const uint8_t classes_at = DL_PARAM + NIF_HDR_LEN + 1;
+
+	memset(nif, 0, sizeof(*nif));
+	/* The list has its length before it. */
+	if (len < classes_at || p[classes_at - 1] > len - classes_at) {
+		return -EBADMSG;
+	}
+	memcpy(nif->node.capability, &p[DL_PARAM], NIF_CAPABILITY_LEN);
+	nif->node.basic = ZWAVE_NWK_BASIC_END_NODE;
+	nif->node.generic = p[DL_PARAM + NIF_CAPABILITY_LEN];
+	nif->node.specific = p[DL_PARAM + NIF_CAPABILITY_LEN + 1];
+	nif->cmd_classes = &p[classes_at];
+	nif->cmd_classes_len = p[classes_at - 1];
+
+	return 0;
+}
+
 bool zwave_ctl_node_listening(const struct zwave_ctl_node *node)
 {
 	return (node->capability[0] & NIF0_LISTENING) != 0;

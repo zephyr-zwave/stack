@@ -377,6 +377,14 @@ int zwave_nwk_lr_nif_encode(const struct zwave_nwk_node_info *info, enum zwave_l
  */
 int zwave_nwk_nif_decode(const uint8_t *p, uint8_t len, struct zwave_ctl_nif *nif);
 
+/** The same for what @ref zwave_nwk_lr_nif_encode encodes. */
+int zwave_nwk_lr_nif_decode(const uint8_t *p, uint8_t len, struct zwave_ctl_nif *nif);
+
+/** Offset of the HomeID in Assign IDs and Exclude Request Confirmation of Long Range. */
+#define LR_IDS_HOME (DL_PARAM + sizeof(uint16_t))
+/** Length of those (5006 clauses 6.3.1.4 and 6.3.1.9). */
+#define LR_IDS_LEN  (LR_IDS_HOME + sizeof(uint32_t))
+
 /** A random HomeID (aNwkRandomHomeID, 5006 Table 4.74). */
 uint32_t zwave_nwk_random_home_id(void);
 
@@ -395,7 +403,7 @@ uint32_t zwave_nwk_random_home_id(void);
  * @return The result of @ref zwave_mac_send.
  */
 int zwave_nwk_send_direct(struct zwave_nwk *nwk, uint32_t home_id, uint32_t ack_home_id,
-			  uint8_t dst, const uint8_t *data, uint8_t len, bool ack,
+			  uint16_t dst, const uint8_t *data, uint8_t len, bool ack,
 			  enum zwave_radio_rate rate, uint16_t wake_up_ms);
 
 /**
@@ -450,7 +458,18 @@ void zwave_nwk_leave(struct zwave_nwk *nwk);
 void zwave_nwk_learn_end(struct zwave_nwk *nwk, int event);
 
 /** Answer a network command: S2 encrypted if it came so (5046 clause 4.2.7), else in the clear. */
-int zwave_nwk_reply(struct zwave_nwk *nwk, uint8_t dst, const uint8_t *data, uint8_t len);
+int zwave_nwk_reply(struct zwave_nwk *nwk, uint16_t dst, const uint8_t *data, uint8_t len);
+
+/**
+ * @brief Handle a command of Long Range for a controller.
+ *
+ * @param ctl The controller.
+ * @param f The MPDU it came in; for the sender and the addressing.
+ * @param p The command, from its Command Class.
+ * @param len Its length.
+ */
+void zwave_ctl_lr_rx(struct zwave_ctl *ctl, const struct zwave_mac_frame *f, const uint8_t *p,
+		     uint8_t len);
 
 /** Whether the node can ask for a Long Range network too. */
 bool zwave_nwk_lr_able(const struct zwave_nwk *nwk);
