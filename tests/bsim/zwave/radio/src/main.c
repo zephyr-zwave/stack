@@ -11,6 +11,7 @@
 #include <zephyr/drivers/zwave_radio.h>
 #include <zephyr/kernel.h>
 #include <zephyr/ztest.h>
+#include <zephyr/zwave/mac.h>
 
 /** The transmitter. */
 static const struct device *const a = DEVICE_DT_GET(DT_NODELABEL(radio_a));
@@ -81,6 +82,8 @@ static struct {
 	uint8_t channel;
 	/** Its data rate. */
 	enum zwave_radio_rate rate;
+	/** Its signal strength. */
+	int8_t rssi_dbm;
 } last;
 
 /** Record a received frame and wake the test. */
@@ -94,6 +97,7 @@ static void rx_cb(const struct device *dev, const struct zwave_radio_rx_frame *f
 	last.len = frame->len;
 	last.channel = frame->channel;
 	last.rate = frame->rate;
+	last.rssi_dbm = frame->rssi_dbm;
 	k_sem_give(&rx_sem);
 }
 
@@ -406,6 +410,66 @@ ZTEST(zwave_radio, test_airtime)
 			      AIRTIME_MS / 2 / SEC_PER_HOUR * AIRTIME_WAIT_MS / MSEC_PER_SEC +
 				      2 * LONG_FRAME_MS),
 		     "%lld ms", ms);
+}
+
+/** The signal strength B measures of a frame A sends at 20 dBm on a plan. */
+static int8_t rssi_on(enum zwave_radio_region region)
+{
+	static const uint8_t psdu[8];
+
+	zassert_ok(zwave_radio_set_region(a, region));
+	zassert_ok(zwave_radio_set_region(b, region));
+	zassert_ok(zwave_radio_start(a, rx_cb, NULL));
+	zassert_ok(zwave_radio_start(b, rx_cb, NULL));
+	zassert_ok(zwave_radio_tx(a, 1, ZWAVE_RADIO_RATE_R2, psdu, sizeof(psdu), 0));
+	zassert_ok(k_sem_take(&rx_sem, RX_WAIT));
+	zassert_ok(zwave_radio_stop(a));
+	zassert_ok(zwave_radio_stop(b));
+
+	return last.rssi_dbm;
+}
+
+/** Europe: at most 14 dBm, whatever is asked for (EN 300 220-2 Table 4). */
+ZTEST(zwave_radio, test_eu_power)
+{
+	int8_t us;
+
+	zassert_ok(zwave_radio_set_tx_power(a, 20));
+	us = rssi_on(ZWAVE_RADIO_REGION_US);
+	zassert_within(us - rssi_on(ZWAVE_RADIO_REGION_EU), 20 - 14, 1);
+	/* What was asked for comes back with the plan. */
+	zassert_within(rssi_on(ZWAVE_RADIO_REGION_US), us, 1);
+	zassert_ok(zwave_radio_set_tx_power(a, CONFIG_ZWAVE_RADIO_SILABS_EFR32_TX_POWER_DBM));
+}
+
+/**
+ * Europe: the duty cycle of each band, 0.1 % on 864 MHz and 1 % on the other channels, with the
+ * ACKs, which go without a CCA.
+ */
+ZTEST(zwave_radio, test_eu_duty_cycle)
+{
+	static const uint8_t psdu[MAX_PSDU_LR1];
+	/* Half of 3.6 s can be used at once. */
+	const int64_t at_once_ms = 1800;
+	const struct zwave_radio_beam beam = {.node_id = LR_NODE};
+	int64_t start, ms = 0;
+	int ret;
+
+	zassert_ok(zwave_radio_set_region(a, ZWAVE_RADIO_REGION_EU_LR_A));
+	zassert_ok(zwave_radio_start(a, rx_cb, NULL));
+	zassert_ok(zwave_radio_tx_beam(a, LR_CH, &beam, ZWAVE_MAC_FL_1000MS + 100));
+	zassert_equal(zwave_radio_tx_beam(a, LR_CH, &beam, ZWAVE_MAC_FL_1000MS + 100), -EBUSY,
+		      "a second beam");
+	/* What the first one left goes on frames. */
+	start = k_uptime_get();
+	while ((ret = zwave_radio_tx(a, LR_CH, ZWAVE_RADIO_RATE_LR1, psdu, sizeof(psdu), 0)) == 0) {
+		zassert_true(k_uptime_get() - start < at_once_ms, "no limit");
+	}
+	zassert_equal(ret, -EBUSY);
+	ms = k_uptime_get() - start;
+	zassert_true(IN_RANGE(ms, 100, at_once_ms - ZWAVE_MAC_FL_1000MS), "%lld ms", ms);
+	zassert_ok(zwave_radio_tx(a, EU_CH_R1_R2, ZWAVE_RADIO_RATE_R2, psdu, 8, 0),
+		   "another band is free");
 }
 
 /** Long Range: the channels of 5009 Table 5.1 and 5005 clause 4, and the length of a frame. */

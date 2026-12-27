@@ -78,14 +78,38 @@ const struct zwave_radio_channel *zwave_radio_region_channel(enum zwave_radio_re
 
 const struct zwave_radio_access *zwave_radio_region_access(enum zwave_radio_region region)
 {
-	static const struct zwave_radio_access none = {.listen_us = CCA_US};
-	/* 360 s on a channel and 720 s in all: 240 s on each of three, less a last beam fragment.
-	 */
-	static const struct zwave_radio_access jp = {
-		.listen_us = CCA_US, .pause_ms = 2, .airtime_s = 238};
-	static const struct zwave_radio_access kr = {.listen_us = 5000, .pause_ms = 50};
+	static const struct zwave_radio_access none = {.listen_us = CCA_US, .max_dbm = INT8_MAX};
+/* 25 mW e.r.p. in bands K, L, M and Q; the antenna is taken to be no better than a dipole. */
+#define EU(...)                                                                                    \
+	{                                                                                          \
+		.listen_us = CCA_US, .max_dbm = 14, .answers_count = true,                         \
+		.airtime_ms = {__VA_ARGS__}                                                        \
+	}
+/* In ms in any hour: 1 % on 866, 868.4 and 869.85 MHz, and 0.1 % on 864 MHz. */
+#define DC_1  36000
+#define DC_01 3600
+	static const struct zwave_radio_access eu = EU(DC_1, DC_1);
+	static const struct zwave_radio_access eu_lr_a = EU(DC_1, DC_1, DC_01);
+	static const struct zwave_radio_access eu_lr_b = EU(DC_1, DC_1, DC_1);
+	static const struct zwave_radio_access eu_lr = EU(DC_01, DC_1);
+/* 360 s on a channel and 720 s in all: 240 s on each of three, less a last beam fragment. */
+#define JP_MS 238000
+	static const struct zwave_radio_access jp = {.listen_us = CCA_US,
+						     .pause_ms = 2,
+						     .max_dbm = INT8_MAX,
+						     .airtime_ms = {JP_MS, JP_MS, JP_MS}};
+	static const struct zwave_radio_access kr = {
+		.listen_us = 5000, .pause_ms = 50, .max_dbm = INT8_MAX};
 
 	switch (region) {
+	case ZWAVE_RADIO_REGION_EU:
+		return &eu;
+	case ZWAVE_RADIO_REGION_EU_LR_A:
+		return &eu_lr_a;
+	case ZWAVE_RADIO_REGION_EU_LR_B:
+		return &eu_lr_b;
+	case ZWAVE_RADIO_REGION_EU_LR:
+		return &eu_lr;
 	case ZWAVE_RADIO_REGION_JP:
 		return &jp;
 	case ZWAVE_RADIO_REGION_KR:

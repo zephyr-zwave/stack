@@ -132,20 +132,25 @@ struct zwave_radio_channel {
 };
 
 /**
- * Rules of a country on when to transmit. JP: ARIB STD-T108 part 2, clause 3.4, for two unit
- * channels. KR: technical standards of the radio equipment that needs no report, article 8,
- * paragraph 4, item 6.
+ * Rules of a country on when and how strongly to transmit. EU: ETSI EN 300 220-2 V3.3.1 Table 4,
+ * by the duty cycle of each band, not by polite spectrum access. JP: ARIB STD-T108 part 2, clause
+ * 3.4, for two unit channels. KR: technical standards of the radio equipment that needs no report,
+ * article 8, paragraph 4, item 6.
  */
 struct zwave_radio_access {
 	/** How long a CCA listens, in µs. */
 	uint16_t listen_us;
 	/**
-	 * Silence after each transmission, in ms; 0 if there are no rules. If there are, only the
-	 * answer to a frame just received goes without a CCA.
+	 * Silence after each transmission, in ms; 0 for none. If there is one, only the answer to a
+	 * frame just received goes without a CCA.
 	 */
 	uint8_t pause_ms;
-	/** Longest time on the air in any hour, in s, on each channel; 0 if not limited. */
-	uint16_t airtime_s;
+	/** Highest transmit power, in dBm. */
+	int8_t max_dbm;
+	/** Whether answers, like ACKs, use up and need time on the air as other frames do. */
+	bool answers_count;
+	/** Longest time on the air in any hour on each channel, in ms; 0 if not limited. */
+	uint32_t airtime_ms[ZWAVE_RADIO_MAX_CHANNELS];
 };
 
 /** A received frame (PD-DATA.indication with the PLME-SOF.indication parameters). */
@@ -261,7 +266,8 @@ static inline int zwave_radio_set_region(const struct device *dev, enum zwave_ra
  * @brief Set the transmit power (phyTransmitPower, G.9959 Table 7-28).
  *
  * @param dev The radio.
- * @param dbm Power in dBm; the radio uses the nearest level it supports at or below it.
+ * @param dbm Power in dBm; the radio uses the nearest level it supports at or below it, and no
+ *	      more than the frequency plan allows (@ref zwave_radio_access).
  * @retval 0 Done.
  * @retval -EIO The radio refused it.
  */
