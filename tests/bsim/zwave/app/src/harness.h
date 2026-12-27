@@ -41,12 +41,12 @@ static const struct device *const radio_a = DEVICE_DT_GET(DT_NODELABEL(radio_a))
 static const struct device *const radio_b = DEVICE_DT_GET(DT_NODELABEL(radio_b));
 static const struct device *const radio_c = DEVICE_DT_GET(DT_NODELABEL(radio_c));
 
-static struct peer ctl, other;
+extern struct peer ctl, other;
 
 /** NodeID of the node under test. */
-static uint16_t dut = DUT;
+extern uint16_t dut;
 /** Whether the network is one of Long Range. */
-static bool on_lr;
+extern bool on_lr;
 
 /**
  * @brief Send a command from a scripted node to the node under test and let it answer.
@@ -156,7 +156,7 @@ static inline void harness_stop(void)
 }
 
 /** The controller's side of Security 2, scripted on the bare MAC. */
-static struct {
+struct harness_cs {
 	/** Keys by enum zwave_sec. */
 	struct s2_keys keys[ZWAVE_SEC_TEMP + 1];
 	/** The SPAN shared with the node under test. */
@@ -170,7 +170,8 @@ static struct {
 	uint8_t last[ZWAVE_RADIO_MAX_FRAME_SIZE];
 	/** Its length. */
 	uint8_t last_len;
-} cs;
+};
+extern struct harness_cs cs;
 
 /** The network key the controller grants. */
 static const uint8_t net_key[S2_KEY_LEN] = {0x10, 0x21, 0x32, 0x43, 0x54, 0x65, 0x76, 0x87,
@@ -369,7 +370,7 @@ static inline void s2_net_key(uint8_t sec, uint8_t key[S2_KEY_LEN])
 }
 
 /** Keys the node requests in its KEX Report. */
-static uint8_t requested = 0x03;
+extern uint8_t requested;
 
 /** Ask for the KEX Report and grant @p granted, up to the node's public key @p pub_b. */
 static inline void s2_grant(uint8_t granted, uint8_t pub_b[S2_X25519_LEN])

@@ -6,4 +6,4 @@ find_package(Zephyr REQUIRED HINTS $ENV{ZEPHYR_BASE})
 project(zwave_mac)
 
 zwave_bridge_sources()
-target_sources(app PRIVATE src/main.c src/mpdu.c src/mac.c src/lr.c)
+target_sources(app PRIVATE src/main.c src/mpdu.c src/mac.c src/mac_common.c src/mac_cca.c src/mac_beam.c src/lr.c src/lr_common.c src/lr_beam.c src/lr_mpdu.c)

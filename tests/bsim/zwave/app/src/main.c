@@ -11,6 +11,10 @@
 #include "zwave_bridge.h"
 
 struct bst_test_list *test_app_install(struct bst_test_list *tests);
+struct bst_test_list *test_app_inclusion_install(struct bst_test_list *tests);
+struct bst_test_list *test_app_s2_install(struct bst_test_list *tests);
+struct bst_test_list *test_app_transport_service_install(struct bst_test_list *tests);
+struct bst_test_list *test_app_firmware_install(struct bst_test_list *tests);
 struct bst_test_list *test_door_lock_install(struct bst_test_list *tests);
 struct bst_test_list *test_lr_install(struct bst_test_list *tests);
 struct bst_test_list *test_s0_install(struct bst_test_list *tests);
@@ -26,6 +30,10 @@ bst_test_install_t test_installers[] = {
 	test_sensor_install,
 #else
 	test_app_install,
+	test_app_inclusion_install,
+	test_app_s2_install,
+	test_app_transport_service_install,
+	test_app_firmware_install,
 	test_lr_install,
 	test_s2_crypto_install,
 #endif
