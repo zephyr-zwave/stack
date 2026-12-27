@@ -139,5 +139,10 @@ void test_main(void)
 		bridge_run();
 	}
 	ztest_run_all(NULL, false, 1, 1);
+	/*
+	 * The PHY grants this only once every device is in the simulation: a test that takes no
+	 * time would else end it while the others still join, and they die of a broken pipe.
+	 */
+	k_sleep(K_MSEC(1));
 	ztest_verify_all_test_suites_ran();
 }
