@@ -66,6 +66,10 @@ static void learn_work_fn(struct k_work *work)
 	int ret = zwave_app_learn_mode(true);
 
 	printk("learn mode: %d\n", ret);
+	/* A sleeping node is also woken by hand (5046 clause 7.2.6.6). */
+	if (IS_ENABLED(CONFIG_ZWAVE_APP_WAKE_UP)) {
+		zwave_app_wake_up();
+	}
 }
 
 static K_WORK_DEFINE(learn_work, learn_work_fn);
