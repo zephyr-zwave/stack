@@ -118,6 +118,19 @@ struct efr32_frame {
 	sl_rail_time_t end;
 };
 
+/** Frequencies with a duty cycle: the four of Europe and the three of Japan. */
+#define DUTY_BANDS 7
+
+/** Time on the air on one frequency. */
+struct efr32_band {
+	/** The frequency, in Hz, or 0 if the entry is free. */
+	uint32_t freq_hz;
+	/** What may be used of it in any hour, in ms. */
+	uint32_t limit_ms;
+	/** Time used that has not come back, in µs. */
+	int32_t used_us;
+};
+
 /** Driver state; there is one radio. */
 struct efr32_data {
 	/** The device, for callbacks. */
@@ -146,16 +159,15 @@ struct efr32_data {
 	sl_rail_time_t rx_end;
 	/** End of the pause after the last transmission (@ref zwave_radio_access). */
 	k_timepoint_t pause_end;
-	/** Time on the air used on each channel that has not come back, in µs, as of @ref
-	 * airtime_at. */
-	int32_t used_us[ZWAVE_RADIO_MAX_CHANNELS];
+	/** Duty cycle of each frequency sent on: a band is the same one in every plan. */
+	struct efr32_band bands[DUTY_BANDS];
 	/** Time spent transmitting on each channel, in µs. */
 	uint64_t tx_us[ZWAVE_RADIO_MAX_CHANNELS];
 	/** Transmit power asked for, in dBm. */
 	int8_t tx_dbm;
 	/** CCA threshold of each channel, in dBm, or 0 for that of the data rate. */
 	int8_t cca_dbm[ZWAVE_RADIO_MAX_CHANNELS];
-	/** When @ref used_us was last brought up to date, in ms of uptime. */
+	/** When @ref bands was last brought up to date, in ms of uptime. */
 	int64_t airtime_at;
 	/** A beam check is running. */
 	bool beam_check;
@@ -523,6 +535,21 @@ static sl_rail_lbt_config_t cca(const struct efr32_data *data, uint8_t channel)
 	};
 }
 
+/** The account of the frequency of a channel of the plan in use. */
+static struct efr32_band *efr32_band(struct efr32_data *data, uint8_t channel)
+{
+	const uint32_t freq_hz = zwave_radio_region_channel(data->region, channel)->freq_hz;
+	size_t i = 0;
+
+	while (i < DUTY_BANDS - 1 && data->bands[i].freq_hz != 0 &&
+	       data->bands[i].freq_hz != freq_hz) {
+		i++;
+	}
+	data->bands[i].freq_hz = freq_hz;
+
+	return &data->bands[i];
+}
+
 /**
  * @brief Wait until the rules of the region allow a transmission (@ref zwave_radio_access).
  *
@@ -540,6 +567,7 @@ static sl_rail_lbt_config_t cca(const struct efr32_data *data, uint8_t channel)
 static int efr32_access(struct efr32_data *data, uint8_t channel, int32_t need_us, bool wait)
 {
 	const struct zwave_radio_access *access = zwave_radio_region_access(data->region);
+	struct efr32_band *band;
 	int64_t ms;
 
 	while (!sys_timepoint_expired(data->pause_end)) {
@@ -556,14 +584,15 @@ static int efr32_access(struct efr32_data *data, uint8_t channel, int32_t need_u
 	}
 	/* Half the time of an hour at once, the other half in the course of it. */
 	ms = k_uptime_delta(&data->airtime_at);
-	ARRAY_FOR_EACH(data->used_us, i) {
-		const int64_t back_us = ms * (access->airtime_ms[i] / 2) / SEC_PER_HOUR;
+	ARRAY_FOR_EACH_PTR(data->bands, b) {
+		const int64_t back_us = ms * (b->limit_ms / 2) / SEC_PER_HOUR;
 
-		data->used_us[i] = MAX(data->used_us[i] - back_us, 0);
+		b->used_us = MAX(b->used_us - back_us, 0);
 	}
+	band = efr32_band(data, channel);
+	band->limit_ms = access->airtime_ms[channel];
 
-	return data->used_us[channel] + need_us >
-			       (int64_t)access->airtime_ms[channel] / 2 * USEC_PER_MSEC
+	return band->used_us + need_us > (int64_t)access->airtime_ms[channel] / 2 * USEC_PER_MSEC
 		       ? -EBUSY
 		       : 0;
 }
@@ -577,7 +606,7 @@ static void efr32_sent(struct efr32_data *data, uint8_t channel, sl_rail_time_t 
 	data->pause_end = sys_timepoint_calc(K_MSEC(access->pause_ms));
 	data->tx_us[channel] += us;
 	if (access->airtime_ms[channel] != 0 && (!answer || access->answers_count)) {
-		data->used_us[channel] += (int32_t)us;
+		efr32_band(data, channel)->used_us += (int32_t)us;
 	}
 }
 

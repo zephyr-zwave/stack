@@ -1098,9 +1098,17 @@ static int tx_fragmented_beam(struct zwave_mac *mac, const struct zwave_mac_tx *
 	atomic_set(&mac->ack_wanted, true);
 	for (uint8_t i = 0; i < FRAGMENT_COUNT; i++) {
 		const k_timepoint_t next = sys_timepoint_calc(K_MSEC(FRAGMENT_PERIOD_MS));
-		int err = zwave_radio_tx_beam(mac->radio, (tx->channel + i) % channels, beam,
-					      FRAGMENT_MS);
+		int err = -EBUSY;
 
+		/*
+		 * Long Range: a channel that is busy, or out of duty cycle as 864 MHz soon is,
+		 * leaves its fragment to the other one. Without it, nodes miss half a beam. Else
+		 * fragments keep to their turns, on different channels (5011 clause 3.50).
+		 */
+		for (uint8_t n = 0; n < (lr ? channels : 1) && err == -EBUSY; n++) {
+			err = zwave_radio_tx_beam(mac->radio, (tx->channel + i + n) % channels,
+						  beam, FRAGMENT_MS);
+		}
 		if (err != -EBUSY) {
 			ret = err;
 		}

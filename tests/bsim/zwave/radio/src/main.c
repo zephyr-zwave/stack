@@ -472,6 +472,22 @@ ZTEST(zwave_radio, test_eu_duty_cycle)
 		   "another band is free");
 }
 
+/** Europe: the time used on a frequency counts on it in every plan that has it. */
+ZTEST(zwave_radio, test_eu_duty_cycle_plans)
+{
+	const struct zwave_radio_beam beam = {.node_id = LR_NODE};
+
+	/* 864 MHz is LR_CH of the controller's plan and channel 0 of that of both channels. */
+	zassert_ok(zwave_radio_set_region(a, ZWAVE_RADIO_REGION_EU_LR_A));
+	zassert_ok(zwave_radio_start(a, rx_cb, NULL));
+	zassert_ok(zwave_radio_tx_beam(a, LR_CH, &beam, ZWAVE_MAC_FL_1000MS + 100));
+	zassert_ok(zwave_radio_stop(a));
+	zassert_ok(zwave_radio_set_region(a, ZWAVE_RADIO_REGION_EU_LR));
+	zassert_ok(zwave_radio_start(a, rx_cb, NULL));
+	zassert_equal(zwave_radio_tx_beam(a, 0, &beam, ZWAVE_MAC_FL_1000MS + 100), -EBUSY);
+	zassert_ok(zwave_radio_tx_beam(a, 1, &beam, ZWAVE_MAC_FL_1000MS + 100), "866 MHz");
+}
+
 /** Long Range: the channels of 5009 Table 5.1 and 5005 clause 4, and the length of a frame. */
 ZTEST(zwave_radio, test_lr_plan)
 {

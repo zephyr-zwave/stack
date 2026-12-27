@@ -680,6 +680,41 @@ ZTEST(zwave_lr, test_beam_timing)
 	zassert_true(IN_RANGE((last - first) / (n - 1), PERIOD_MIN_MS, PERIOD_MAX_MS));
 }
 
+/** A beam whose one channel has used its time goes whole on the other one. */
+ZTEST(zwave_lr, test_beam_one_channel)
+{
+	const struct zwave_radio_beam used = {.node_id = NODE_NONE};
+	struct zwave_radio_beam beam;
+	struct k_work_sync sync;
+	bool on = false;
+	uint8_t n = 0;
+
+	/* Use up 864 MHz, channel 0 of the plan with both. */
+	use_regions(ZWAVE_RADIO_REGION_EU_LR_B, ZWAVE_RADIO_REGION_EU_LR);
+	zassert_ok(zwave_mac_stop(&mac_a));
+	zassert_ok(zwave_radio_set_region(radio_a, ZWAVE_RADIO_REGION_EU_LR));
+	zassert_ok(zwave_radio_start(radio_a, c_rx, NULL));
+	while (zwave_radio_tx_beam(radio_a, 0, &used, FRAGMENT_MIN_MS) == 0) {
+	}
+	zassert_ok(zwave_radio_stop(radio_a));
+	use_regions(ZWAVE_RADIO_REGION_EU_LR_B, ZWAVE_RADIO_REGION_EU_LR);
+
+	zassert_ok(zwave_radio_stop(radio_c));
+	k_work_submit(&beam_none_work);
+	do {
+		bool heard = zwave_radio_receive_beam(radio_c, NODE_NONE, &beam) == 0;
+
+		if (heard && !on) {
+			zassert_equal(beam.channel, 1);
+			n++;
+		}
+		on = heard;
+	} while (k_work_busy_get(&beam_none_work) != 0);
+	k_work_cancel_sync(&beam_none_work, &sync);
+
+	zassert_equal(n, FRAGMENTS, "%u fragments", n);
+}
+
 ZTEST_SUITE(zwave_lr, NULL, NULL, before, after, NULL);
 
 /** The frame of the codec tests. */
