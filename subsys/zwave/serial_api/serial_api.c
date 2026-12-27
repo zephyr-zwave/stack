@@ -128,8 +128,8 @@ enum sapi_cmd {
 #define API_CAP_SECONDARY         BIT(2)
 /** Z-Wave API Capabilities: it is the SIS. */
 #define API_CAP_SIS               BIT(3)
-/** Chip Type and Version: a 700 series one or later, the last ones that are told apart. */
-#define CHIP_TYPE                 0x08
+/** Chip Type and Version: none of those hosts know, which are Silicon Labs' (5023: their own). */
+#define CHIP_TYPE                 0x00
 #define CHIP_VERSION              0x00
 /** Controller Capabilities: not the primary controller. */
 #define CTL_CAP_SECONDARY         BIT(0)

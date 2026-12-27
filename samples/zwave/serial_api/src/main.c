@@ -14,12 +14,16 @@
 
 LOG_MODULE_REGISTER(app, LOG_LEVEL_INF);
 
+/** No Manufacturer ID is assigned to this project; 0 is Silicon Labs'. */
+#define MANUFACTURER_ID_NONE 0xFFFF
+
 int main(void)
 {
 	/* A real product needs its own IDs, assigned by the Z-Wave Alliance. */
 	static const struct zwave_serial_api_config config = {
 		.radio = DEVICE_DT_GET(DT_CHOSEN(zephyr_zwave_radio)),
 		.uart = DEVICE_DT_GET(DT_CHOSEN(zephyr_zwave_serial_api)),
+		.manufacturer_id = MANUFACTURER_ID_NONE,
 		.version = 1,
 	};
 	int ret = zwave_serial_api_start(&config);
