@@ -314,14 +314,15 @@ west config manifest.group-filter -- +babblesim
 west update
 ```
 
-They run in an x86-64 Linux container (`tools/docker`) and are 32-bit programs, as BabbleSim is;
-other hosts emulate it. The workspace is mounted and build output
-goes to a Docker volume. From the workspace root, build BabbleSim once, and
-again when one of its components changes; then run the tests:
+They run on x86-64 Linux, as 32-bit programs, as BabbleSim is. Besides what Zephyr needs, the host
+needs `g++-multilib`, and Node.js 22 with zwave-js for the Serial API tests. From the workspace
+root, build BabbleSim once, and again when one of its components changes; then run the tests:
 
 ```
-zwave/tools/docker/run.sh zwave/tools/docker/build_bsim.sh
-zwave/tools/docker/run.sh west twister -p efr32zg23_bsim --fixture bsim_multi_test -T zwave/tests -T zwave/samples -O /out/twister
+export BSIM_OUT_PATH=$PWD/tools/bsim BSIM_COMPONENTS_PATH=$PWD/tools/bsim/components
+make -C tools/bsim everything -j "$(nproc)"
+npm install --no-save zwave-js@15.34.1 @sinonjs/fake-timers@15.5.0
+ZEPHYR_TOOLCHAIN_VARIANT=host west twister -p efr32zg23_bsim --fixture bsim_multi_test -T zwave/tests -T zwave/samples
 ```
 
 A test (`tests/bsim/zwave`) runs in one device, which holds the stack under test on its own
@@ -350,7 +351,7 @@ In `serial_api` the controller has a host outside the simulation: a script that 
 frames, and zwave-js, which adds the light with S2, switches it and removes it. An extra device
 (`host/sim_pace.c`) lets the host set the pace: a simulated millisecond passes only when the host
 has nothing left to do, and zwave-js's clock and timers are replaced, so its timeouts are in
-simulated time too. The container has zwave-js for this.
+simulated time too.
 
 GitHub runs the format check, the on-target builds and these tests on every push to `main` and on
 every pull request (`.github/workflows/build.yml`). It needs the repository secret `WEST_TOKEN`: a

@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 # Regression checks: the code is formatted, the on-target images build, and the BabbleSim tests
-# pass in the container of tools/docker.
+# pass.
 #
 # west.yml names private repositories. The secret WEST_TOKEN is a fine-grained personal access
 # token that can read their contents, and nothing else.
@@ -68,6 +68,10 @@ jobs:
   bsim:
     name: BabbleSim tests
     runs-on: ubuntu-24.04
+    env:
+      BSIM_OUT_PATH: ${{ github.workspace }}/tools/bsim
+      BSIM_COMPONENTS_PATH: ${{ github.workspace }}/tools/bsim/components
+      ZEPHYR_TOOLCHAIN_VARIANT: host
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -75,22 +79,40 @@ jobs:
           path: zwave
           persist-credentials: false
 
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: 3.12
+
+      # zwave-js, the host of the Serial API tests.
+      - name: Set up Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22.22.1
+
       - name: Allow access to the private repositories
         env:
           WEST_TOKEN: ${{ secrets.WEST_TOKEN }}
         run: git config --global url."https://x-access-token:${WEST_TOKEN}@github.com/Yagoor/".insteadOf git@github.com:Yagoor/
 
-      - name: Get the workspace
+      - name: Setup Zephyr project
+        uses: zephyrproject-rtos/action-zephyr-setup@be8136a8bba01580485d98b7ad2d32477c36a49a # v1.0.15
+        with:
+          app-path: zwave
+          toolchains: arm-zephyr-eabi
+          west-group-filter: +babblesim
+          ccache-cache-key: bsim
+
+      - name: Install the build tools and zwave-js
         run: |
-          pip install west
-          west init -l zwave
-          west config manifest.group-filter -- +babblesim
-          west update --narrow --fetch-opt=--depth=1
+          sudo apt-get install -y ninja-build device-tree-compiler
+          npm install --no-save --no-audit --no-fund zwave-js@15.34.1 @sinonjs/fake-timers@15.5.0
 
       - name: Build BabbleSim
-        run: zwave/tools/docker/run.sh zwave/tools/docker/build_bsim.sh
+        working-directory: tools/bsim
+        run: make everything -j "$(nproc)"
 
       - name: Run the tests
         run: >
-          zwave/tools/docker/run.sh west twister -p efr32zg23_bsim --fixture bsim_multi_test
-          --inline-logs -T zwave/tests -T zwave/samples -O /out/twister
+          west twister -p efr32zg23_bsim --fixture bsim_multi_test --inline-logs
+          -T zwave/tests -T zwave/samples
