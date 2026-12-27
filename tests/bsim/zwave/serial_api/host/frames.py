@@ -18,6 +18,10 @@ REQ, RES = 0, 1
 # Session identifiers for callbacks
 SEND, ADD, REMOVE, OTHER = 0x11, 0x12, 0x13, 0x14
 LIGHT = 2
+# Its first NodeID in Long Range, and the most data for it there
+LR_LIGHT, LR_MAX_DATA = 256, 176
+# RF Regions: Europe, and the same with Long Range
+EU, EU_LR = 0x00, 0x0B
 # A NodeID that nobody has
 ABSENT = 9
 # Tx options: ACK, routes, Explore Frame
@@ -27,6 +31,7 @@ SEND_MS = 15000
 # The light enters learn mode every minute
 LEARN_MS = 70000
 NIF_LIGHT = bytes([0x04, 0x10])  # Basic: routing end node; Generic: Binary Switch
+NIF_LR_LIGHT = bytes([0x03, 0x10])  # Basic: end node
 
 
 class Host:
@@ -156,7 +161,8 @@ def identity(h):
         0x15, 0x16, 0x20, 0x2F, 0x37, 0x38, 0x3B, 0x3C, 0x3E, 0x3F, 0x41, 0x42, 0x46, 0x47, 0x48,
         0x49, 0x4A, 0x4B, 0x4C, 0x4D, 0x4F, 0x50, 0x51, 0x53, 0x54, 0x55, 0x56, 0x57, 0x58,
         0x5E, 0x5F, 0x60, 0x61, 0x62, 0x63, 0x67, 0x68, 0x69, 0x6A, 0x6B, 0x6C, 0x80, 0x85,
-        0x90, 0x92, 0x93, 0xAC, 0xBE, 0xBF, 0xD4, 0xD9, 0xE9, 0xEA,
+        0x90, 0x92, 0x93, 0xAC, 0xBE, 0xBF, 0xD4, 0xD9, 0xDA, 0xDB, 0xDC,
+        0xE9, 0xEA,
     }  # fmt: skip
     version = h.ask(0x15)
     assert len(version) == 13 and version.startswith(b"Z-Wave ") and version[12] == 1
@@ -176,24 +182,25 @@ def identity(h):
 def setup(h):
     """Z-Wave API Setup: transmit power, RF region and what else it has."""
     subs = h.ask(0x0B, 0x01)
-    assert subs[:2] == bytes([0x01, 0x7F])
+    assert subs[:2] == bytes([0x01, 0xFF])
     assert supported(subs[2:]) == {
-        0x01, 0x02, 0x04, 0x08, 0x10, 0x12, 0x13, 0x15, 0x16, 0x20, 0x40,
+        0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x10, 0x11, 0x12, 0x13, 0x15, 0x16, 0x20,
+        0x40, 0x80,
     }  # fmt: skip
     assert h.ask(0x0B, 0x10) == bytes([0x10, 46])
-    # The size of NodeIDs: only 8 bits
-    assert h.ask(0x0B, 0x80, 2) == bytes([0x00, 0x80])
     # One that needs a value, without it: ignored
     h.send(0x0B, 0x40)
     h.silent(100)
 
     regions = h.ask(0x0B, 0x15)
-    assert regions[:2] == bytes([0x15, 10]) and len(set(regions[2:])) == 10
+    assert regions[:2] == bytes([0x15, 12]) and len(set(regions[2:])) == 12
     for region in regions[2:]:
-        assert h.ask(0x0B, 0x16, region) == bytes([0x16, region, 0x01, 0])
-    assert h.ask(0x0B, 0x16, 0x09) == bytes([0x16, 0xFE, 0, 0])
+        # With Long Range or without, and the region it includes
+        rest = {0x09: (0x03, 0x01), EU_LR: (0x03, EU)}.get(region, (0x01, 0))
+        assert h.ask(0x0B, 0x16, region) == bytes([0x16, region, *rest])
+    assert h.ask(0x0B, 0x16, 0x0A) == bytes([0x16, 0xFE, 0, 0])
     assert h.ask(0x0B, 0x20) == bytes([0x20, 0x00])
-    assert h.ask(0x0B, 0x40, 0x09) == bytes([0x40, 0])
+    assert h.ask(0x0B, 0x40, 0x0A) == bytes([0x40, 0])
 
     # 3.5 dBm, measured 1.0; what does not fit in 8 bits; and one no radio has
     assert h.ask(0x0B, 0x04, 35, 10) == bytes([0x04, 1])
@@ -359,7 +366,7 @@ def add_remove(h):
     h.expect(REQ, 0x4A, ADD, 0x01, 0)
     h.send(0x4A, 0x05, ADD)
     h.expect(REQ, 0x4A, ADD, 0x06, 0)
-    # Z-Wave Long Range is not there
+    # Not for Z-Wave Long Range
     h.send(0x4A, 0xE1, ADD)
     h.expect(REQ, 0x4A, ADD, 0x07, 0)
 
@@ -703,6 +710,228 @@ def roles(h):
             assert h.expect(REQ, 0x50, timeout=30000) == bytes([OTHER, 0x07, 0, 0])
         # Nobody took it: back in its own
         assert h.ask(0x20) == home
+
+
+def wide(node):
+    """A NodeID of 16 bits."""
+    return node.to_bytes(2, "big")
+
+
+def long_range(h):
+    """Restart in Europe with Long Range, then with NodeIDs of 16 bits."""
+    assert h.ask(0x0B, 0x40, EU_LR) == bytes([0x40, 1])
+    h.send(0x08)
+    # Supported protocols: Long Range
+    assert h.expect(REQ, 0x0A, 0x07)[-1] == 1
+    assert h.ask(0x0B, 0x80, 2) == bytes([0x80, 1])
+
+
+def lr_nodes(h):
+    """The nodes of Long Range."""
+    more, offset, length, *mask = h.ask(0xDA, 0)
+    assert (more, offset, length) == (0, 0, len(mask))
+    return {n + LR_LIGHT - 1 for n in supported(mask)}
+
+
+def home_ids():
+    """The HomeIDs that the light asks on, and gets its answer on, by its DSK."""
+    with open(os.environ["LIGHT_LOG"]) as f:
+        digits = re.search(r"QR code \d{12}(\d{40})", f.read())[1]
+    dsk = b"".join(wide(int(digits[i : i + 5])) for i in range(0, 40, 5))
+    return b"".join(bytes([dsk[i] | 0xC0, *dsk[i + 1 : i + 3], dsk[i + 3] & 0xFE]) for i in (8, 12))
+
+
+def later(h, cmd, *payload, but):
+    """Expect a request after any number of others, that have this command or first byte."""
+    while (f := h.frame(40000)) and but in (f[1], f[2][0]):
+        pass
+    assert f and f[1] == cmd and f[2].startswith(bytes(payload)), f"{f} instead of {payload}"
+    return f[2]
+
+
+def add_lr_light(h, node=wide(LR_LIGHT)):
+    """Add the light by SmartStart. It leaves after 30 s, as nobody gives it keys."""
+    long_range(h)
+    none = bytes(len(node))
+    if len(node) == 1:
+        assert h.ask(0x0B, 0x80, 1) == bytes([0x80, 1])
+    h.send(0x4A, 0x49, 0)
+    # It asks in both networks
+    prime = later(h, 0x49, 0x87, *none, but=0x85)[1 + len(node) :]
+    assert prime[0] == len(prime) - 1 and prime[5] == len(prime) - 9, prime.hex()
+    assert prime[1:5] == home_ids()[:4] and prime[6:8] == NIF_LR_LIGHT
+    h.send(0x4A, 0xE8, ADD, *home_ids())
+    h.expect(REQ, 0x4A, ADD, 0x01, *none)
+    for status, who in ((0x02, none), (0x03, node), (0x05, node)):
+        later(h, 0x4A, ADD, status, *who, but=0x49)
+
+
+def lr_setup(h):
+    """What a host sets for Long Range, and that it stays."""
+    assert h.ask(0xDB) == bytes([0, 0])
+    long_range(h)
+    ids = h.ask(0x20)
+    assert len(ids) == 6 and ids[4:] == wide(1)
+    assert h.ask(0x56) == wide(1)
+    assert h.ask(0x0B, 0x11) == bytes([0x11, LR_MAX_DATA])
+    # Its highest NodeID: the one of now, the one it can be
+    assert h.ask(0x0B, 0x07) == bytes([0x07, *wide(4000), *wide(4000)])
+    for top, ok in ((255, 0), (4001, 0), (1000, 1)):
+        assert h.ask(0x0B, 0x06, *wide(top)) == bytes([0x06, ok])
+    # Its highest transmit power: -6 to 20 dBm
+    for power, ok in ((-61, 0), (201, 0), (-60, 1), (140, 1)):
+        assert h.ask(0x0B, 0x03, *power.to_bytes(2, "big", signed=True)) == bytes([0x03, ok])
+    # Its channel
+    assert h.ask(0xDB) == bytes([1, 0])
+    for channel, ok in ((0, 0), (3, 0), (0xFF, 0), (2, 1)):
+        assert h.ask(0xDC, channel) == bytes([ok])
+    # That channel is the fourth
+    assert len(h.ask(0x3B)) == 4
+    assert h.ask(0x3C, 3, 0xBA) == b"\1" and h.ask(0x3C, 2, 0xBA) == b"\0"
+    assert nodes(h) == {1} and lr_nodes(h) == set()
+    h.send(0x08)
+    h.expect(REQ, 0x0A, 0x07)
+    assert h.ask(0x0B, 0x20) == bytes([0x20, EU_LR]) and h.ask(0xDB) == bytes([2, 0])
+    assert h.ask(0x0B, 0x07)[1:3] == wide(1000)
+    assert h.ask(0x0B, 0x05) == bytes([0x05, *wide(140)])
+    assert h.ask(0x56) == wide(1)
+    # No such size of NodeIDs: 8 bits
+    assert h.ask(0x0B, 0x80, 3) == bytes([0x80, 0])
+    assert h.ask(0x56) == b"\1"
+
+
+def lr_add(h):
+    """A node of Long Range in the lists, also after a restart."""
+    add_lr_light(h)
+    h.send(0x08)
+    h.expect(REQ, 0x0A, 0x07)
+    assert nodes(h) == {1} and lr_nodes(h) == {LR_LIGHT}
+    assert h.ask(0xDA, 1) == bytes([0, 1, 0])
+    # Listening; a Binary Switch
+    info = h.ask(0x41, *wide(LR_LIGHT))
+    assert info[0] & 0x80 and info[4] == NIF_LIGHT[1], info.hex()
+    assert h.ask(0x05)[0] & 0x20 == 0
+
+
+def lr_add_short(h):
+    """With NodeIDs of 8 bits a host learns none of Long Range."""
+    add_lr_light(h, b"\0")
+    assert lr_nodes(h) == {LR_LIGHT}
+
+
+def lr_send(h):
+    """Frames to a node of Long Range."""
+    add_lr_light(h)
+    light = wide(LR_LIGHT)
+    assert h.ask(0x0B, 0x02, 1) == bytes([0x02, 1])
+    # On both channels of Long Range, for the light hears both
+    for channel in (1, 2):
+        assert h.ask(0xDC, channel) == b"\1"
+        assert h.ask(0x13, *light, 2, 0x20, 0x02, ALL_OPTIONS, SEND) == b"\1"
+        report = h.expect(REQ, 0x13, SEND, 0x00, timeout=2000)[2:]
+        # No repeater, 100 kbit/s of Long Range on the fourth channel, and what the ACK says
+        assert report[2] == 0 and report[8:10] == b"\3\3" and report[15] == 4, report.hex()
+        assert report[3] != 0x7F and 0x7F not in (report[19], *report[21:23]), report.hex()
+        # The noise at both ends: the simulated radio cannot measure it
+        assert report[20] == report[23] == 0x7F, report.hex()
+        h.expect(REQ, 0x04, 0x00, *light, None, 0x20, 0x03, timeout=2000)
+    # As long as it may be, and longer
+    data = [0x20, 0x01, 0xFF] + [0] * (LR_MAX_DATA - 3)
+    assert h.ask(0x13, *light, LR_MAX_DATA, *data, ACK_ONLY, SEND) == b"\1"
+    h.expect(REQ, 0x13, SEND, 0x00, timeout=2000)
+    assert h.ask(0x13, *light, LR_MAX_DATA + 1, *data, 0, ACK_ONLY, SEND) == b"\0"
+    assert h.ask(0x13, *wide(LIGHT), 47, *data[:47], ACK_ONLY, SEND) == b"\0"
+    for cmd, *power in ((0xE9, ACK_ONLY), (0xBE, 6)):
+        assert h.ask(cmd, *light, *power, SEND) == b"\1"
+        h.expect(REQ, cmd, SEND, 0x00, timeout=1000)
+    # Its Node Information Frame
+    assert h.ask(0x60, *light) == b"\1"
+    h.expect(REQ, 0x49, 0x84, *light, None, *NIF_LR_LIGHT, timeout=3000)
+
+
+def lr_remove(h):
+    """The light leaves when it is asked to."""
+    add_lr_light(h)
+    h.send(0x4B, 0xC1, REMOVE)
+    h.expect(REQ, 0x4B, REMOVE, 0x01, 0, 0)
+    for status in (0x02, 0x03, 0x06):
+        node = bytes(2) if status == 0x02 else wide(LR_LIGHT)
+        h.expect(REQ, 0x4B, REMOVE, status, *node, timeout=25000)
+    assert lr_nodes(h) == set()
+
+
+def lr_remove_foreign(h):
+    """The light leaves the network of another controller: this one before it was reset."""
+    add_lr_light(h)
+    h.send(0x42, OTHER)
+    h.expect(REQ, 0x42, OTHER, timeout=1000)
+    assert lr_nodes(h) == set()
+    h.send(0x4B, 0xC1, REMOVE)
+    h.expect(REQ, 0x4B, REMOVE, 0x01, 0, 0)
+    for status in (0x02, 0x03, 0x06):
+        h.expect(REQ, 0x4B, REMOVE, status, 0, 0, timeout=25000)
+
+
+def lr_failed_node(h):
+    """The light left without a word: it is removed as a failed node, and not replaced."""
+    add_lr_light(h)
+    light = wide(LR_LIGHT)
+    assert h.ask(0x61, *light, OTHER) == b"\x08"
+    h.send(0x4A, 0x05, 0)
+    h.step(60000)
+    assert h.ask(0x13, *light, 2, 0x20, 0x02, ACK_ONLY, SEND) == b"\1"
+    h.expect(REQ, 0x13, SEND, 0x01, timeout=SEND_MS)
+    assert h.ask(0x62, *light) == b"\1"
+    assert h.ask(0x61, *light, OTHER) == b"\0"
+    h.expect(REQ, 0x61, OTHER, 0x01, timeout=SEND_MS)
+    assert lr_nodes(h) == set() and h.ask(0x62, *light) == b"\0"
+
+
+def long_ids(h):
+    """Commands of the classic network with NodeIDs of 16 bits."""
+    assert h.ask(0x0B, 0x80, 2) == bytes([0x80, 1])
+    node, far = wide(ABSENT), wide(300)
+    assert nodes(h) == {1}
+    for sub, *data in (
+        (0x00,),
+        (0x01, 0xC0, 0xFF, 0xEE, 0x05, 1),
+        (0x02, *node, 0xD3, 0x9C, 0x01, 0x10, 0x01),
+        (0x02, *far, 0x80, 0x01, 0x04, 0x10, 0x01),
+        (0x03, *node, 0x01, *[0] * 28),
+    ):
+        assert h.ask(0x2F, sub, *data, OTHER) == bytes([sub, 0]), f"sub command {sub}"
+        h.expect(REQ, 0x2F, OTHER, 0)
+    assert nodes(h) == {1, ABSENT} and lr_nodes(h) == {300}
+    assert h.ask(0x41, *node)[4] == h.ask(0x41, *far)[4] == 0x10
+    # Neighbours and the routing table: these have 8 bits, and 16 from zwave-js
+    for first in (wide(1), b"\1"):
+        assert supported(h.ask(0x80, *first, 0, 0)) == {ABSENT}
+    # A priority route
+    assert h.ask(0x93, *node, 0, 0, 0, 0, 2) == bytes([*node, 1])
+    assert h.ask(0x92, *node) == bytes([*node, 0x10, 0, 0, 0, 0, 2])
+    assert h.ask(0x85, *node) == h.ask(0x85, ABSENT) != b"\0"
+    assert h.ask(0x93, *node) == bytes([*node, 1])
+    assert h.ask(0x85, *far) == b"\0"
+    # One NodeID short: ignored
+    h.send(0x92, ABSENT)
+    h.silent(100)
+    # Return routes: two NodeIDs
+    assert h.ask(0x46, *node, *wide(1), OTHER) == b"\1"
+    h.expect(REQ, 0x46, OTHER, 0x01, timeout=5000)
+    # Multicast, then one node that does not answer
+    assert h.ask(0x14, 2, *node, *wide(LIGHT), 3, 0x20, 0x01, 0xFF, 0x00, SEND) == b"\1"
+    h.expect(REQ, 0x14, SEND, 0x00, timeout=1000)
+    assert h.ask(0x14, 2, *node, *wide(LIGHT), 3, 0x20, 0x01, 0x00, SEND) == b"\0"
+    assert h.ask(0x13, *node, 2, 0x20, 0x02, ACK_ONLY, SEND) == b"\1"
+    h.expect(REQ, 0x13, SEND, 0x01, timeout=SEND_MS)
+    assert h.ask(0x62, *node) == b"\1"
+    # Remove one node alone: not one that is not there
+    h.send(0x3F, 0xC1, *wide(LIGHT), REMOVE)
+    h.expect(REQ, 0x3F, REMOVE, 0x01, 0, 0)
+    h.expect(REQ, 0x3F, REMOVE, 0x07, 0, 0)
+    assert h.ask(0x61, *node, OTHER) == b"\0"
+    h.expect(REQ, 0x61, OTHER, 0x01, timeout=SEND_MS)
+    assert nodes(h) == {1} and lr_nodes(h) == {300}
 
 
 def set_default(h):

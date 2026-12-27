@@ -9,18 +9,22 @@ here=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 source ${here}/../common/run.source
 
 # run_host <simulation id> <program> <its script in host/> [more of its arguments...]
-# The script gets: <sim_pace> <simulation id> <device number> <output of device 0>
+# The script gets: <sim_pace> <simulation id> <device number> <output of device 0>, and in
+# LIGHT_LOG the output of device 1, which gets the options in LIGHT_ARGS.
 function run_host(){
   local exe=./bs_${BOARD_TS}_tests_bsim_zwave_serial_api_prj_conf sim_id=$1
   local pace=./sim_pace_${sim_id} log=./${sim_id}.log
+  export LIGHT_LOG=./${sim_id}_light.log
 
   cd ${BSIM_OUT_PATH}/bin
   cc -Wall -Werror -o ${pace} ${here}/host/sim_pace.c \
     -I${BSIM_COMPONENTS_PATH}/libUtilv1/src -I${BSIM_COMPONENTS_PATH}/libPhyComv1/src \
     ${BSIM_OUT_PATH}/lib/libPhyComv1.a ${BSIM_OUT_PATH}/lib/libUtilv1.a -lrt || exit 1
   : > ${log}
+  : > ${LIGHT_LOG}
   Execute ${exe} -v=2 -s=${sim_id} -d=0 -mro=${MRO} -flash_in_ram > >(tee ${log})
-  Execute ${exe} -v=2 -s=${sim_id} -d=1 -mro=${MRO} -flash_in_ram
+  Execute ${exe} -v=2 -s=${sim_id} -d=1 -mro=${MRO} -flash_in_ram ${LIGHT_ARGS} \
+    > >(tee ${LIGHT_LOG})
   Execute $(command -v $2) ${here}/host/$3 ${pace} ${sim_id} 2 ${log} "${@:4}"
   Execute ./bs_SubG_phy_v1 -v=2 -s=${sim_id} -D=3 -sim_length=3600e6 \
     -argschannel -at=${ATTENUATION} -argsdefmodem -RSSI_offset_std=0 -RSSI_meas_noisedB_std=0

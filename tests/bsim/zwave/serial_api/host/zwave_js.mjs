@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 //
-// zwave-js as the host: start, add a light, switch it, remove it, with S2 and then with S0.
+// zwave-js as the host: start, add a light, switch it, remove it, with S2 and then with S0. With
+// long_range at the end, by SmartStart in Long Range instead; the light sleeps with sleeping.
 // Usage: node zwave_js.mjs <sim_pace> <simulation id> <device number> <controller's output>
+//        [long_range [sleeping]]
 //
 // zwave-js sees simulated time: its clock and timers are replaced, and each simulated
 // millisecond passes only once it has nothing left to do. Set ZWAVE_JS_LOG for its log.
@@ -16,6 +18,10 @@ import FakeTimers from "@sinonjs/fake-timers";
 
 /** Simulated time for all of it, in ms. */
 const TIME_LIMIT_MS = 600_000;
+/** Time until a light that sleeps does, in ms. */
+const ASLEEP_MS = 15_000;
+/** The beam that wakes it takes longer than this, in ms. */
+const BEAM_MS = 1000;
 /** Turns of the event loop without work that make zwave-js idle. */
 const IDLE_TURNS = 5;
 /** Pending work, among the names of process.getActiveResourcesInfo(). */
@@ -23,24 +29,24 @@ const WORK = /Req|Request|Job/;
 
 const realTimeout = globalThis.setTimeout;
 const turn = () => new Promise((r) => setImmediate(r));
-const [pacePath, simId, dev, logFile] = process.argv.slice(2);
+const [pacePath, simId, dev, logFile, network, sleeping] = process.argv.slice(2);
 
-/** The name of the controller's port, which it prints when it starts. */
-async function port() {
+/** What a device prints when it starts. */
+async function printed(file, what) {
 	for (let i = 0; i < 600; i++) {
-		const m = /uart1 connected to pseudotty: (\S+)/.exec(readFileSync(logFile, "utf8"));
+		const m = what.exec(readFileSync(file, "utf8"));
 
 		if (m) {
 			return m[1];
 		}
 		await new Promise((r) => realTimeout(r, 100));
 	}
-	throw new Error("the controller did not start");
+	throw new Error(`${file} has no ${what}`);
 }
 
 const pace = spawn(pacePath, [simId, dev], { stdio: ["pipe", "pipe", "inherit"] });
 const answers = createInterface({ input: pace.stdout })[Symbol.asyncIterator]();
-const path = await port();
+const path = await printed(logFile, /uart1 connected to pseudotty: (\S+)/);
 
 assert.equal((await answers.next()).value, "ok");
 
@@ -71,14 +77,16 @@ async function run(state) {
 /** What this checks. */
 async function scenario(cacheDir) {
 	/* Only now: they must find the simulated clock. */
-	const { SecurityClass } = await import("@zwave-js/core");
-	const { Driver, InclusionStrategy, InclusionState } = await import("zwave-js");
+	const { parseQRCodeString, Protocols, SecurityClass } = await import("@zwave-js/core");
+	const { Driver, InclusionStrategy, InclusionState, RFRegion } = await import("zwave-js");
 	const key = (n) => Buffer.alloc(16, n);
 	const driver = new Driver(path, {
 		storage: { cacheDir },
 		logConfig: { enabled: "ZWAVE_JS_LOG" in process.env, level: "debug", forceConsole: true },
 		securityKeys: { S2_Unauthenticated: key(1), S2_Authenticated: key(2),
 				S2_AccessControl: key(3), S0_Legacy: key(4) },
+		securityKeysLongRange: { S2_Authenticated: key(5), S2_AccessControl: key(6) },
+		rf: network === "long_range" ? { region: RFRegion["Europe (Long Range)"] } : undefined,
 	});
 	const event = (from, name) => new Promise((r) => from.once(name, (...a) => r(a)));
 	const ready = event(driver, "driver ready");
@@ -94,29 +102,23 @@ async function scenario(cacheDir) {
 	/* Set Tx Status Report: it takes the list of these commands as 5023 has it. */
 	assert(controller.isSerialAPISetupCommandSupported(0x02));
 
-	/** Add the light, switch it and remove it. */
-	async function round(strategy, securityClass) {
-		/* Refusing the PIN is enough: the light asks for S2 Unauthenticated only. */
-		const added = event(controller, "node added");
-
-		assert(await controller.beginInclusion({
-			strategy,
-			userCallbacks: {
-				grantSecurityClasses: async (req) => req,
-				validateDSKAndEnterPIN: async () => false,
-				abort: () => log("S2 bootstrapping aborted"),
-			},
-		}));
-
-		const [node, result] = await added;
-
-		log("added", node.id, JSON.stringify(result));
-		assert(!result.lowSecurity);
+	/** Interview the light, switch it and remove it. */
+	async function use(node, securityClass) {
 		await event(node, "interview completed");
 		log("interviewed");
 		assert.equal(node.getHighestSecurityClass(), securityClass);
 
 		const light = node.commandClasses["Binary Switch"];
+
+		if (sleeping) {
+			assert.equal(node.isFrequentListening, "1000ms");
+			await new Promise((r) => setTimeout(r, ASLEEP_MS));
+
+			const asleep = Date.now();
+
+			await light.set(true);
+			assert(Date.now() - asleep > BEAM_MS, "it was awake");
+		}
 
 		for (const on of [true, false]) {
 			await light.set(on);
@@ -126,15 +128,63 @@ async function scenario(cacheDir) {
 
 		const removed = event(controller, "node removed");
 
-		assert.equal(controller.inclusionState, InclusionState.Idle);
 		assert(await controller.beginExclusion());
 		assert.equal((await removed)[0].id, node.id);
 		log("removed", node.id);
 		assert.deepEqual([...controller.nodes.keys()], [1]);
 	}
 
-	await round(InclusionStrategy.Security_S2, SecurityClass.S2_Unauthenticated);
-	await round(InclusionStrategy.Security_S0, SecurityClass.S0_Legacy);
+	/** Add the light by its QR code, in Long Range. */
+	async function longRange() {
+		const qr = await parseQRCodeString(await printed(process.env.LIGHT_LOG, /QR code (\d+)/));
+		const added = event(controller, "node added");
+
+		assert(controller.supportsLongRange);
+		assert(qr.supportedProtocols.includes(Protocols.ZWaveLongRange));
+		controller.provisionSmartStartNode({ ...qr, protocol: Protocols.ZWaveLongRange,
+						     securityClasses: qr.requestedSecurityClasses });
+
+		const [node, result] = await added;
+
+		log("added", node.id, JSON.stringify(result));
+		assert(!result.lowSecurity);
+		assert.equal(node.id, 256);
+		assert.equal(node.protocol, Protocols.ZWaveLongRange);
+		/* It waits for others that may come. */
+		assert.equal(controller.inclusionState, InclusionState.SmartStart);
+		await use(node, SecurityClass.S2_Authenticated);
+	}
+
+	/** Add the light, which is in learn mode. */
+	async function round(strategy, securityClass) {
+		const added = event(controller, "node added");
+
+		assert(await controller.beginInclusion({
+			strategy,
+			userCallbacks: {
+				/* It needs no PIN. */
+				grantSecurityClasses: async (req) => ({
+					...req, securityClasses: [SecurityClass.S2_Unauthenticated],
+				}),
+				validateDSKAndEnterPIN: async () => false,
+				abort: () => log("S2 bootstrapping aborted"),
+			},
+		}));
+
+		const [node, result] = await added;
+
+		log("added", node.id, JSON.stringify(result));
+		assert(!result.lowSecurity);
+		assert.equal(controller.inclusionState, InclusionState.Idle);
+		await use(node, securityClass);
+	}
+
+	if (network === "long_range") {
+		await longRange();
+	} else {
+		await round(InclusionStrategy.Security_S2, SecurityClass.S2_Unauthenticated);
+		await round(InclusionStrategy.Security_S0, SecurityClass.S0_Legacy);
+	}
 	await driver.destroy();
 }
 
