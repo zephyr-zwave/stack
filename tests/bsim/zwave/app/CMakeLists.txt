@@ -9,7 +9,7 @@ zwave_bridge_sources()
 if(CONFIG_ZWAVE_APP_DOOR_LOCK)
   target_sources(app PRIVATE src/door_lock.c src/s0.c)
 else()
-  target_sources(app PRIVATE src/app.c src/s2_crypto.c)
+  target_sources(app PRIVATE src/app.c src/lr.c src/s2_crypto.c)
   # The firmware update tests catch the reboot.
   target_link_options(app PUBLIC -Wl,--wrap=sys_reboot)
 endif()

@@ -130,7 +130,10 @@ ZTEST(zwave_s2_crypto, test_drbg)
 	zassert_true(memcmp(a, c, sizeof(a)) != 0);
 }
 
-/** The Acme Light Dimmer example of 5044 clause 3.3.1. */
+/**
+ * The Acme Light Dimmer example of 5044 clause 3.3.1; with Long Range, the same with Supported
+ * Protocols at its end.
+ */
 ZTEST(zwave_s2_crypto, test_qr_code)
 {
 	static const uint8_t dsk[] = {0xC9, 0x45, 0x8A, 0x7F, 0xA1, 0xD0, 0x86, 0x8D,
@@ -147,8 +150,10 @@ ZTEST(zwave_s2_crypto, test_qr_code)
 	};
 	static const char expected[] = "9001327820035152535455414243444531323334352122232425"
 				       "00100435301537022065520001000000300578";
+	static const char expected_lr[] = "9001233550035152535455414243444531323334352122232425"
+					  "00100435301537022065520001000000300578080203";
 	char qr[ZWAVE_QR_CODE_LEN + 1];
 
 	zassert_equal(zwave_qr_encode(dsk, 0x03, &acme, qr, sizeof(qr)), ZWAVE_QR_CODE_LEN);
-	zassert_str_equal(qr, expected);
+	zassert_str_equal(qr, IS_ENABLED(CONFIG_ZWAVE_NWK_LR) ? expected_lr : expected);
 }

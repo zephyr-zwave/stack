@@ -933,7 +933,7 @@ ZTEST(zwave_app, test_transport_service_wait)
 /** What the node under test has in flash. */
 struct stored {
 	/** HomeID, then NodeID. */
-	uint8_t id[5];
+	uint8_t id[6];
 	/** Bytes of Lifeline destinations. */
 	size_t lifeline_len;
 };
@@ -1006,99 +1006,6 @@ ZTEST(zwave_app, test_storage)
 	zassert_ok(zwave_app_start(HOME_ID, DUT));
 	CTL_SEND(0x85, 0x02, 0x01);
 	EXPECT(&ctl, 0x85, 0x03, 0x01, CONFIG_ZWAVE_APP_LIFELINE_NODES, 0x00);
-}
-
-/** The network key the controller has for each S2 class. */
-static void s2_net_key(uint8_t sec, uint8_t key[S2_KEY_LEN])
-{
-	memcpy(key, net_key, S2_KEY_LEN);
-	key[0] ^= sec - ZWAVE_SEC_S2_UNAUTH;
-}
-
-/** Ask for the KEX Report and grant @p granted, up to the node's public key @p pub_b. */
-static void s2_grant(uint8_t granted, uint8_t pub_b[S2_X25519_LEN])
-{
-	const struct logged *l;
-	uint8_t dsk[ZWAVE_DSK_LEN];
-
-	memset(&cs, 0, sizeof(cs));
-	zwave_s2_included();
-	CTL_SEND(0x9F, 0x04);                             /* KEX Get */
-	EXPECT(&ctl, 0x9F, 0x05, 0x04, 0x02, 0x01, 0x03); /* NLS supported */
-	CTL_SEND(0x9F, 0x06, 0x00, 0x02, 0x01, granted);  /* KEX Set */
-	l = find(&ctl, (const uint8_t[]){0x9F, 0x08, 0x00}, 3);
-	zassert_not_null(l, "no Public Key Report");
-	zassert_equal(l->len, 3 + S2_X25519_LEN);
-	memcpy(pub_b, &l->data[3], S2_X25519_LEN);
-	zassert_ok(zwave_app_dsk(dsk));
-	if (granted & 0x06) {
-		/* The user enters the PIN. */
-		zassert_equal(sys_get_be16(pub_b), 0, "the PIN is not obfuscated");
-		memcpy(pub_b, dsk, 2);
-	}
-	zassert_mem_equal(pub_b, dsk, ZWAVE_DSK_LEN, "public key is not the DSK");
-}
-
-/** Send the controller's public key for that of the node, @p pub_b. */
-static void s2_public_key(const uint8_t pub_b[S2_X25519_LEN])
-{
-	uint8_t priv_a[S2_X25519_LEN], pub_a[S2_X25519_LEN], shared[S2_X25519_LEN];
-	uint8_t pkr[3 + S2_X25519_LEN] = {0x9F, 0x08, 0x01};
-
-	for (size_t i = 0; i < sizeof(priv_a); i++) {
-		priv_a[i] = i + 1;
-	}
-	zassert_ok(s2_x25519_public(priv_a, pub_a));
-	zassert_ok(s2_x25519_shared(priv_a, pub_b, shared));
-	zassert_ok(s2_temp_keys(shared, pub_a, pub_b, &cs.keys[ZWAVE_SEC_TEMP]));
-	memcpy(&pkr[3], pub_a, S2_X25519_LEN);
-	send_from(&ctl, DUT, pkr, sizeof(pkr));
-}
-
-/** Bootstrap up to the KEX Set (Echo) with @p granted. */
-static void s2_temp_channel(uint8_t granted)
-{
-	uint8_t pub_b[S2_X25519_LEN];
-
-	s2_grant(granted, pub_b);
-	s2_public_key(pub_b);
-	/* The node needs a nonce for the temporary key, then echoes KEX Set. */
-	zassert_not_null(find(&ctl, (const uint8_t[]){0x9F, 0x01}, 2), "no Nonce Get");
-	cs_nonce_report();
-	CS_EXPECT(ZWAVE_SEC_TEMP, 0x9F, 0x06, 0x01, 0x02, 0x01, granted);
-}
-
-/** Send the network key of @p sec, up to the node's Network Key Verify. */
-static void s2_send_key(uint8_t sec)
-{
-	uint8_t nkr[3 + S2_KEY_LEN] = {0x9F, 0x0A, BIT(sec - ZWAVE_SEC_S2_UNAUTH)};
-
-	s2_net_key(sec, &nkr[3]);
-	zassert_ok(s2_network_key_expand(&nkr[3], &cs.keys[sec]));
-	cs_send(ZWAVE_SEC_TEMP, nkr, sizeof(nkr));
-	/* Network Key Verify with the new key, after a nonce for it. */
-	zassert_not_null(find(&ctl, (const uint8_t[]){0x9F, 0x01}, 2), "no Nonce Get");
-	cs_nonce_report();
-	CS_EXPECT(sec, 0x9F, 0x0B);
-}
-
-/** Bootstrap the node with @p granted, as the including controller (5046 Figure 4.19). */
-static void s2_bootstrap_keys(uint8_t granted)
-{
-	s2_temp_channel(granted);
-	CS_SEND(ZWAVE_SEC_TEMP, 0x9F, 0x05, 0x05, 0x02, 0x01, 0x03); /* KEX Report (Echo) */
-	/* The keys one by one, highest first. */
-	for (uint8_t sec = ZWAVE_SEC_S2_ACCESS; sec >= ZWAVE_SEC_S2_UNAUTH; sec--) {
-		uint8_t bit = BIT(sec - ZWAVE_SEC_S2_UNAUTH);
-
-		if (!(granted & bit)) {
-			continue;
-		}
-		CS_EXPECT(ZWAVE_SEC_TEMP, 0x9F, 0x09, bit); /* Network Key Get */
-		s2_send_key(sec);
-		CS_SEND(ZWAVE_SEC_TEMP, 0x9F, 0x0C, 0x02); /* Transfer End: key verified */
-	}
-	CS_EXPECT(ZWAVE_SEC_TEMP, 0x9F, 0x0C, 0x01); /* Transfer End: key request complete */
 }
 
 /** Bootstrap the node with S2 Unauthenticated. */
@@ -1649,6 +1556,8 @@ static uint32_t smart_start_begin(void)
 	zwave_mac_set_promiscuous(&ctl.mac, true);
 	ctl.log_len = 0;
 	zassert_ok(zwave_app_smart_start());
+	/* The requests of Long Range come first. */
+	k_sleep(K_SECONDS(2));
 	k_sleep(SETTLE);
 	l = find_explore(0x27);
 	zassert_not_null(l, "no SmartStart Prime");
@@ -1714,7 +1623,7 @@ ZTEST(zwave_app, test_smart_start_failed)
 	CTL_SEND(0x9F, 0x04);
 	zwave_mac_set_promiscuous(&ctl.mac, true);
 	CTL_SEND(0x9F, 0x06, 0x00, 0x02, 0x01, 0x04); /* not requested: KEX Fail */
-	k_sleep(SETTLE);
+	k_sleep(K_SECONDS(2));
 	zwave_mac_set_promiscuous(&ctl.mac, false);
 	zassert_equal(zwave_nwk_node_id(zwave_app_nwk()), 0, "still included");
 	zassert_not_null(find_explore(0x27), "not back in SmartStart");
@@ -1729,6 +1638,7 @@ ZTEST(zwave_app, test_smart_start_interrupted)
 	ctl.log_len = 0;
 	k_sleep(K_MSEC(CONFIG_ZWAVE_NWK_LEARN_TIMEOUT_MS));
 	k_sleep(S2_TB1);
+	k_sleep(K_SECONDS(2));
 	k_sleep(SETTLE);
 	zwave_mac_set_promiscuous(&ctl.mac, false);
 	zassert_equal(zwave_nwk_node_id(zwave_app_nwk()), 0, "still included");

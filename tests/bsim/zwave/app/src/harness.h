@@ -8,6 +8,7 @@
  *
  * Radio B carries the node under test, included as NodeID 2. Radios A and C carry nodes
  * scripted by the test on bare MACs: the controller (NodeID 1) and another node (NodeID 3).
+ * With @ref on_lr set, the network is one of Long Range, where the node has another NodeID.
  */
 
 #ifndef ZWAVE_TESTS_APP_HARNESS_H_
@@ -36,7 +37,7 @@
 /** How long the node may take to answer. */
 #define SETTLE      K_MSEC(200)
 /** Most frames a scripted node records. */
-#define MAX_LOG     16
+#define MAX_LOG     32
 
 static const struct device *const radio_a = DEVICE_DT_GET(DT_NODELABEL(radio_a));
 static const struct device *const radio_b = DEVICE_DT_GET(DT_NODELABEL(radio_b));
@@ -45,7 +46,19 @@ static const struct device *const radio_c = DEVICE_DT_GET(DT_NODELABEL(radio_c))
 /** A frame a scripted node received, with a copy of its payload. */
 struct logged {
 	/** Source NodeID. */
-	uint8_t src;
+	uint16_t src;
+	/** Destination NodeID. */
+	uint16_t dst;
+	/** HomeID. */
+	uint32_t home_id;
+	/** Uptime at which it came, in ms. */
+	int64_t time;
+	/** Channel. */
+	uint8_t channel;
+	/** Data rate, an @ref zwave_radio_rate. */
+	uint8_t rate;
+	/** Whether it asks for an ACK. */
+	bool ack_req;
 	/** Payload length. */
 	uint8_t len;
 	/** Copy of the payload. */
@@ -62,6 +75,11 @@ struct peer {
 
 static struct peer ctl, other;
 
+/** NodeID of the node under test. */
+static uint16_t dut = DUT;
+/** Whether the network is one of Long Range. */
+static bool on_lr;
+
 /** Scripted node MAC callback: record everything. */
 static inline void peer_rx(struct zwave_mac *mac, const struct zwave_mac_frame *f, void *user_data)
 {
@@ -73,6 +91,12 @@ static inline void peer_rx(struct zwave_mac *mac, const struct zwave_mac_frame *
 		struct logged *l = &p->log[p->log_len++];
 
 		l->src = f->src;
+		l->dst = f->dst;
+		l->home_id = f->home_id;
+		l->time = k_uptime_get();
+		l->channel = f->channel;
+		l->rate = f->rate;
+		l->ack_req = f->ack_req;
 		l->len = f->payload_len;
 		memcpy(l->data, f->payload, f->payload_len);
 	}
@@ -86,14 +110,14 @@ static inline void peer_rx(struct zwave_mac *mac, const struct zwave_mac_frame *
  * @param data The command.
  * @param len Its length.
  */
-static inline void send_from(struct peer *p, uint8_t dst, const uint8_t *data, uint8_t len)
+static inline void send_from(struct peer *p, uint16_t dst, const uint8_t *data, uint8_t len)
 {
 	const struct zwave_mac_tx tx = {
 		.dst = dst,
 		.seq = (p->seq++ % 0xF) + 1,
-		.ack_req = dst != ZWAVE_NODE_ID_BROADCAST,
+		.ack_req = dst != ZWAVE_NODE_ID_BROADCAST && dst != ZWAVE_NODE_ID_LR_BROADCAST,
 		.channel = EU_CH_R1_R2,
-		.rate = ZWAVE_RADIO_RATE_R2,
+		.rate = on_lr ? ZWAVE_RADIO_RATE_LR1 : ZWAVE_RADIO_RATE_R2,
 		.payload = data,
 		.payload_len = len,
 	};
@@ -107,7 +131,7 @@ static inline void send_from(struct peer *p, uint8_t dst, const uint8_t *data, u
 #define CTL_SEND(...)                                                                              \
 	do {                                                                                       \
 		const uint8_t cmd_[] = {__VA_ARGS__};                                              \
-		send_from(&ctl, DUT, cmd_, sizeof(cmd_));                                          \
+		send_from(&ctl, dut, cmd_, sizeof(cmd_));                                          \
 	} while (0)
 
 /**
@@ -123,7 +147,7 @@ static inline const struct logged *find(const struct peer *p, const uint8_t *dat
 	for (size_t i = 0; i < p->log_len; i++) {
 		const struct logged *l = &p->log[i];
 
-		if (l->src == DUT && l->len >= len && memcmp(l->data, data, len) == 0) {
+		if (l->src == dut && l->len >= len && memcmp(l->data, data, len) == 0) {
 			return l;
 		}
 	}
@@ -210,18 +234,27 @@ static struct {
 static const uint8_t net_key[S2_KEY_LEN] = {0x10, 0x21, 0x32, 0x43, 0x54, 0x65, 0x76, 0x87,
 					    0x98, 0xA9, 0xBA, 0xCB, 0xDC, 0xED, 0xFE, 0x0F};
 
-static inline size_t cs_aad(uint8_t *aad, uint8_t src, uint8_t dst, const uint8_t *f, uint8_t len,
+static inline size_t cs_aad(uint8_t *aad, uint16_t src, uint16_t dst, const uint8_t *f, uint8_t len,
 			    uint8_t hdr)
 {
-	aad[0] = src;
-	aad[1] = dst;
-	sys_put_be32(HOME_ID, &aad[2]);
-	sys_put_be16(len, &aad[6]);
-	aad[8] = f[2];
-	aad[9] = f[3];
-	memcpy(&aad[10], &f[4], hdr - 4);
+	size_t n = 0;
 
-	return 10 + hdr - 4;
+	/* 5046 clause 4.2.6.4.6: both NodeIDs in two bytes if one needs them. */
+	if (on_lr) {
+		sys_put_be16(src, &aad[0]);
+		sys_put_be16(dst, &aad[2]);
+		n = 4;
+	} else {
+		aad[n++] = src;
+		aad[n++] = dst;
+	}
+	sys_put_be32(HOME_ID, &aad[n]);
+	sys_put_be16(len, &aad[n + 4]);
+	aad[n + 6] = f[2];
+	aad[n + 7] = f[3];
+	memcpy(&aad[n + 8], &f[4], hdr - 4);
+
+	return n + 8 + hdr - 4;
 }
 
 /** Answer the node's Nonce Get with a fresh REI; our SPAN is then gone. */
@@ -234,7 +267,7 @@ static inline void cs_nonce_report(void)
 	}
 	memcpy(&rsp[4], cs.rei, S2_EI_LEN);
 	cs.span_sec = ZWAVE_SEC_NONE;
-	send_from(&ctl, DUT, rsp, sizeof(rsp));
+	send_from(&ctl, dut, rsp, sizeof(rsp));
 }
 
 /**
@@ -264,7 +297,7 @@ static inline size_t cs_decrypt(uint8_t sec, uint8_t *out)
 		}
 	}
 	zassert_equal(cs.span_sec, sec, "no SPAN for this class");
-	aad_len = cs_aad(aad, DUT, CTL, l->data, l->len, hdr);
+	aad_len = cs_aad(aad, dut, CTL, l->data, l->len, hdr);
 	zassert_ok(s2_drbg_generate(&cs.span, nonce));
 	zassert_ok(s2_ccm_decrypt(cs.keys[sec].ccm, nonce, aad, aad_len, &l->data[hdr],
 				  l->len - hdr, out),
@@ -332,7 +365,7 @@ static inline void cs_send_ext(uint8_t sec, const uint8_t *uext, uint8_t ulen, c
 		uint8_t mei[S2_SEED_LEN];
 		const struct logged *l;
 
-		send_from(&ctl, DUT, get, sizeof(get));
+		send_from(&ctl, dut, get, sizeof(get));
 		l = find(&ctl, (const uint8_t[]){0x9F, 0x02}, 2);
 		zassert_not_null(l, "no Nonce Report");
 		zassert_equal(l->data[3], 0x01, "no SOS");
@@ -359,10 +392,10 @@ static inline void cs_send_ext(uint8_t sec, const uint8_t *uext, uint8_t ulen, c
 	len += elen;
 	zassert_ok(s2_drbg_generate(&cs.span, nonce));
 	zassert_ok(s2_ccm_encrypt(cs.keys[sec].ccm, nonce, aad,
-				  cs_aad(aad, CTL, DUT, f, n + len + S2_TAG_LEN, n), &f[n], len));
+				  cs_aad(aad, CTL, dut, f, n + len + S2_TAG_LEN, n), &f[n], len));
 	cs.last_len = n + len + S2_TAG_LEN;
 	memcpy(cs.last, f, cs.last_len);
-	send_from(&ctl, DUT, f, cs.last_len);
+	send_from(&ctl, dut, f, cs.last_len);
 }
 
 static inline void cs_send(uint8_t sec, const uint8_t *cmd, uint8_t len)
@@ -375,5 +408,103 @@ static inline void cs_send(uint8_t sec, const uint8_t *cmd, uint8_t len)
 		const uint8_t cmd_[] = {__VA_ARGS__};                                              \
 		cs_send(sec, cmd_, sizeof(cmd_));                                                  \
 	} while (0)
+
+/** The network key the controller has for each S2 class. */
+static inline void s2_net_key(uint8_t sec, uint8_t key[S2_KEY_LEN])
+{
+	memcpy(key, net_key, S2_KEY_LEN);
+	key[0] ^= sec - ZWAVE_SEC_S2_UNAUTH;
+}
+
+/** Keys the node requests in its KEX Report. */
+static uint8_t requested = 0x03;
+
+/** Ask for the KEX Report and grant @p granted, up to the node's public key @p pub_b. */
+static inline void s2_grant(uint8_t granted, uint8_t pub_b[S2_X25519_LEN])
+{
+	const struct logged *l;
+	uint8_t dsk[ZWAVE_DSK_LEN];
+
+	memset(&cs, 0, sizeof(cs));
+	if (!on_lr) {
+		zwave_s2_included();
+	}
+	CTL_SEND(0x9F, 0x04);                                  /* KEX Get */
+	EXPECT(&ctl, 0x9F, 0x05, 0x04, 0x02, 0x01, requested); /* NLS supported */
+	CTL_SEND(0x9F, 0x06, 0x00, 0x02, 0x01, granted);       /* KEX Set */
+	l = find(&ctl, (const uint8_t[]){0x9F, 0x08, 0x00}, 3);
+	zassert_not_null(l, "no Public Key Report");
+	zassert_equal(l->len, 3 + S2_X25519_LEN);
+	memcpy(pub_b, &l->data[3], S2_X25519_LEN);
+	zassert_ok(zwave_app_dsk(dsk));
+	if (granted & 0x06) {
+		/* The user enters the PIN. */
+		zassert_equal(sys_get_be16(pub_b), 0, "the PIN is not obfuscated");
+		memcpy(pub_b, dsk, 2);
+	}
+	zassert_mem_equal(pub_b, dsk, ZWAVE_DSK_LEN, "public key is not the DSK");
+}
+
+/** Send the controller's public key for that of the node, @p pub_b. */
+static inline void s2_public_key(const uint8_t pub_b[S2_X25519_LEN])
+{
+	uint8_t priv_a[S2_X25519_LEN], pub_a[S2_X25519_LEN], shared[S2_X25519_LEN];
+	uint8_t pkr[3 + S2_X25519_LEN] = {0x9F, 0x08, 0x01};
+
+	for (size_t i = 0; i < sizeof(priv_a); i++) {
+		priv_a[i] = i + 1;
+	}
+	zassert_ok(s2_x25519_public(priv_a, pub_a));
+	zassert_ok(s2_x25519_shared(priv_a, pub_b, shared));
+	zassert_ok(s2_temp_keys(shared, pub_a, pub_b, &cs.keys[ZWAVE_SEC_TEMP]));
+	memcpy(&pkr[3], pub_a, S2_X25519_LEN);
+	send_from(&ctl, dut, pkr, sizeof(pkr));
+}
+
+/** Bootstrap up to the KEX Set (Echo) with @p granted. */
+static inline void s2_temp_channel(uint8_t granted)
+{
+	uint8_t pub_b[S2_X25519_LEN];
+
+	s2_grant(granted, pub_b);
+	s2_public_key(pub_b);
+	/* The node needs a nonce for the temporary key, then echoes KEX Set. */
+	zassert_not_null(find(&ctl, (const uint8_t[]){0x9F, 0x01}, 2), "no Nonce Get");
+	cs_nonce_report();
+	CS_EXPECT(ZWAVE_SEC_TEMP, 0x9F, 0x06, 0x01, 0x02, 0x01, granted);
+}
+
+/** Send the network key of @p sec, up to the node's Network Key Verify. */
+static inline void s2_send_key(uint8_t sec)
+{
+	uint8_t nkr[3 + S2_KEY_LEN] = {0x9F, 0x0A, BIT(sec - ZWAVE_SEC_S2_UNAUTH)};
+
+	s2_net_key(sec, &nkr[3]);
+	zassert_ok(s2_network_key_expand(&nkr[3], &cs.keys[sec]));
+	cs_send(ZWAVE_SEC_TEMP, nkr, sizeof(nkr));
+	/* Network Key Verify with the new key, after a nonce for it. */
+	zassert_not_null(find(&ctl, (const uint8_t[]){0x9F, 0x01}, 2), "no Nonce Get");
+	cs_nonce_report();
+	CS_EXPECT(sec, 0x9F, 0x0B);
+}
+
+/** Bootstrap the node with @p granted, as the including controller (5046 Figure 4.19). */
+static inline void s2_bootstrap_keys(uint8_t granted)
+{
+	s2_temp_channel(granted);
+	CS_SEND(ZWAVE_SEC_TEMP, 0x9F, 0x05, 0x05, 0x02, 0x01, requested); /* KEX Report (Echo) */
+	/* The keys one by one, highest first. */
+	for (uint8_t sec = ZWAVE_SEC_S2_ACCESS; sec >= ZWAVE_SEC_S2_UNAUTH; sec--) {
+		uint8_t bit = BIT(sec - ZWAVE_SEC_S2_UNAUTH);
+
+		if (!(granted & bit)) {
+			continue;
+		}
+		CS_EXPECT(ZWAVE_SEC_TEMP, 0x9F, 0x09, bit); /* Network Key Get */
+		s2_send_key(sec);
+		CS_SEND(ZWAVE_SEC_TEMP, 0x9F, 0x0C, 0x02); /* Transfer End: key verified */
+	}
+	CS_EXPECT(ZWAVE_SEC_TEMP, 0x9F, 0x0C, 0x01); /* Transfer End: key request complete */
+}
 
 #endif /* ZWAVE_TESTS_APP_HARNESS_H_ */
