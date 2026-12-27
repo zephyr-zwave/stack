@@ -36,6 +36,7 @@ manifest:
           - tf-psa-crypto
           - bsim           # BabbleSim: its Makefile and base components
           - babblesim_base
+          - babblesim_ext_libCryptov1  # OpenSSL's libcrypto, for BabbleSim
           - babblesim_ext_2G4_libPhyComv1  # Zephyr's FindBabbleSim.cmake requires the
           - babblesim_ext_2G4_phy_v1       # 2.4 GHz phy, which this board does not use
     # Sub-GHz BabbleSim: the phy, its library, channel, modem and test device, and the RAIL models.
