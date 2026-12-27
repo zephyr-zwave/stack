@@ -48,6 +48,7 @@ static void press(void)
 {
 	ctl.log_len = 0;
 	zwave_app_wake_up();
+	k_sleep(K_SECONDS(1));
 	k_sleep(SETTLE);
 	CS_EXPECT(AUTH, 0x84, 0x07);
 }
@@ -154,7 +155,8 @@ ZTEST(zwave_sensor, test_interval)
 	CS_SEND(AUTH, 0x84, 0x04, 0x00, 0x00, 0x00, CTL);
 	CS_SEND(AUTH, 0x84, 0x08);
 	ctl.log_len = 0;
-	k_sleep(K_SECONDS(200));
+	/* Longer than the shortest interval, which 0 must not be taken for. */
+	k_sleep(K_SECONDS(70));
 	zassert_is_null(find(&ctl, (const uint8_t[]){0x9F, 0x03}, 2), "woke without a timer");
 }
 
@@ -177,12 +179,34 @@ ZTEST(zwave_sensor, test_stored)
 /** 5046 2.2.76: the door's events, sent while asleep, and what the node supports. */
 ZTEST(zwave_sensor, test_notification)
 {
+	uint8_t session;
+
 	set_up();
 
 	zwave_app_door_update(true);
 	k_sleep(SETTLE);
 	expect_door(0x16);
 	k_sleep(K_SECONDS(5));
+	ctl.log_len = 0;
+	zwave_app_door_update(false);
+	k_sleep(SETTLE);
+	expect_door(0x17);
+
+	/* A Wake Up Notification waits until the door report is confirmed. */
+	k_sleep(K_SECONDS(5));
+	ctl.log_len = 0;
+	zwave_app_door_update(true);
+	zwave_app_wake_up();
+	k_sleep(SETTLE);
+	(void)CS_EXPECT_SUPERVISED(AUTH, 0x71, 0x05, 0x00, 0x00, 0x00, 0xFF, 0x06, 0x16, 0x00);
+	ctl.log_len = 0;
+	k_msleep(1300);
+	/* The repetition, not the notification. */
+	session = CS_EXPECT_SUPERVISED(AUTH, 0x71, 0x05, 0x00, 0x00, 0x00, 0xFF, 0x06, 0x16, 0x00);
+	ctl.log_len = 0;
+	CS_SEND(AUTH, 0x6C, 0x02, session, 0xFF, 0x00);
+	k_msleep(500);
+	CS_EXPECT(AUTH, 0x84, 0x07);
 	ctl.log_len = 0;
 	zwave_app_door_update(false);
 	k_sleep(SETTLE);

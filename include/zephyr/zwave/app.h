@@ -197,7 +197,8 @@ void zwave_app_battery_update(uint8_t percent);
 
 /**
  * @brief Wake a sleeping node by hand: send a Wake Up Notification, and stay awake for the
- *	  answer; needs CONFIG_ZWAVE_APP_WAKE_UP. Nothing in no network.
+ *	  answer; needs CONFIG_ZWAVE_APP_WAKE_UP. Nothing in no network. It is sent a second
+ *	  later, and after any Lifeline report was confirmed.
  */
 void zwave_app_wake_up(void);
 

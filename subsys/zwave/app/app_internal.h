@@ -205,6 +205,9 @@ int zwave_cc_send(uint8_t dst, uint8_t sec, const uint8_t *data, uint8_t len);
  */
 void zwave_cc_reply(const struct zwave_cc_ctx *ctx, const uint8_t *data, uint8_t len);
 
+/** @brief Whether a Lifeline report still waits for its Supervision Report. */
+bool zwave_cc_lifeline_pending(void);
+
 /**
  * @brief Report a state change to the Lifeline (5046 clause 7.2.6.3.2).
  *

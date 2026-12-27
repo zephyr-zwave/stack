@@ -42,6 +42,13 @@
 #define INTERVAL_STEP_S     60
 /** How long the node stays awake after the last command of a Wake Up period, in ms. */
 #define AWAKE_MS            10000
+/**
+ * Time from a wake-up by hand to the notification, in ms: a controller that answers the NIF of
+ * learn mode, sent with the same press, is done by then.
+ */
+#define BY_HAND_MS          1000
+/** Time until another try while a Lifeline report is not confirmed, in ms. */
+#define BUSY_MS             100
 
 /** What a controller sets, stored. */
 static struct zwave_wake_up_stored config = {.interval_s = INTERVAL_DEFAULT_S};
@@ -50,6 +57,8 @@ static bool awake;
 
 static void interval_fn(struct k_work *work);
 static K_WORK_DELAYABLE_DEFINE(interval_work, interval_fn);
+static void notify_fn(struct k_work *work);
+static K_WORK_DELAYABLE_DEFINE(notify_work, notify_fn);
 static void end_fn(struct k_work *work);
 static K_WORK_DELAYABLE_DEFINE(end_work, end_fn);
 
@@ -85,12 +94,16 @@ static void notify_fn(struct k_work *work)
 	struct zwave_nwk *nwk = zwave_app_nwk();
 	const uint8_t dst = config.node != 0 ? config.node : zwave_nwk_suc_id(nwk);
 
-	ARG_UNUSED(work);
-
 	/* shortcut: without a destination nothing is told; broadcast it if a controller without
 	 * S2 and SUC route ever needs to learn of the node so.
 	 */
 	if (zwave_nwk_node_id(nwk) == ZWAVE_NODE_ID_UNINIT || dst == 0) {
+		return;
+	}
+	/* Two S2 exchanges at once would cross and lose the nonce synchronisation. */
+	if (zwave_cc_lifeline_pending()) {
+		(void)k_work_reschedule_for_queue(
+			&zwave_app_workq, k_work_delayable_from_work(work), K_MSEC(BUSY_MS));
 		return;
 	}
 	awake = true;
@@ -99,19 +112,17 @@ static void notify_fn(struct k_work *work)
 	stay();
 }
 
-static K_WORK_DEFINE(notify_work, notify_fn);
-
 static void interval_fn(struct k_work *work)
 {
 	ARG_UNUSED(work);
 
 	schedule();
-	notify_fn(NULL);
+	(void)k_work_reschedule_for_queue(&zwave_app_workq, &notify_work, K_NO_WAIT);
 }
 
 void zwave_app_wake_up(void)
 {
-	(void)k_work_submit_to_queue(&zwave_app_workq, &notify_work);
+	(void)k_work_reschedule_for_queue(&zwave_app_workq, &notify_work, K_MSEC(BY_HAND_MS));
 }
 
 void zwave_wake_up_included(void)
@@ -197,6 +208,7 @@ static void reset(void)
 	awake = false;
 	(void)k_work_cancel_delayable(&end_work);
 	(void)k_work_cancel_delayable(&interval_work);
+	(void)k_work_cancel_delayable(&notify_work);
 }
 
 /* Never in the Lifeline (5046 clause 3.2.48.2). */

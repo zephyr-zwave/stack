@@ -233,6 +233,19 @@ static void supervised_send(uint8_t node, const uint8_t *data, uint8_t len)
 	k_work_reschedule_for_queue(&zwave_app_workq, &supervised_work, K_NO_WAIT);
 }
 
+bool zwave_cc_lifeline_pending(void)
+{
+	bool pending = false;
+
+	k_mutex_lock(&supervised_lock, K_FOREVER);
+	ARRAY_FOR_EACH_PTR(supervised, e) {
+		pending |= e->node != 0;
+	}
+	k_mutex_unlock(&supervised_lock);
+
+	return pending;
+}
+
 /** A Supervision Report: whatever its status, the report of this session was delivered. */
 static void supervised_confirm(const struct zwave_cc_ctx *ctx, uint8_t sid)
 {
