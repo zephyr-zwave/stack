@@ -77,6 +77,11 @@ struct zwave_nwk_node_info {
 	 * 0 for an AL node.
 	 */
 	uint16_t fl_interval_ms;
+	/**
+	 * Whether it sleeps with its radio off, which no beam wakes: a Reporting Sleeping End
+	 * Node (5046 clause 8.4.7). @ref fl_interval_ms is then 0.
+	 */
+	bool sleeping;
 };
 
 /** Network events. */
@@ -531,13 +536,33 @@ void zwave_nwk_set_routes(struct zwave_nwk *nwk, const struct zwave_nwk_routes *
 int zwave_nwk_change_region(struct zwave_nwk *nwk, enum zwave_radio_region region);
 
 /**
- * @brief Keep an FL node awake, e.g. while it waits for a slow peer. It sleeps by itself
- *	  otherwise, except in learn mode and in no network. Does nothing on an AL node.
+ * @brief Keep a node that sleeps awake, e.g. while it waits for a slow peer. It sleeps by
+ *	  itself otherwise, except in learn mode; an FL node also not in no network. Does nothing
+ *	  on an AL node.
  *
  * @param nwk The network layer.
  * @param on Whether to keep it awake.
  */
 void zwave_nwk_keep_awake(struct zwave_nwk *nwk, bool on);
+
+/**
+ * @brief The SUC, as the node knows it from its return routes (5006 clause 4.5.9.5).
+ *
+ * @param nwk The network layer.
+ * @return Its NodeID, or 0 if it knows none.
+ */
+uint8_t zwave_nwk_suc_id(struct zwave_nwk *nwk);
+
+/**
+ * @brief Whether a node is always on: it listens, and repeats for others.
+ *
+ * @param info The node.
+ * @return Whether it is neither an FL node nor a sleeping one.
+ */
+static inline bool zwave_nwk_always_on(const struct zwave_nwk_node_info *info)
+{
+	return info->fl_interval_ms == 0 && !info->sleeping;
+}
 
 /**
  * @brief Enable or disable Network Layer Security (5046 clause 4.2.7): when enabled, the network

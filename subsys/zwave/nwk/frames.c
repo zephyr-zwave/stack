@@ -189,8 +189,9 @@ int zwave_nwk_nif_encode(const struct zwave_nwk_node_info *info, bool ch3, uint8
 
 	buf[0] = ZWAVE_CC_PROTOCOL;
 	buf[1] = ZWAVE_CMD_NODE_INFO;
-	/* Every data rate of the channel configuration is supported; only an AL node repeats. */
-	buf[2] = (info->fl_interval_ms == 0 ? NIF0_LISTENING | NIF0_ROUTING : 0) |
+	/* Every data rate of the channel configuration is supported; only an always listening node
+	 * repeats. */
+	buf[2] = (zwave_nwk_always_on(info) ? NIF0_LISTENING | NIF0_ROUTING : 0) |
 		 (ch3 ? 0 : NIF0_SPEED_9K6 | NIF0_SPEED_40K) |
 		 FIELD_PREP(NIF0_PROTOCOL_VERSION, NIF_PROTOCOL_VERSION);
 	buf[3] = NIF1_OPTIONAL | NIF1_BEAM | NIF1_SPECIFIC_DEVICE |
@@ -226,7 +227,7 @@ int zwave_nwk_lr_nif_encode(const struct zwave_nwk_node_info *info, enum zwave_l
 
 	*p++ = ZWAVE_CC_LONG_RANGE;
 	*p++ = cmd;
-	*p++ = info->fl_interval_ms == 0 ? NIF0_LISTENING : 0;
+	*p++ = zwave_nwk_always_on(info) ? NIF0_LISTENING : 0;
 	*p++ = (info->fl_interval_ms == ZWAVE_MAC_FL_1000MS ? NIF1_SENSOR_1000MS : 0) |
 	       (smart_start ? NIF1_BEAM : 0) |
 	       (info->basic != ZWAVE_NWK_BASIC_END_NODE ? NIF1_CONTROLLER : 0);

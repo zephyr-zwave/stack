@@ -661,6 +661,42 @@ ZTEST(zwave_mac, test_fl_send)
 	zassert_true(b_answers(), "asleep though not allowed");
 }
 
+/** 5046 8.4.7: a sleeping node is deaf, also to beams, until it sends or is kept awake. */
+ZTEST(zwave_mac, test_sleeping)
+{
+	const struct zwave_mac_tx tx = {
+		.dst = NODE_A,
+		.seq = SEQ,
+		.ack_req = true,
+		.channel = EU_CH_R1_R2,
+		.rate = ZWAVE_RADIO_RATE_R2,
+	};
+
+	zassert_ok(zwave_mac_stop(&mac_b));
+	zwave_mac_set_sleeping(&mac_b, true);
+	zassert_ok(zwave_mac_start(&mac_b));
+	zwave_mac_allow_sleep(&mac_b, true);
+	k_msleep(FL_AWAKE_MS + MSEC_PER_SEC / 2);
+	zassert_false(b_answers(), "B is awake");
+	zassert_false(b_answers_beam(NODE_B, HOME_ID_HASH), "a beam woke B");
+
+	zassert_ok(zwave_mac_send(&mac_b, &tx));
+	zassert_true(b_answers());
+	k_msleep(FL_AWAKE_MS + MSEC_PER_SEC / 2);
+	zassert_false(b_answers(), "B did not go back to sleep");
+
+	/* Kept awake, it stays so whatever it hears; a send ends it no sooner. */
+	zwave_mac_allow_sleep(&mac_b, false);
+	zwave_mac_allow_sleep(&mac_b, true);
+	zwave_mac_stay_awake(&mac_b, 3 * FL_AWAKE_MS);
+	zassert_ok(zwave_mac_send(&mac_b, &tx));
+	k_msleep(2 * FL_AWAKE_MS);
+	zassert_true(b_answers(), "slept though kept awake");
+	zwave_mac_stay_awake(&mac_b, 0);
+	k_msleep(MSEC_PER_SEC / 2);
+	zassert_false(b_answers(), "not asleep at once");
+}
+
 /** ACKs of B that C heard. */
 static size_t b_acks(void)
 {

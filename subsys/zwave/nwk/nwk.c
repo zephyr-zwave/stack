@@ -497,13 +497,18 @@ static void smart_start_fn(struct k_work *work)
 /**
  * @brief Let an FL node sleep if nothing needs it awake; call after any of that changed.
  *
- * shortcut: a node in no network never sleeps, not even between SmartStart requests; do so if
- * a node must wait for its inclusion on battery.
+ * A node that sleeps with its radio off also does so in no network and between SmartStart
+ * requests. shortcut: an FL node never sleeps in no network; do so if one must wait for its
+ * inclusion on battery.
  */
 static void update_sleep(struct zwave_nwk *nwk)
 {
-	zwave_mac_allow_sleep(&nwk->mac, nwk->node_id != ZWAVE_NODE_ID_UNINIT && !nwk->learning &&
-						 !nwk->keep_awake);
+	/* S2 also calls this while the application resets, before zwave_nwk_init(). */
+	const bool idle = nwk->info != NULL && nwk->info->sleeping
+				  ? !nwk->learning || (nwk->smart_start && !nwk->learn_included)
+				  : nwk->node_id != ZWAVE_NODE_ID_UNINIT && !nwk->learning;
+
+	zwave_mac_allow_sleep(&nwk->mac, idle && !nwk->keep_awake);
 }
 
 void zwave_nwk_update_promiscuous(struct zwave_nwk *nwk)
@@ -751,8 +756,7 @@ static void get_nodes_in_range(struct zwave_nwk *nwk, uint8_t src, const uint8_t
 	}
 }
 
-/** The SUC, as learned from its return routes (5006 clause 4.5.9.5), or 0. */
-static uint8_t suc_node_id(struct zwave_nwk *nwk)
+uint8_t zwave_nwk_suc_id(struct zwave_nwk *nwk)
 {
 	uint8_t suc = ZWAVE_NODE_ID_UNINIT;
 
@@ -831,7 +835,7 @@ static void assign_return_route(struct zwave_nwk *nwk, const uint8_t *p, uint8_t
 		forget_other_sucs(nwk, dst);
 		suc = dst;
 	} else {
-		suc = suc_node_id(nwk);
+		suc = zwave_nwk_suc_id(nwk);
 	}
 	for (int i = 0; i < CONFIG_ZWAVE_NWK_RETURN_ROUTE_DESTS && slot < 0; i++) {
 		if (nwk->route_dst[i] == dst) {
@@ -918,7 +922,7 @@ static void assign_priority_route(struct zwave_nwk *nwk, const uint8_t *p, uint8
 /** Pass a lost node's call for help on to the SUC (5006 clause 4.3.2.22.3). */
 static void forward_lost(struct zwave_nwk *nwk, uint8_t src, const uint8_t *p, uint8_t len)
 {
-	uint8_t suc = suc_node_id(nwk);
+	uint8_t suc = zwave_nwk_suc_id(nwk);
 
 	if (suc != ZWAVE_NODE_ID_UNINIT && suc != src) {
 		(void)zwave_nwk_send(nwk, suc, p, len);
@@ -1017,6 +1021,8 @@ static void handle_dlpdu(struct zwave_nwk *nwk, const struct zwave_mac_frame *f,
 				nwk->learn_included = true;
 				/* SmartStart runs without it until here. */
 				restart_learn_timeout(nwk);
+				/* The rest of the inclusion comes when it comes. */
+				update_sleep(nwk);
 			}
 		}
 		break;
@@ -1061,9 +1067,9 @@ static void handle_dlpdu(struct zwave_nwk *nwk, const struct zwave_mac_frame *f,
 		}
 		break;
 	case ZWAVE_CMD_SET_NWI_MODE:
-		/* An FL node repeats nothing. */
+		/* A node that sleeps repeats nothing. */
 		if (len < NWI_LEN || f->home_id != nwk->home_id ||
-		    nwk->node_id == ZWAVE_NODE_ID_UNINIT || nwk->info->fl_interval_ms != 0) {
+		    nwk->node_id == ZWAVE_NODE_ID_UNINIT || !zwave_nwk_always_on(nwk->info)) {
 			break;
 		}
 		if (p[NWI_MODE] == NWI_MODE_ON) {
@@ -1366,8 +1372,8 @@ static void handle_routed(struct zwave_nwk *nwk, const struct zwave_mac_frame *f
 		k_uptime_get() - nwk->routed_time < ROUTED_DUPLICATE_MS;
 
 	if (member && h.hops < h.repeaters && h.repeater[h.hops] == nwk->node_id) {
-		/* An FL node does not repeat (5006 clause 3.3.5.2). */
-		if (nwk->info->fl_interval_ms != 0) {
+		/* A node that sleeps does not repeat (5006 clause 3.3.5.2). */
+		if (!zwave_nwk_always_on(nwk->info)) {
 			return;
 		}
 		repeat(nwk, f, &h, again);
@@ -1447,7 +1453,7 @@ static void queue_explore(struct zwave_nwk *nwk, const struct zwave_mac_frame *f
 {
 	uint32_t wait_ms = sys_rand32_get() % (h->interval_ms + 1);
 
-	if (nwk->info->fl_interval_ms != 0 || h->ttl == 0 ||
+	if (!zwave_nwk_always_on(nwk->info) || h->ttl == 0 ||
 	    h->repeaters >= ZWAVE_NWK_MAX_REPEATERS) {
 		return;
 	}
@@ -1582,7 +1588,7 @@ static void handle_explore(struct zwave_nwk *nwk, const struct zwave_mac_frame *
 			k_work_cancel_delayable(&r->work);
 		}
 		/* The last repeater is the first to repeat, at once. */
-		if (nwk->info->fl_interval_ms == 0 && f->dst != nwk->node_id && h.repeaters != 0 &&
+		if (zwave_nwk_always_on(nwk->info) && f->dst != nwk->node_id && h.repeaters != 0 &&
 		    h.repeater[h.repeaters - 1] == nwk->node_id) {
 			h.ttl++;
 			h.repeaters--;
@@ -1800,6 +1806,8 @@ int zwave_nwk_init(struct zwave_nwk *nwk, const struct device *radio,
 	if (ret != 0) {
 		return ret;
 	}
+
+	zwave_mac_set_sleeping(&nwk->mac, info->sleeping);
 
 	return zwave_mac_set_fl(&nwk->mac, info->fl_interval_ms);
 }
@@ -2451,6 +2459,7 @@ int zwave_nwk_smart_start(struct zwave_nwk *nwk, uint32_t nwi_home_id, uint32_t 
 	zwave_nwk_update_promiscuous(nwk);
 	/* An Assign IDs Command comes on the Auth HomeID (5006 clause 4.3.2.35). */
 	zwave_nwk_set_address(nwk, auth_home_id, ZWAVE_NODE_ID_UNINIT);
+	update_sleep(nwk);
 	k_work_reschedule_for_queue(&nwk->workq, &nwk->smart_start_work, K_NO_WAIT);
 
 	return 0;

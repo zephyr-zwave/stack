@@ -267,9 +267,11 @@ struct zwave_mac {
 	uint32_t ack_home_id[2];
 	struct zwave_mac_tx_info ack_info;
 	uint16_t fl_interval_ms;
+	bool sleeping;
 	bool sleep_allowed;
 	bool asleep;
 	atomic_t awake_until;
+	atomic_t held_until;
 	struct k_work_delayable fl_work;
 	bool lr_fl_broadcast;
 	uint8_t lr_primary;
@@ -389,7 +391,26 @@ int zwave_mac_set_fl(struct zwave_mac *mac, uint16_t interval_ms);
 void zwave_mac_set_lr_fl_broadcast(struct zwave_mac *mac, bool on);
 
 /**
- * @brief Let an FL node turn its radio off between beam checks.
+ * @brief Make the node one that sleeps with its radio off, which no beam wakes: a Reporting
+ * Sleeping End Node (5046 clause 8.4.7). Call before @ref zwave_mac_start.
+ *
+ * @param mac The MAC.
+ * @param on Whether it is.
+ */
+void zwave_mac_set_sleeping(struct zwave_mac *mac, bool on);
+
+/**
+ * @brief Keep a sleeping or FL node awake for some time from now, whatever it sends and
+ * receives meanwhile. A later call replaces the time.
+ *
+ * @param mac The MAC.
+ * @param ms How long, at most 60 s; 0 lets it sleep at once, if @ref zwave_mac_allow_sleep
+ *	     allows it.
+ */
+void zwave_mac_stay_awake(struct zwave_mac *mac, uint32_t ms);
+
+/**
+ * @brief Let an FL node turn its radio off between beam checks, or a sleeping node turn it off.
  *
  * It does so once nothing was sent or received for 2 s (5046 clause 8.4.8), and wakes up to
  * send. Does nothing on an always listening node.

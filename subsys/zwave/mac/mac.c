@@ -118,7 +118,11 @@ LOG_MODULE_REGISTER(zwave_mac, CONFIG_ZWAVE_MAC_LOG_LEVEL);
 #define NOP_POWER_DAMPING 3
 
 /** How long an FL node stays awake after communicating, in ms (5046 clause 8.4.8). */
-#define FL_AWAKE_MS 2000
+#define FL_AWAKE_MS   2000
+/** Longest a node is kept awake ahead, in ms. */
+#define AWAKE_MAX_MS  60000
+/** How long until a sleeping node tries again to start its radio, in ms. */
+#define WAKE_RETRY_MS 100
 
 /** Recommended length of the beam that wakes a 1000 ms FL node, in ms... */
 #define BEAM_LONG_MS  1100
@@ -414,12 +418,23 @@ static uint8_t beam_info(const struct zwave_mac *mac)
 	}
 }
 
-/** Keep a started FL node awake for @p ms from now. */
+/** Whether the radio of the node is ever off: an FL node's, or a sleeping one's. */
+static bool sleeps(const struct zwave_mac *mac)
+{
+	return mac->fl_interval_ms != 0 || mac->sleeping;
+}
+
+/** Keep a started node that sleeps awake for @p ms from now, or as long as it is held. */
 static void stay_awake_for(struct zwave_mac *mac, uint32_t ms)
 {
 	/* Stopped, nothing may be scheduled: the MAC may be initialized again. */
-	if (mac->started && mac->fl_interval_ms != 0) {
-		atomic_set(&mac->awake_until, (atomic_val_t)(k_uptime_get_32() + ms));
+	if (mac->started && sleeps(mac)) {
+		const uint32_t now = k_uptime_get_32();
+		/* Far from now, the end is one of long ago that the clock came round to. */
+		const uint32_t held = (uint32_t)atomic_get(&mac->held_until) - now;
+
+		ms = held > AWAKE_MAX_MS ? ms : MAX(ms, held);
+		atomic_set(&mac->awake_until, (atomic_val_t)(now + ms));
 		k_work_reschedule(&mac->fl_work, K_MSEC(ms));
 	}
 }
@@ -721,7 +736,7 @@ static void wake_by_beam(struct zwave_mac *mac, const struct zwave_radio_beam *b
 }
 
 /**
- * @brief Put an FL node to sleep, or have it check for a beam.
+ * @brief Put a node to sleep, or have an FL node check for a beam.
  *
  * Runs on the radio's receive thread, so it must not wait for a sender, whose ACK arrives there.
  */
@@ -741,7 +756,9 @@ static void fl_work_fn(struct k_work *work)
 	}
 	if (!mac->sleep_allowed) {
 		if (wake(mac) != 0) {
-			k_work_reschedule(&mac->fl_work, K_MSEC(check_interval_ms(mac)));
+			k_work_reschedule(
+				&mac->fl_work,
+				K_MSEC(mac->sleeping ? WAKE_RETRY_MS : check_interval_ms(mac)));
 		}
 		goto out;
 	}
@@ -752,6 +769,9 @@ static void fl_work_fn(struct k_work *work)
 		}
 		(void)zwave_radio_stop(mac->radio);
 		mac->asleep = true;
+	}
+	if (mac->sleeping) {
+		goto out;
 	}
 	/* Before the check, whose length would otherwise add to the interval. */
 	k_work_reschedule(&mac->fl_work, K_MSEC(check_interval_ms(mac)));
@@ -885,6 +905,18 @@ int zwave_mac_set_fl(struct zwave_mac *mac, uint16_t interval_ms)
 	return 0;
 }
 
+void zwave_mac_set_sleeping(struct zwave_mac *mac, bool on)
+{
+	mac->sleeping = on;
+}
+
+void zwave_mac_stay_awake(struct zwave_mac *mac, uint32_t ms)
+{
+	ms = MIN(ms, AWAKE_MAX_MS);
+	atomic_set(&mac->held_until, (atomic_val_t)(k_uptime_get_32() + ms));
+	stay_awake_for(mac, ms);
+}
+
 void zwave_mac_set_lr_fl_broadcast(struct zwave_mac *mac, bool on)
 {
 	mac->lr_fl_broadcast = on;
@@ -892,10 +924,10 @@ void zwave_mac_set_lr_fl_broadcast(struct zwave_mac *mac, bool on)
 
 void zwave_mac_allow_sleep(struct zwave_mac *mac, bool allow)
 {
-	mac->sleep_allowed = allow && mac->fl_interval_ms != 0;
+	mac->sleep_allowed = allow && sleeps(mac);
 	if (allow) {
 		stay_awake(mac);
-	} else if (mac->started && mac->fl_interval_ms != 0) {
+	} else if (mac->started && sleeps(mac)) {
 		k_work_reschedule(&mac->fl_work, K_NO_WAIT);
 	}
 }
