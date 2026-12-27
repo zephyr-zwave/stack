@@ -92,7 +92,7 @@ tried in simulation only.
 | Routing table | N/A | Yes |
 | SUC and SIS, inclusion controller, primary shift, controller replication, network updates | N/A | Yes; an update always sends the whole node list. A new primary controller for a SIS that lost its own: simulation only |
 | Frequently listening (FLiRS) nodes: sleep, wake-up beam detection | Yes; waking others too, also as the last repeater of a route | Waking them: yes. It never sleeps itself |
-| Sleeping nodes that wake up by themselves (Wake Up) | Yes, with the radio off in between (`samples/zwave/door_sensor`); simulation only | A host holds back frames until the node wakes (zwave-js, in simulation) |
+| Sleeping nodes that wake up by themselves (Wake Up) | Yes, with the radio off in between (`samples/zwave/door_sensor`), on hardware too | A host holds back frames until the node wakes (zwave-js, on hardware too) |
 
 ### Security (5046 clauses 4.2.5 to 4.2.7)
 
