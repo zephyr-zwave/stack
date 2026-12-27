@@ -1379,12 +1379,17 @@ void sapi_abort(void)
 /** Request: destination, Tx options, session. */
 static void send_nop(const uint8_t *p, uint8_t len)
 {
+	/* No Operation, of the classic network or of Long Range (5006 clause 6.3.1.1). */
 	static const uint8_t nop[] = {0x00};
+	static const uint8_t lr_nop[] = {0x04, 0x00};
+	const uint16_t dst = sys_get_be16(p);
+	const bool lr = is_lr(dst);
 
 	ARG_UNUSED(len);
 
 	respond_byte(CMD_SEND_NOP, STATUS_OK);
-	transmit(CMD_SEND_NOP, sys_get_be16(p), nop, sizeof(nop), p[2], p[3]);
+	transmit(CMD_SEND_NOP, dst, lr ? lr_nop : nop, lr ? sizeof(lr_nop) : sizeof(nop), p[2],
+		 p[3]);
 }
 
 /** Request: destination, Tx options, session. */

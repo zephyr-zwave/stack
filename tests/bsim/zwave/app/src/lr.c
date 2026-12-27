@@ -87,14 +87,6 @@ static uint16_t node_id(void)
 	return zwave_nwk_node_id(zwave_app_nwk());
 }
 
-/** Put a scripted node on a frequency plan. */
-static void peer_region(struct peer *p, enum zwave_radio_region region)
-{
-	zassert_ok(zwave_mac_stop(&p->mac));
-	zassert_ok(zwave_mac_set_region(&p->mac, region));
-	zassert_ok(zwave_mac_start(&p->mac));
-}
-
 /** Boot the node under test on the US plan, with what it stored. */
 static void boot_node(void)
 {
@@ -203,7 +195,7 @@ static int send_ids(uint8_t cmd, uint32_t on_home, uint16_t dst, bool ack, uint1
 /** Whether the node acknowledges No Operation at its NodeID. */
 static bool answers(void)
 {
-	static const uint8_t nop[] = {0x00};
+	static const uint8_t nop[] = {CC_LR, 0x00};
 
 	return ctl_send_on(0, NODE_LR, true, nop, sizeof(nop)) == 0;
 }

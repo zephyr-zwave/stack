@@ -1488,7 +1488,7 @@ static int send_lr_ids(struct zwave_ctl *ctl, uint32_t home_id, uint16_t dst, bo
 /** Add the node that asked for it in Long Range (5006 clause 6.5.2). */
 static void include_lr(struct zwave_ctl *ctl, const struct zwave_ctl_nif *nif)
 {
-	static const uint8_t nop_cmd[] = {ZWAVE_CC_NO_OPERATION};
+	static const uint8_t nop_cmd[] = {ZWAVE_CC_LONG_RANGE, ZWAVE_LR_CMD_NO_OPERATION};
 	static const uint8_t complete[] = {ZWAVE_CC_LONG_RANGE,
 					   ZWAVE_LR_CMD_INCLUSION_STEP_COMPLETE};
 	const k_timepoint_t end = sys_timepoint_calc(LR_INCLUSION_TIMEOUT);
@@ -1627,6 +1627,18 @@ void zwave_ctl_lr_rx(struct zwave_ctl *ctl, const struct zwave_mac_frame *f, con
 	case ZWAVE_LR_CMD_SMART_START_INCLUDE:
 	case ZWAVE_LR_CMD_EXCLUDE_REQUEST:
 		lr_request(ctl, f, p, len);
+		break;
+	case ZWAVE_LR_CMD_REQUEST_NODE_INFO:
+		/* Not to a broadcast (5006 clause 6.3.1.3.3). */
+		if (f->home_id == ctl->home.home_id && f->dst == own_id(ctl)) {
+			uint8_t own[ZWAVE_RADIO_MAX_FRAME_SIZE];
+			const int n = zwave_nwk_lr_nif_encode(
+				ctl->nwk->info, ZWAVE_LR_CMD_NODE_INFO, own, sizeof(own));
+
+			if (n > 0) {
+				(void)zwave_nwk_reply(ctl->nwk, f->src, own, n);
+			}
+		}
 		break;
 	case ZWAVE_LR_CMD_NODE_INFO:
 		if (f->home_id == ctl->home.home_id && in_lr_list(ctl, f->src) &&
@@ -2331,7 +2343,9 @@ void zwave_ctl_get_role(struct zwave_ctl *ctl, struct zwave_ctl_role *role)
 /** Try to reach a node that listens: 0 if it has failed; see @ref zwave_ctl_remove_failed. */
 static int probe_failed(struct zwave_ctl *ctl, uint16_t node_id)
 {
-	static const uint8_t cmd[] = {ZWAVE_CC_NO_OPERATION};
+	static const uint8_t nop_cmd[] = {ZWAVE_CC_NO_OPERATION};
+	static const uint8_t lr_nop_cmd[] = {ZWAVE_CC_LONG_RANGE, ZWAVE_LR_CMD_NO_OPERATION};
+	const bool lr = node_id >= ZWAVE_NODE_ID_LR_MIN;
 	struct zwave_ctl_node node;
 	int ret = zwave_ctl_node(ctl, node_id, &node);
 
@@ -2339,7 +2353,8 @@ static int probe_failed(struct zwave_ctl *ctl, uint16_t node_id)
 		return -ENOENT;
 	}
 	if (zwave_ctl_node_listening(&node) || zwave_ctl_node_fl_interval_ms(&node) != 0) {
-		ret = ctl_send(ctl, node_id, cmd, sizeof(cmd));
+		ret = ctl_send(ctl, node_id, lr ? lr_nop_cmd : nop_cmd,
+			       lr ? sizeof(lr_nop_cmd) : sizeof(nop_cmd));
 		if (ret != -ETIMEDOUT) {
 			return ret == 0 ? -EADDRINUSE : ret;
 		}

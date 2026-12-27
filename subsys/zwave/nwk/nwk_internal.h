@@ -334,6 +334,8 @@ int zwave_nwk_nif_encode(const struct zwave_nwk_node_info *info, bool ch3, uint8
 /** Z-Wave Long Range Command Class commands (5006 clause 6.3.1). */
 enum zwave_lr_cmd {
 	/** Node Information Frame. */
+	ZWAVE_LR_CMD_NO_OPERATION = 0x00,
+	/** Node Information Frame. */
 	ZWAVE_LR_CMD_NODE_INFO = 0x01,
 	/** Request Node Information Frame. */
 	ZWAVE_LR_CMD_REQUEST_NODE_INFO = 0x02,
