@@ -2,8 +2,9 @@
 //
 // zwave-js as the host: start, add a light, switch it, remove it, with S2 and then with S0. With
 // long_range at the end, by SmartStart in Long Range instead; the light sleeps with sleeping.
+// With dual, the controller runs both networks and the light joins the classic one with S2.
 // Usage: node zwave_js.mjs <sim_pace> <simulation id> <device number> <controller's output>
-//        [long_range [sleeping]]
+//        [long_range [sleeping] | dual]
 //
 // zwave-js sees simulated time: its clock and timers are replaced, and each simulated
 // millisecond passes only once it has nothing left to do. Set ZWAVE_JS_LOG for its log.
@@ -86,7 +87,7 @@ async function scenario(cacheDir) {
 		securityKeys: { S2_Unauthenticated: key(1), S2_Authenticated: key(2),
 				S2_AccessControl: key(3), S0_Legacy: key(4) },
 		securityKeysLongRange: { S2_Authenticated: key(5), S2_AccessControl: key(6) },
-		rf: network === "long_range" ? { region: RFRegion["Europe (Long Range)"] } : undefined,
+		rf: network ? { region: RFRegion["Europe (Long Range)"] } : undefined,
 	});
 	const event = (from, name) => new Promise((r) => from.once(name, (...a) => r(a)));
 	const ready = event(driver, "driver ready");
@@ -175,12 +176,17 @@ async function scenario(cacheDir) {
 
 		log("added", node.id, JSON.stringify(result));
 		assert(!result.lowSecurity);
+		assert.equal(node.protocol, Protocols.ZWave);
 		assert.equal(controller.inclusionState, InclusionState.Idle);
 		await use(node, securityClass);
 	}
 
 	if (network === "long_range") {
 		await longRange();
+	} else if (network === "dual") {
+		/* One HomeID for both (5008 clause 3.18). */
+		assert(controller.supportsLongRange);
+		await round(InclusionStrategy.Security_S2, SecurityClass.S2_Unauthenticated);
 	} else {
 		await round(InclusionStrategy.Security_S2, SecurityClass.S2_Unauthenticated);
 		await round(InclusionStrategy.Security_S0, SecurityClass.S0_Legacy);

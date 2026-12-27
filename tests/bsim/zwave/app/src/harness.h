@@ -22,6 +22,7 @@
 #include <zephyr/ztest.h>
 
 #include "app_internal.h"
+#include "peer.h"
 #include "s2_crypto.h"
 
 /** HomeID of the network. */
@@ -36,42 +37,9 @@
 #define EU_CH_R1_R2 1
 /** How long the node may take to answer. */
 #define SETTLE      K_MSEC(200)
-/** Most frames a scripted node records. */
-#define MAX_LOG     32
-
 static const struct device *const radio_a = DEVICE_DT_GET(DT_NODELABEL(radio_a));
 static const struct device *const radio_b = DEVICE_DT_GET(DT_NODELABEL(radio_b));
 static const struct device *const radio_c = DEVICE_DT_GET(DT_NODELABEL(radio_c));
-
-/** A frame a scripted node received, with a copy of its payload. */
-struct logged {
-	/** Source NodeID. */
-	uint16_t src;
-	/** Destination NodeID. */
-	uint16_t dst;
-	/** HomeID. */
-	uint32_t home_id;
-	/** Uptime at which it came, in ms. */
-	int64_t time;
-	/** Channel. */
-	uint8_t channel;
-	/** Data rate, an @ref zwave_radio_rate. */
-	uint8_t rate;
-	/** Whether it asks for an ACK. */
-	bool ack_req;
-	/** Payload length. */
-	uint8_t len;
-	/** Copy of the payload. */
-	uint8_t data[ZWAVE_RADIO_MAX_FRAME_SIZE];
-};
-
-/** A scripted node on a bare MAC. */
-struct peer {
-	struct zwave_mac mac;
-	struct logged log[MAX_LOG];
-	size_t log_len;
-	uint8_t seq;
-};
 
 static struct peer ctl, other;
 
@@ -79,28 +47,6 @@ static struct peer ctl, other;
 static uint16_t dut = DUT;
 /** Whether the network is one of Long Range. */
 static bool on_lr;
-
-/** Scripted node MAC callback: record everything. */
-static inline void peer_rx(struct zwave_mac *mac, const struct zwave_mac_frame *f, void *user_data)
-{
-	struct peer *p = user_data;
-
-	ARG_UNUSED(mac);
-
-	if (p->log_len < MAX_LOG) {
-		struct logged *l = &p->log[p->log_len++];
-
-		l->src = f->src;
-		l->dst = f->dst;
-		l->home_id = f->home_id;
-		l->time = k_uptime_get();
-		l->channel = f->channel;
-		l->rate = f->rate;
-		l->ack_req = f->ack_req;
-		l->len = f->payload_len;
-		memcpy(l->data, f->payload, f->payload_len);
-	}
-}
 
 /**
  * @brief Send a command from a scripted node to the node under test and let it answer.
@@ -171,15 +117,6 @@ static inline const struct logged *find(const struct peer *p, const uint8_t *dat
 		zassert_is_null(find(p, exp_, sizeof(exp_)));                                      \
 	} while (0)
 
-/** Start a scripted node. */
-static inline void peer_start(struct peer *p, const struct device *radio, uint8_t node_id)
-{
-	p->log_len = 0;
-	zassert_ok(zwave_mac_init(&p->mac, radio, peer_rx, p));
-	zassert_ok(zwave_mac_set_address(&p->mac, HOME_ID, node_id));
-	zassert_ok(zwave_mac_start(&p->mac));
-}
-
 /** What the node under test stores. */
 static const char *const stored_keys[] = {"zwave/id",  "zwave/routes", "zwave/lifeline", "zwave/s2",
 					  "zwave/nls", "zwave/s0",     "zwave/fw"};
@@ -196,8 +133,8 @@ static inline void harness_start(const struct zwave_app_info *info, const struct
 	zwave_radio_stop(radio_b);
 	zwave_radio_stop(radio_c);
 	k_sleep(SETTLE);
-	peer_start(&ctl, radio_a, CTL);
-	peer_start(&other, radio_c, OTHER);
+	peer_start(&ctl, radio_a, HOME_ID, CTL);
+	peer_start(&other, radio_c, HOME_ID, OTHER);
 	zassert_ok(zwave_app_init(radio_b, info, cb));
 	for (size_t i = 0; i < ARRAY_SIZE(stored_keys); i++) {
 		(void)settings_delete(stored_keys[i]);
