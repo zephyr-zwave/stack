@@ -16,6 +16,10 @@ it sends ``zephyr.signed.bin`` in chunks, MCUboot installs it, and the new firmw
 host gets through to it. ``sysbuild.conf`` chooses MCUboot's public example key: a product needs its own.
 
 The host chooses the RF region and the transmit power, which are kept, and used after a Soft Reset.
+In the regions "USA (Long Range)" and "Europe (Long Range)" the board runs a Z-Wave Long Range network
+next to the classic one. zwave-js: option ``rf.region``. Nodes join it by SmartStart, with the protocol
+Z-Wave Long Range chosen for their QR code. The European limits on transmitting (EN 300 220) are not
+enforced in Long Range.
 
 In simulation (``efr32zg23_bsim``) the UART is a pseudoterminal, whose name the sample prints
 when it starts. ``tests/bsim/zwave/serial_api`` shows how to run zwave-js on simulated time.

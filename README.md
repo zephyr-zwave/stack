@@ -58,12 +58,12 @@ Silicon Labs' end device demo.
 | ITU-T G.9959 clause 10 | SAR (Transport Service) | Partial | As the Transport Service Command Class, below. Datagrams of up to 117 bytes, not 1350, and no sending of segmented multicasts: nothing needs them. |
 | 5006 chapter 4, 5012 | Classic network layer | Partial | End nodes and controllers; see the network layer table, and [docs/5006.md](docs/5006.md) for each clause. Some of the 5012 test cases ran on boards, with `tests/boards/zwave/conformance`; the others were checked against the code by reading. |
 | 5009, 5007, 5010 | Z-Wave Long Range PHY and MAC | Partial | Radio and MAC for the US and Europe, in simulation, with tests after the 5007 cases, and between two boards: frames with ACK, both channels, beams, dynamic power. The European rules for listening before talking and the duty cycle are not applied, and 5010 needs RF equipment. [docs/5009.md](docs/5009.md) has each requirement. |
-| 5006 chapter 6, 5008 | Z-Wave Long Range network layer | Partial | Always listening and FLiRS (1000 ms) end nodes, not controllers: SmartStart in both networks at once, S2, exclusion, in simulation after the 5008 cases. On hardware the light joined and worked on the US and European plans with Silicon Labs' controller. FLiRS nodes were tried in simulation only. [docs/5006.md](docs/5006.md) has each requirement. |
+| 5006 chapter 6, 5008 | Z-Wave Long Range network layer | Partial | Always listening and FLiRS (1000 ms) end nodes: SmartStart in both networks at once, S2, exclusion, in simulation after the 5008 cases. A controller runs both networks at once: SmartStart, exclusion, failed nodes. On hardware the light works with Silicon Labs' controller and with this one, on the US and European plans, and this controller also with Silicon Labs' end node on the US plan. FLiRS nodes were tried in simulation only. [docs/5006.md](docs/5006.md) has each requirement. |
 | 5046 chapters 2 to 6 | Command classes | Partial | 21 of 137 in part or in full, the No Operation and Z-Wave Protocol classes included; see the command class table. |
 | 5046 chapter 7 | Z-Wave Plus v2 device types | Partial | Binary Switch, always listening (`samples/zwave/light`) or battery powered (`samples/zwave/siren`), and Door Lock (`samples/zwave/door_lock`), with S2 Access Control or S0. Every command class Z-Wave Plus v2 requires is there, some in part. |
 | 5046 clauses 4.2.5 to 4.2.7 | Security | Partial | S2 version 2 and S0 for a joining node; see the security table. |
 | 5044, 5043 | SmartStart QR code, provisioning information | Partial | QR code version 1 with the ProductType, ProductID and, with Long Range, Supported Protocols TLVs; none of the other 5043 types. |
-| 5023 | Host API (Serial API) | Partial | Every command for a static controller without Long Range (`samples/zwave/serial_api`), firmware updates by the host included; [docs/5023.md](docs/5023.md) lists each, and what was left out: raw backups, bridge and end node commands. Tested with zwave-js on hardware, also over a route. |
+| 5023 | Host API (Serial API) | Partial | Every command for a static controller, Long Range and 16-bit NodeIDs included (`samples/zwave/serial_api`), firmware updates by the host included; [docs/5023.md](docs/5023.md) lists each, and what was left out: raw backups, bridge and end node commands. Tested with zwave-js on hardware, also over a route. |
 | 5032, 5037, 5042 | Registries | Yes | Lifeline commands, icon types and indicator IDs come from them. |
 
 ### Network layer (5006 chapter 4)
@@ -164,7 +164,7 @@ cannot be changed by a firmware update over Z-Wave, only by programming the chip
 | 0x00 | No Operation | v1 | v1 | Yes |  |
 | 0x01 | Z-Wave Protocol | v1 | v1 | Partial | End node network commands; see the network layer table |
 | 0x02 | Zensor Net | v1 | — | No |  |
-| 0x04 | Z-Wave Long Range | v1 | v1 | Partial | End node network commands, in builds for the US and Europe; see [docs/5006.md](docs/5006.md) |
+| 0x04 | Z-Wave Long Range | v1 | v1 | Partial | Network commands of end nodes and controllers, in builds for the US and Europe; see [docs/5006.md](docs/5006.md) |
 | 0x20 | Basic | v2 | v2 | Yes | Required for both device types. Mapped to Binary Switch or Door Lock; never in the NIF |
 | 0x21 | Controller Replication | v1 | — | No |  |
 | 0x22 | Application Status | v1 | — | No |  |
