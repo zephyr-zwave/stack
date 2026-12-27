@@ -193,6 +193,8 @@ enum setup_cmd {
 
 /** RF Region: EU. */
 #define REGION_EU             0x00
+/** RF Region Europe with Long Range. */
+#define REGION_EU_LR          0x0B
 /** RF Region: the default one, EU. */
 #define REGION_DEFAULT        0xFF
 /** RF Region: not known. */
@@ -498,14 +500,14 @@ static struct {
 	int16_t measured;
 	/** Highest transmit power in Long Range, in 0.1 dBm. */
 	int16_t lr_max;
-	/** Channel of Long Range. */
+	/** Channel of Long Range; @ref LR_CHANNEL_NONE until the host or the application chooses.
+	 */
 	uint8_t lr_channel;
 	/** NodeID Base Type; at once. */
 	uint8_t id_type;
 } __packed radio_config = {
 	.normal = CONFIG_ZWAVE_MAC_TX_POWER_NORMAL_DBM * DECI,
 	.lr_max = CONFIG_ZWAVE_MAC_TX_POWER_NORMAL_DBM * DECI,
-	.lr_channel = LR_CHANNEL_A,
 	.id_type = ID_TYPE_8_BIT,
 };
 
@@ -527,7 +529,7 @@ static const struct {
 	{0x08, ZWAVE_RADIO_REGION_CN},
 #ifdef CONFIG_ZWAVE_NWK_LR
 	{0x09, ZWAVE_RADIO_REGION_US_LR_A, ZWAVE_RADIO_REGION_US_LR_B, 0x01},
-	{0x0B, ZWAVE_RADIO_REGION_EU_LR_A, ZWAVE_RADIO_REGION_EU_LR_B, 0x00},
+	{REGION_EU_LR, ZWAVE_RADIO_REGION_EU_LR_A, ZWAVE_RADIO_REGION_EU_LR_B, 0x00},
 #endif
 	{0x20, ZWAVE_RADIO_REGION_JP},
 	{0x21, ZWAVE_RADIO_REGION_KR},
@@ -984,6 +986,19 @@ static int on_nwk_secure_send(struct zwave_nwk *n, uint16_t dst, const uint8_t *
 	return 0;
 }
 
+/**
+ * The channel of Long Range in an RF Region: the chosen one, else B in Europe and A elsewhere.
+ * EN 300 220 lets 864 MHz (A) be used 0.1 % of the time, and 866 MHz (B) 1 %.
+ */
+static uint8_t lr_channel_of(uint8_t code)
+{
+	if (radio_config.lr_channel != LR_CHANNEL_NONE) {
+		return radio_config.lr_channel;
+	}
+
+	return code == REGION_EU_LR ? LR_CHANNEL_B : LR_CHANNEL_A;
+}
+
 /** The frequency plan of an RF Region; -ENOENT if there is none. */
 static int find_region(uint8_t code)
 {
@@ -992,7 +1007,7 @@ static int find_region(uint8_t code)
 	}
 	ARRAY_FOR_EACH(regions, i) {
 		if (regions[i].code == code) {
-			return regions[i].lr_b != 0 && radio_config.lr_channel == LR_CHANNEL_B
+			return regions[i].lr_b != 0 && lr_channel_of(code) == LR_CHANNEL_B
 				       ? regions[i].lr_b
 				       : regions[i].region;
 		}
@@ -1602,12 +1617,20 @@ static void get_lr_nodes(const uint8_t *p, uint8_t len)
 static void get_lr_channel(const uint8_t *p, uint8_t len)
 {
 	/* The second byte stays 0: the module does not choose the channel by itself. */
-	const uint8_t res[] = {zwave_ctl_has_lr(&ctl) ? radio_config.lr_channel : LR_CHANNEL_NONE,
-			       0};
+	uint8_t res[] = {LR_CHANNEL_NONE, 0};
 
 	ARG_UNUSED(p);
 	ARG_UNUSED(len);
 
+	ARRAY_FOR_EACH(regions, i) {
+		if (zwave_ctl_has_lr(&ctl) && regions[i].lr_b != 0) {
+			if (regions[i].region == nwk.mac.region) {
+				res[0] = LR_CHANNEL_A;
+			} else if (regions[i].lr_b == nwk.mac.region) {
+				res[0] = LR_CHANNEL_B;
+			}
+		}
+	}
 	respond(CMD_GET_LR_CHANNEL, res, sizeof(res));
 }
 
@@ -2806,7 +2829,9 @@ int zwave_serial_api_start(const struct zwave_serial_api_config *cfg)
 
 			if (b || regions[i].region == nwk.mac.region) {
 				radio_config.region = regions[i].code;
-				radio_config.lr_channel = b ? LR_CHANNEL_B : LR_CHANNEL_A;
+				if (regions[i].lr_b != 0) {
+					radio_config.lr_channel = b ? LR_CHANNEL_B : LR_CHANNEL_A;
+				}
 			}
 		}
 		/* Without what the host stored, the defaults stay. */

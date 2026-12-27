@@ -770,6 +770,8 @@ def lr_setup(h):
     """What a host sets for Long Range, and that it stays."""
     assert h.ask(0xDB) == bytes([0, 0])
     long_range(h)
+    # Europe starts on channel B, which may be used ten times as long as A
+    assert h.ask(0xDB) == bytes([2, 0])
     ids = h.ask(0x20)
     assert len(ids) == 6 and ids[4:] == wide(1)
     assert h.ask(0x56) == wide(1)
@@ -782,8 +784,7 @@ def lr_setup(h):
     for power, ok in ((-61, 0), (201, 0), (-60, 1), (140, 1)):
         assert h.ask(0x0B, 0x03, *power.to_bytes(2, "big", signed=True)) == bytes([0x03, ok])
     # Its channel
-    assert h.ask(0xDB) == bytes([1, 0])
-    for channel, ok in ((0, 0), (3, 0), (0xFF, 0), (2, 1)):
+    for channel, ok in ((0, 0), (3, 0), (0xFF, 0), (1, 1)):
         assert h.ask(0xDC, channel) == bytes([ok])
     # That channel is the fourth
     assert len(h.ask(0x3B)) == 4
@@ -791,7 +792,7 @@ def lr_setup(h):
     assert nodes(h) == {1} and lr_nodes(h) == set()
     h.send(0x08)
     h.expect(REQ, 0x0A, 0x07)
-    assert h.ask(0x0B, 0x20) == bytes([0x20, EU_LR]) and h.ask(0xDB) == bytes([2, 0])
+    assert h.ask(0x0B, 0x20) == bytes([0x20, EU_LR]) and h.ask(0xDB) == bytes([1, 0])
     assert h.ask(0x0B, 0x07)[1:3] == wide(1000)
     assert h.ask(0x0B, 0x05) == bytes([0x05, *wide(140)])
     assert h.ask(0x56) == wide(1)
