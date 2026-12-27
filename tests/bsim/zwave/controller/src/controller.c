@@ -187,8 +187,10 @@ static void check_switch(uint8_t id, uint8_t value)
 }
 
 /** The life of a network with one light in it (5006 clauses 4.5.3 to 4.5.6). */
-ZWAVE_TEST(test_light, zwave_no_fixture, zwave_no_fixture)
+static void test_light(void)
 {
+	TEST_START("light");
+
 	const uint8_t request_nif[] = {0x01, 0x02};
 	struct zwave_ctl_node node;
 	uint32_t home_id;
@@ -269,6 +271,8 @@ ZWAVE_TEST(test_light, zwave_no_fixture, zwave_no_fixture)
 	(void)zwave_radio_stop(radio);
 	TEST_ASSERT_NO_MSG(zwave_ctl_init(&ctl, &nwk, radio, &ctl_info, &nwk_cb, &ctl_cb) == 0);
 	TEST_ASSERT_NO_MSG(zwave_ctl_start(&ctl) == -EIO);
+
+	ZWAVE_TEST_PASS_AND_EXIT("light");
 }
 
 /** Be the light until the simulation ends, which is no failure of this device. */
@@ -284,13 +288,13 @@ static const struct bst_test_instance controller_tests[] = {
 	BSTEST_END_MARKER,
 };
 
-struct bst_test_list *controller_tests_install(struct bst_test_list *tests)
+struct bst_test_list *test_controller_install(struct bst_test_list *tests)
 {
 	return bst_add_tests(tests, controller_tests);
 }
 
 bst_test_install_t test_installers[] = {
-	controller_tests_install,
+	test_controller_install,
 	NULL,
 };
 

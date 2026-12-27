@@ -253,8 +253,11 @@ static void include(void)
 }
 
 /** A controller without a network forms one (5008 clause 3.14). */
-ZWAVE_TEST(test_network_formed, before, zwave_no_fixture)
+static void test_network_formed(void)
 {
+	TEST_START("network_formed");
+	before();
+
 	struct zwave_ctl_role role;
 
 	TEST_ASSERT(home >= 0xC0000000, "HomeID %08x", home);
@@ -263,11 +266,16 @@ ZWAVE_TEST(test_network_formed, before, zwave_no_fixture)
 	TEST_ASSERT_NO_MSG(role.primary && role.formed);
 	TEST_ASSERT_NO_MSG(zwave_ctl_has_lr(&ctl));
 	TEST_ASSERT_NO_MSG(zwave_ctl_next_lr_node(&ctl, 0) == 0);
+
+	ZWAVE_TEST_PASS_AND_EXIT("network_formed");
 }
 
 /** No Operation, both ways (5008 clause 3.2). */
-ZWAVE_TEST(test_nop, before, zwave_no_fixture)
+static void test_nop(void)
 {
+	TEST_START("nop");
+	before();
+
 	static const uint8_t nop[] = {CC_LR, LR_NOP};
 	const struct logged *l;
 
@@ -285,11 +293,16 @@ ZWAVE_TEST(test_nop, before, zwave_no_fixture)
 	TEST_ASSERT(node_send(ZWAVE_CTL_NODE_ID, nop, sizeof(nop)) == 0, "not acknowledged");
 	k_sleep(SETTLE);
 	TEST_ASSERT(node.log_len == 0, "answered");
+
+	ZWAVE_TEST_PASS_AND_EXIT("nop");
 }
 
 /** The controller's Node Information Frame (5008 clause 3.3, 5006 Table 6.4). */
-ZWAVE_TEST(test_node_info, before, zwave_no_fixture)
+static void test_node_info(void)
 {
+	TEST_START("node_info");
+	before();
+
 	static const uint8_t nif[] = {CC_LR, LR_NIF, 0x80, 0x02, 0x02, GENERIC_STATIC_CONTROLLER,
 				      0x00,  0};
 	const uint16_t dsts[] = {FIRST_ID, ZWAVE_NODE_ID_LR_BROADCAST};
@@ -307,11 +320,16 @@ ZWAVE_TEST(test_node_info, before, zwave_no_fixture)
 		TEST_ASSERT_NO_MSG(l->len == sizeof(nif));
 		TEST_ASSERT_NO_MSG(memcmp(l->data, nif, sizeof(nif)) == 0);
 	}
+
+	ZWAVE_TEST_PASS_AND_EXIT("node_info");
 }
 
 /** Request Node Information is answered when it is singlecast (5008 clause 3.4). */
-ZWAVE_TEST(test_request_node_info, before, zwave_no_fixture)
+static void test_request_node_info(void)
 {
+	TEST_START("request_node_info");
+	before();
+
 	static const uint8_t request[] = {CC_LR, LR_REQUEST_NIF};
 
 	include();
@@ -330,6 +348,8 @@ ZWAVE_TEST(test_request_node_info, before, zwave_no_fixture)
 	(void)node_send(ZWAVE_CTL_NODE_ID, request, sizeof(request));
 	k_sleep(SETTLE);
 	TEST_ASSERT(heard(LR_NIF, 0) == NULL, "answered another network");
+
+	ZWAVE_TEST_PASS_AND_EXIT("request_node_info");
 }
 
 /** The exchange of a SmartStart inclusion (5008 clauses 3.8, 3.9, 3.11 and 3.15). */
@@ -368,14 +388,22 @@ static void check_smart_start(void)
 	TEST_ASSERT_NO_MSG(zwave_ctl_next_lr_node(&ctl, 0) == FIRST_ID);
 }
 
-ZWAVE_TEST(test_smart_start, before, zwave_no_fixture)
+static void test_smart_start(void)
 {
+	TEST_START("smart_start");
+	before();
+
 	check_smart_start();
+
+	ZWAVE_TEST_PASS_AND_EXIT("smart_start");
 }
 
 /** The same on the European plan. */
-ZWAVE_TEST(test_smart_start_eu, before, zwave_no_fixture)
+static void test_smart_start_eu(void)
 {
+	TEST_START("smart_start_eu");
+	before();
+
 	TEST_ASSERT_NO_MSG(zwave_mac_stop(&nwk.mac) == 0);
 	TEST_ASSERT_NO_MSG(zwave_mac_stop(&node.mac) == 0);
 	TEST_ASSERT_NO_MSG(zwave_mac_stop(&air.mac) == 0);
@@ -386,11 +414,16 @@ ZWAVE_TEST(test_smart_start_eu, before, zwave_no_fixture)
 	TEST_ASSERT_NO_MSG(zwave_mac_set_region(&air.mac, ZWAVE_RADIO_REGION_EU_LR) == 0);
 	TEST_ASSERT_NO_MSG(zwave_mac_start(&air.mac) == 0);
 	check_smart_start();
+
+	ZWAVE_TEST_PASS_AND_EXIT("smart_start_eu");
 }
 
 /** A node is included for its own NWI HomeID alone (5008 clause 3.15). */
-ZWAVE_TEST(test_smart_start_refused, before, zwave_no_fixture)
+static void test_smart_start_refused(void)
 {
+	TEST_START("smart_start_refused");
+	before();
+
 	listen();
 	node_info(LR_INCLUDE);
 	k_sleep(SETTLE);
@@ -401,11 +434,16 @@ ZWAVE_TEST(test_smart_start_refused, before, zwave_no_fixture)
 	k_sleep(SETTLE);
 	TEST_ASSERT(heard(LR_ASSIGN_IDS, 0) == NULL, "included for another DSK");
 	TEST_ASSERT_NO_MSG(zwave_ctl_next_lr_node(&ctl, 0) == 0);
+
+	ZWAVE_TEST_PASS_AND_EXIT("smart_start_refused");
 }
 
 /** A node in a network says so, and is not included (5008 clause 3.7). */
-ZWAVE_TEST(test_included_info, before, zwave_no_fixture)
+static void test_included_info(void)
 {
+	TEST_START("included_info");
+	before();
+
 	uint8_t info[6] = {CC_LR, LR_INCLUDED};
 
 	sys_put_be32(NWI_HOME_ID, &info[2]);
@@ -419,11 +457,16 @@ ZWAVE_TEST(test_included_info, before, zwave_no_fixture)
 	TEST_ASSERT_NO_MSG(told.nwi_home_id == NWI_HOME_ID);
 	TEST_ASSERT_NO_MSG(told.lr && told.included);
 	TEST_ASSERT(heard(LR_ASSIGN_IDS, 0) == NULL, "included");
+
+	ZWAVE_TEST_PASS_AND_EXIT("included_info");
 }
 
 /** A node that does not take its NodeID is given up (5008 clauses 3.12 and 3.15). */
-ZWAVE_TEST(test_assign_no_ack, before, zwave_no_fixture)
+static void test_assign_no_ack(void)
 {
+	TEST_START("assign_no_ack");
+	before();
+
 	int64_t start;
 
 	add(NWI_HOME_ID);
@@ -435,11 +478,16 @@ ZWAVE_TEST(test_assign_no_ack, before, zwave_no_fixture)
 	TEST_ASSERT(IN_RANGE(count(LR_NOP), 1, CONFIRM_RETRIES), "%d No Operations", count(LR_NOP));
 	TEST_ASSERT_NO_MSG(heard(LR_COMPLETE, 0) == NULL);
 	TEST_ASSERT_NO_MSG(zwave_ctl_next_lr_node(&ctl, 0) == 0);
+
+	ZWAVE_TEST_PASS_AND_EXIT("assign_no_ack");
 }
 
 /** The NodeID was taken but the acknowledgement got lost: No Operation tells (5006 6.5.4.1.4). */
-ZWAVE_TEST(test_assign_ack_lost, before, zwave_no_fixture)
+static void test_assign_ack_lost(void)
 {
+	TEST_START("assign_ack_lost");
+	before();
+
 	add(NWI_HOME_ID);
 	node_info(LR_INCLUDE);
 	/* It has the NodeID already, so it does not acknowledge the Assign IDs Command. */
@@ -448,11 +496,16 @@ ZWAVE_TEST(test_assign_ack_lost, before, zwave_no_fixture)
 	k_sleep(SETTLE);
 	TEST_ASSERT(heard(LR_NOP, 0) != NULL, "no No Operation of Long Range");
 	TEST_ASSERT_NO_MSG(heard(LR_COMPLETE, 0) != NULL);
+
+	ZWAVE_TEST_PASS_AND_EXIT("assign_ack_lost");
 }
 
 /** A node that is gone is tried directly, then removed as failed (5008 clause 3.13). */
-ZWAVE_TEST(test_failing_node, before, zwave_no_fixture)
+static void test_failing_node(void)
 {
+	TEST_START("failing_node");
+	before();
+
 	static const uint8_t get[] = {0x25, 0x02};
 	int sent = 0;
 
@@ -469,11 +522,16 @@ ZWAVE_TEST(test_failing_node, before, zwave_no_fixture)
 	TEST_ASSERT(sent >= MIN_ATTEMPTS, "%d transmissions", sent);
 	TEST_ASSERT_NO_MSG(zwave_ctl_remove_failed(&ctl, FIRST_ID) == 0);
 	TEST_ASSERT_NO_MSG(zwave_ctl_next_lr_node(&ctl, 0) == 0);
+
+	ZWAVE_TEST_PASS_AND_EXIT("failing_node");
 }
 
 /** A node asks to leave while the controller removes (5008 clauses 3.6 and 3.16). */
-ZWAVE_TEST(test_exclude, before, zwave_no_fixture)
+static void test_exclude(void)
 {
+	TEST_START("exclude");
+	before();
+
 	uint8_t ids[8] = {CC_LR, LR_CONFIRM, FIRST_ID >> 8, FIRST_ID & 0xFF};
 	const struct logged *l;
 
@@ -489,21 +547,31 @@ ZWAVE_TEST(test_exclude, before, zwave_no_fixture)
 	TEST_ASSERT_NO_MSG(l->len == sizeof(ids));
 	TEST_ASSERT_NO_MSG(memcmp(l->data, ids, sizeof(ids)) == 0);
 	TEST_ASSERT_NO_MSG(zwave_ctl_next_lr_node(&ctl, 0) == 0);
+
+	ZWAVE_TEST_PASS_AND_EXIT("exclude");
 }
 
 /** A controller that does not remove ignores the request (5008 clause 3.6). */
-ZWAVE_TEST(test_exclude_not_asked, before, zwave_no_fixture)
+static void test_exclude_not_asked(void)
 {
+	TEST_START("exclude_not_asked");
+	before();
+
 	include();
 	node_info(LR_EXCLUDE);
 	k_sleep(SETTLE);
 	TEST_ASSERT_NO_MSG(heard(LR_CONFIRM, 0) == NULL);
 	TEST_ASSERT_NO_MSG(zwave_ctl_next_lr_node(&ctl, 0) == FIRST_ID);
+
+	ZWAVE_TEST_PASS_AND_EXIT("exclude_not_asked");
 }
 
 /** A node of another network is removed from it (5008 clauses 3.12 and 3.17). */
-ZWAVE_TEST(test_exclude_foreign, before, zwave_no_fixture)
+static void test_exclude_foreign(void)
 {
+	TEST_START("exclude_foreign");
+	before();
+
 	const struct logged *l;
 	int64_t asked;
 
@@ -525,6 +593,8 @@ ZWAVE_TEST(test_exclude_foreign, before, zwave_no_fixture)
 	TEST_ASSERT_NO_MSG(!l->ack_req);
 	TEST_ASSERT_NO_MSG(sys_get_be32(&l->data[4]) == FOREIGN_HOME_ID);
 	TEST_ASSERT_NO_MSG(zwave_ctl_next_lr_node(&ctl, 0) == FIRST_ID);
+
+	ZWAVE_TEST_PASS_AND_EXIT("exclude_foreign");
 }
 
 static const struct bst_test_instance controller_lr_tests[] = {
@@ -545,14 +615,14 @@ static const struct bst_test_instance controller_lr_tests[] = {
 	BSTEST_END_MARKER,
 };
 
-struct bst_test_list *controller_lr_tests_install(struct bst_test_list *tests)
+struct bst_test_list *test_controller_lr_install(struct bst_test_list *tests)
 {
 	return bst_add_tests(tests, controller_lr_tests);
 }
 
 bst_test_install_t test_installers[] = {
 	zwave_bridge_install,
-	controller_lr_tests_install,
+	test_controller_lr_install,
 	NULL,
 };
 

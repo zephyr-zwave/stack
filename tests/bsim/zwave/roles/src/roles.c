@@ -440,8 +440,10 @@ static void run_d(void)
 }
 
 /** Each device runs its part; one that ends early stays, for its radio repeats and answers. */
-ZWAVE_TEST(test_two_controllers, zwave_no_fixture, zwave_no_fixture)
+static void test_two_controllers(void)
 {
+	TEST_START("two_controllers");
+
 	switch (get_device_nbr()) {
 	case DEV_A:
 		run_a();
@@ -457,6 +459,8 @@ ZWAVE_TEST(test_two_controllers, zwave_no_fixture, zwave_no_fixture)
 		break;
 	}
 	wait_step(STEP_END);
+
+	ZWAVE_TEST_PASS_AND_EXIT("two_controllers");
 }
 
 static const struct bst_test_instance roles_tests[] = {
@@ -464,13 +468,13 @@ static const struct bst_test_instance roles_tests[] = {
 	BSTEST_END_MARKER,
 };
 
-struct bst_test_list *roles_tests_install(struct bst_test_list *tests)
+struct bst_test_list *test_roles_install(struct bst_test_list *tests)
 {
 	return bst_add_tests(tests, roles_tests);
 }
 
 bst_test_install_t test_installers[] = {
-	roles_tests_install,
+	test_roles_install,
 	NULL,
 };
 

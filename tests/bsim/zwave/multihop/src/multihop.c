@@ -163,8 +163,11 @@ static void check_route(const uint8_t *repeaters, uint8_t hops)
 }
 
 /** Routes, Routed Errors and Explore Frames over several hops (5006 clauses 4.2.3, 4.5.1). */
-ZWAVE_TEST(test_four_repeaters, node_start, zwave_no_fixture)
+static void test_four_repeaters(void)
 {
+	TEST_START("four_repeaters");
+	node_start();
+
 	static const uint8_t line[] = {2, 3, 4, 5};
 	static const uint8_t detour[] = {2, 3, 5};
 	const uint8_t req[] = {CC_TEST, CMD_REQUEST};
@@ -203,6 +206,8 @@ ZWAVE_TEST(test_four_repeaters, node_start, zwave_no_fixture)
 		explore_and_use(i % 2 == 0 ? REQUEST_LEN : REQUEST_LONG_LEN);
 	}
 	TEST_ASSERT(explores_lost <= EXPLORES_LOST_MAX, "%u Explore Frames lost", explores_lost);
+
+	ZWAVE_TEST_PASS_AND_EXIT("four_repeaters");
 }
 
 /** Be a repeater or the destination, until the simulation ends. */
@@ -219,13 +224,13 @@ static const struct bst_test_instance multihop_tests[] = {
 	BSTEST_END_MARKER,
 };
 
-struct bst_test_list *multihop_tests_install(struct bst_test_list *tests)
+struct bst_test_list *test_multihop_install(struct bst_test_list *tests)
 {
 	return bst_add_tests(tests, multihop_tests);
 }
 
 bst_test_install_t test_installers[] = {
-	multihop_tests_install,
+	test_multihop_install,
 	NULL,
 };
 

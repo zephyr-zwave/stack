@@ -31,8 +31,10 @@ static const uint8_t basic_set_r2[] = {0xc0, 0xff, 0xee, 0x01, 0x01, 0x41,
 				       0x01, 0x0d, 0x02, 0x20, 0x01, 0xff};
 
 /** Encoding places every MHR field as in Figures 8-5 and 8-11; Length counts the FCS. */
-ZWAVE_TEST(test_mpdu_encode_singlecast, zwave_no_fixture, zwave_no_fixture)
+static void test_mpdu_encode_singlecast(void)
 {
+	TEST_START("mpdu_encode_singlecast");
+
 	struct zwave_mac_frame f = {
 		.home_id = HOME_ID,
 		.src = 1,
@@ -64,11 +66,15 @@ ZWAVE_TEST(test_mpdu_encode_singlecast, zwave_no_fixture, zwave_no_fixture)
 	zwave_mac_encode(&f, ZWAVE_RADIO_RATE_R2, buf, sizeof(buf));
 	TEST_ASSERT(buf[5] == 0xb1, "frame control 0: %02x", buf[5]);
 	TEST_ASSERT(buf[6] == 0x4f, "frame control 1: %02x", buf[6]);
+
+	ZWAVE_TEST_PASS_AND_EXIT("mpdu_encode_singlecast");
 }
 
 /** Decoding reverses encoding. */
-ZWAVE_TEST(test_mpdu_decode_singlecast, zwave_no_fixture, zwave_no_fixture)
+static void test_mpdu_decode_singlecast(void)
 {
+	TEST_START("mpdu_decode_singlecast");
+
 	struct zwave_mac_frame f;
 
 	TEST_ASSERT_NO_MSG(zwave_mac_decode(basic_set_r2, sizeof(basic_set_r2), ZWAVE_RADIO_RATE_R2,
@@ -83,11 +89,15 @@ ZWAVE_TEST(test_mpdu_decode_singlecast, zwave_no_fixture, zwave_no_fixture)
 	TEST_ASSERT_NO_MSG(f.payload_len == sizeof(basic_set));
 	TEST_ASSERT_NO_MSG(memcmp(f.payload, basic_set, sizeof(basic_set)) == 0);
 	TEST_ASSERT_NO_MSG(f.mcast_mask == NULL);
+
+	ZWAVE_TEST_PASS_AND_EXIT("mpdu_decode_singlecast");
 }
 
 /** Length checks of clause 8.1.5.1.3.1, and a Length field that disagrees with the frame. */
-ZWAVE_TEST(test_mpdu_decode_length, zwave_no_fixture, zwave_no_fixture)
+static void test_mpdu_decode_length(void)
 {
+	TEST_START("mpdu_decode_length");
+
 	uint8_t buf[sizeof(basic_set_r2)];
 	struct zwave_mac_frame f;
 
@@ -99,11 +109,15 @@ ZWAVE_TEST(test_mpdu_decode_length, zwave_no_fixture, zwave_no_fixture)
 			   -EBADMSG);
 	TEST_ASSERT(zwave_mac_decode(buf, 8, ZWAVE_RADIO_RATE_R2, false, &f) == -EBADMSG,
 		    "short MHR");
+
+	ZWAVE_TEST_PASS_AND_EXIT("mpdu_decode_length");
 }
 
 /** aMacMaxMSDUSizeX bounds both encoding and decoding (G.9959 Table 8-18). */
-ZWAVE_TEST(test_mpdu_max_msdu, zwave_no_fixture, zwave_no_fixture)
+static void test_mpdu_max_msdu(void)
 {
+	TEST_START("mpdu_max_msdu");
+
 	static const uint8_t mask[ZWAVE_MAC_MCAST_MASK_SIZE];
 	static const uint8_t payload[ZWAVE_RADIO_MAX_FRAME_SIZE];
 	static const struct {
@@ -143,11 +157,15 @@ ZWAVE_TEST(test_mpdu_max_msdu, zwave_no_fixture, zwave_no_fixture)
 		TEST_ASSERT(zwave_mac_encode(&f, cases[i].rate, buf, sizeof(buf)) == -EMSGSIZE,
 			    "case %zu", i);
 	}
+
+	ZWAVE_TEST_PASS_AND_EXIT("mpdu_max_msdu");
 }
 
 /** A multicast MPDU carries offset 0 and 29 mask bytes (Figure 8-14). */
-ZWAVE_TEST(test_mpdu_multicast_encode, zwave_no_fixture, zwave_no_fixture)
+static void test_mpdu_multicast_encode(void)
 {
+	TEST_START("mpdu_multicast_encode");
+
 	uint8_t mask[ZWAVE_MAC_MCAST_MASK_SIZE] = {0x02};
 	struct zwave_mac_frame f = {
 		.home_id = HOME_ID,
@@ -168,11 +186,15 @@ ZWAVE_TEST(test_mpdu_multicast_encode, zwave_no_fixture, zwave_no_fixture)
 	TEST_ASSERT_NO_MSG(zwave_mac_mcast_has(&d, 2));
 	TEST_ASSERT_NO_MSG(!zwave_mac_mcast_has(&d, 1));
 	TEST_ASSERT_NO_MSG(d.payload_len == sizeof(basic_set));
+
+	ZWAVE_TEST_PASS_AND_EXIT("mpdu_multicast_encode");
 }
 
 /** The clause 8.1.3.6.1 example, and the Address offset field of Table 8-16. */
-ZWAVE_TEST(test_mpdu_multicast_mask, zwave_no_fixture, zwave_no_fixture)
+static void test_mpdu_multicast_mask(void)
 {
+	TEST_START("mpdu_multicast_mask");
+
 	/* Address offset 1 (32), 2 mask bytes, both 0xC5. */
 	static const uint8_t hdr[] = {0xc0, 0xff, 0xee, 0x01, 0x01, 0x02,
 				      0x01, 0x0c, 0x22, 0xc5, 0xc5};
@@ -193,11 +215,15 @@ ZWAVE_TEST(test_mpdu_multicast_mask, zwave_no_fixture, zwave_no_fixture)
 		n += expected;
 	}
 	TEST_ASSERT_NO_MSG(n == ARRAY_SIZE(members));
+
+	ZWAVE_TEST_PASS_AND_EXIT("mpdu_multicast_mask");
 }
 
 /** Reserved header types are dropped (5011 clauses 3.31 and 3.33). */
-ZWAVE_TEST(test_mpdu_reserved_header_type, zwave_no_fixture, zwave_no_fixture)
+static void test_mpdu_reserved_header_type(void)
 {
+	TEST_START("mpdu_reserved_header_type");
+
 	/* With 1 as the byte after Length, valid both as a DstNodeID and as a multicast control. */
 	uint8_t hdr[] = {0xc0, 0xff, 0xee, 0x01, 0x01, 0x00, 0x01, 0x0b, 0x01, 0x01};
 	struct zwave_mac_frame f;
@@ -211,11 +237,15 @@ ZWAVE_TEST(test_mpdu_reserved_header_type, zwave_no_fixture, zwave_no_fixture)
 				    (known ? 0 : -EBADMSG),
 			    "type %u", type);
 	}
+
+	ZWAVE_TEST_PASS_AND_EXIT("mpdu_reserved_header_type");
 }
 
 /** Channel configuration 3 moves the flags and has a whole byte of sequence (Figure 8-12). */
-ZWAVE_TEST(test_mpdu_ch3_singlecast, zwave_no_fixture, zwave_no_fixture)
+static void test_mpdu_ch3_singlecast(void)
 {
+	TEST_START("mpdu_ch3_singlecast");
+
 	static const uint8_t expected[] = {0xc0, 0xff, 0xee, 0x01, 0x01, 0x81, 0x00,
 					   0x0f, 0xa5, 0x02, 0x20, 0x01, 0xff};
 	struct zwave_mac_frame f = {
@@ -260,11 +290,15 @@ ZWAVE_TEST(test_mpdu_ch3_singlecast, zwave_no_fixture, zwave_no_fixture)
 	TEST_ASSERT_NO_MSG(d.routed && d.low_power);
 	TEST_ASSERT_NO_MSG(d.header_type == ZWAVE_MAC_HDR_SINGLECAST);
 	TEST_ASSERT_NO_MSG(d.beam_info == 0x4);
+
+	ZWAVE_TEST_PASS_AND_EXIT("mpdu_ch3_singlecast");
 }
 
 /** A multicast in channel configuration 3 has its control byte after the sequence number. */
-ZWAVE_TEST(test_mpdu_ch3_multicast, zwave_no_fixture, zwave_no_fixture)
+static void test_mpdu_ch3_multicast(void)
 {
+	TEST_START("mpdu_ch3_multicast");
+
 	uint8_t mask[ZWAVE_MAC_MCAST_MASK_SIZE] = {0x02};
 	struct zwave_mac_frame f = {
 		.ch3 = true,
@@ -286,6 +320,8 @@ ZWAVE_TEST(test_mpdu_ch3_multicast, zwave_no_fixture, zwave_no_fixture)
 	TEST_ASSERT_NO_MSG(zwave_mac_mcast_has(&d, 2));
 	TEST_ASSERT_NO_MSG(!zwave_mac_mcast_has(&d, 1));
 	TEST_ASSERT_NO_MSG(memcmp(d.payload, basic_set, sizeof(basic_set)) == 0);
+
+	ZWAVE_TEST_PASS_AND_EXIT("mpdu_ch3_multicast");
 }
 
 static const struct bst_test_instance mpdu_tests[] = {
@@ -301,7 +337,7 @@ static const struct bst_test_instance mpdu_tests[] = {
 	BSTEST_END_MARKER,
 };
 
-struct bst_test_list *mpdu_tests_install(struct bst_test_list *tests)
+struct bst_test_list *test_mpdu_install(struct bst_test_list *tests)
 {
 	return bst_add_tests(tests, mpdu_tests);
 }

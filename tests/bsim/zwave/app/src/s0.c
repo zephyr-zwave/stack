@@ -214,8 +214,11 @@ static void before(void)
 }
 
 /** S0 bootstrapping, then the lock works with S0; S2 can no longer start. */
-ZWAVE_TEST(test_s0_bootstrapping, before, harness_stop)
+static void test_s0_bootstrapping(void)
 {
+	TEST_START("s0_bootstrapping");
+	before();
+
 	uint8_t set[2 + S2_KEY_LEN] = {0x98, 0x06};
 
 	memcpy(&set[2], net_key, S2_KEY_LEN);
@@ -252,11 +255,17 @@ ZWAVE_TEST(test_s0_bootstrapping, before, harness_stop)
 	TEST_ASSERT_NO_MSG(memcmp(zwave_s0_stored()->key, net_key, S2_KEY_LEN) == 0);
 	TEST_ASSERT_NO_MSG(zwave_app_reset_locally() == 0);
 	TEST_ASSERT_NO_MSG(!zwave_s0_granted());
+
+	harness_stop();
+	ZWAVE_TEST_PASS_AND_EXIT("s0_bootstrapping");
 }
 
 /** Bootstrapping only starts just after inclusion, and not after S2 bootstrapping began. */
-ZWAVE_TEST(test_s0_bootstrapping_refused, before, harness_stop)
+static void test_s0_bootstrapping_refused(void)
 {
+	TEST_START("s0_bootstrapping_refused");
+	before();
+
 	CTL_SEND(0x98, 0x04, 0x00);
 	EXPECT_NONE(&ctl, 0x98);
 	CTL_SEND(0x98, 0x40);
@@ -282,11 +291,17 @@ ZWAVE_TEST(test_s0_bootstrapping_refused, before, harness_stop)
 	k_sleep(TOO_LATE);
 	CTL_SEND(0x98, 0x40);
 	EXPECT_NONE(&ctl, 0x98);
+
+	harness_stop();
+	ZWAVE_TEST_PASS_AND_EXIT("s0_bootstrapping_refused");
 }
 
 /** Replays, wrong MACs and late frames are dropped; each uses the nonce up. */
-ZWAVE_TEST(test_s0_authenticity, before, harness_stop)
+static void test_s0_authenticity(void)
 {
+	TEST_START("s0_authenticity");
+	before();
+
 	const uint8_t unlock[] = {0x62, 0x01, 0x00};
 
 	grant();
@@ -326,11 +341,17 @@ ZWAVE_TEST(test_s0_authenticity, before, harness_stop)
 		send_from(&ctl, ZWAVE_NODE_ID_BROADCAST, get, sizeof(get));
 		EXPECT_NONE(&ctl, 0x98);
 	}
+
+	harness_stop();
+	ZWAVE_TEST_PASS_AND_EXIT("s0_authenticity");
 }
 
 /** A command in two frames, and one that comes back in two. */
-ZWAVE_TEST(test_s0_two_frames, before, harness_stop)
+static void test_s0_two_frames(void)
 {
+	TEST_START("s0_two_frames");
+	before();
+
 	/* Association Set with many nodes, supervised. */
 	uint8_t cmd[PART + 6] = {0x6C, 0x01, 0x05, PART + 2, 0x85, 0x01, 0x01, CTL};
 	uint8_t report[ZWAVE_RADIO_MAX_FRAME_SIZE];
@@ -365,11 +386,17 @@ ZWAVE_TEST(test_s0_two_frames, before, harness_stop)
 		TEST_ASSERT_NO_MSG(len == ZWAVE_S0_CMD_MAX);
 		TEST_ASSERT_NO_MSG(memcmp(got, report, len) == 0);
 	}
+
+	harness_stop();
+	ZWAVE_TEST_PASS_AND_EXIT("s0_two_frames");
 }
 
 /** Commands wait for each other; one without a nonce does not hold up the next for ever. */
-ZWAVE_TEST(test_s0_queue, before, harness_stop)
+static void test_s0_queue(void)
 {
+	TEST_START("s0_queue");
+	before();
+
 	const uint8_t a[] = {0x20, 0x03, 0x01}, b[] = {0x20, 0x03, 0x02}, c[] = {0x20, 0x03, 0x03};
 	uint8_t got[ZWAVE_RADIO_MAX_FRAME_SIZE];
 
@@ -387,11 +414,17 @@ ZWAVE_TEST(test_s0_queue, before, harness_stop)
 	/* The Nonce Get for c came right after b. */
 	TEST_ASSERT_NO_MSG(s0_receive(net_key, got) == sizeof(c));
 	TEST_ASSERT_NO_MSG(memcmp(got, c, sizeof(c)) == 0);
+
+	harness_stop();
+	ZWAVE_TEST_PASS_AND_EXIT("s0_queue");
 }
 
 /** What is supported at S0, and what is answered without encryption. */
-ZWAVE_TEST(test_s0_supported, before, harness_stop)
+static void test_s0_supported(void)
 {
+	TEST_START("s0_supported");
+	before();
+
 	uint8_t list[ZWAVE_RADIO_MAX_FRAME_SIZE];
 	const struct logged *l;
 	size_t len;
@@ -434,6 +467,9 @@ ZWAVE_TEST(test_s0_supported, before, harness_stop)
 	S0_EXPECT(net_key, 0x98, 0x03, 0x00);
 	S0_SEND(net_key, 0x62, 0x01, 0x00);
 	TEST_ASSERT_NO_MSG(lock_cb_state == -1);
+
+	harness_stop();
+	ZWAVE_TEST_PASS_AND_EXIT("s0_supported");
 }
 
 static const struct bst_test_instance s0_tests[] = {
@@ -446,7 +482,7 @@ static const struct bst_test_instance s0_tests[] = {
 	BSTEST_END_MARKER,
 };
 
-struct bst_test_list *s0_tests_install(struct bst_test_list *tests)
+struct bst_test_list *test_s0_install(struct bst_test_list *tests)
 {
 	return bst_add_tests(tests, s0_tests);
 }

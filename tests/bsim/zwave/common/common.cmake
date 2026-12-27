@@ -7,15 +7,14 @@ list(APPEND DTS_ROOT ${CMAKE_CURRENT_LIST_DIR})
 set(ZWAVE_BSIM_COMMON ${CMAKE_CURRENT_LIST_DIR})
 
 # What every test image needs: call after project()
-function(zwave_test_includes)
-  target_include_directories(app PRIVATE
-    ${ZWAVE_BSIM_COMMON}
-    ${ZEPHYR_BASE}/tests/bsim/babblekit/include
-  )
+function(zwave_test_sources)
+  add_subdirectory(${ZEPHYR_BASE}/tests/bsim/babblekit babblekit)
+  target_link_libraries(app PRIVATE babblekit)
+  target_include_directories(app PRIVATE ${ZWAVE_BSIM_COMMON})
 endfunction()
 
 function(zwave_bridge_sources)
-  zwave_test_includes()
+  zwave_test_sources()
   target_sources(app PRIVATE
     ${ZWAVE_BSIM_COMMON}/zwave_bridge.c
     ${ZWAVE_BSIM_COMMON}/zwave_radio_remote.c

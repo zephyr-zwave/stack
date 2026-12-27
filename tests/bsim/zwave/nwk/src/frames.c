@@ -13,8 +13,10 @@
 #include "nwk_internal.h"
 
 /** 5006 Figure 4.13: the routed frame from NodeID 1 over repeaters 2 and 3, Hops 0. */
-ZWAVE_TEST(test_frames_rhdr_figure_4_13, zwave_no_fixture, zwave_no_fixture)
+static void test_frames_rhdr_figure_4_13(void)
 {
+	TEST_START("frames_rhdr_figure_4_13");
+
 	static const uint8_t expected[] = {0x00, 0x20, 0x02, 0x03};
 	struct zwave_nwk_rhdr h = {.repeaters = 2, .repeater = {2, 3}};
 	struct zwave_nwk_rhdr d;
@@ -28,11 +30,15 @@ ZWAVE_TEST(test_frames_rhdr_figure_4_13, zwave_no_fixture, zwave_no_fixture)
 	TEST_ASSERT_NO_MSG(d.hops == 0);
 	TEST_ASSERT_NO_MSG(!(d.reply || d.r_ack || d.r_err));
 	TEST_ASSERT_NO_MSG(memcmp(d.repeater, h.repeater, 2) == 0);
+
+	ZWAVE_TEST_PASS_AND_EXIT("frames_rhdr_figure_4_13");
 }
 
 /** 5006 Table 4.6: channel configuration 3 has Destination Wake Up after the repeaters. */
-ZWAVE_TEST(test_frames_rhdr_ch3, zwave_no_fixture, zwave_no_fixture)
+static void test_frames_rhdr_ch3(void)
 {
+	TEST_START("frames_rhdr_ch3");
+
 	static const uint8_t expected[] = {0x00, 0x20, 0x02, 0x03, 0x02};
 	const struct zwave_nwk_rhdr h = {.ch3 = true,
 					 .dst_wake_up = ZWAVE_NWK_DST_WAKE_UP_FRAGMENTED,
@@ -52,11 +58,15 @@ ZWAVE_TEST(test_frames_rhdr_ch3, zwave_no_fixture, zwave_no_fixture)
 	TEST_ASSERT_NO_MSG(memcmp(d.repeater, h.repeater, 2) == 0);
 	TEST_ASSERT_NO_MSG(zwave_nwk_rhdr_decode(expected, sizeof(expected) - 1, true, &d) ==
 			   -EBADMSG);
+
+	ZWAVE_TEST_PASS_AND_EXIT("frames_rhdr_ch3");
 }
 
 /** Routed Acknowledgement and Routed Error subfields (5006 Tables 4.12, 4.13). */
-ZWAVE_TEST(test_frames_rhdr_reply, zwave_no_fixture, zwave_no_fixture)
+static void test_frames_rhdr_reply(void)
 {
+	TEST_START("frames_rhdr_reply");
+
 	struct zwave_nwk_rhdr ack = {.r_ack = true,
 				     .reply = true,
 				     .repeaters = 1,
@@ -83,11 +93,15 @@ ZWAVE_TEST(test_frames_rhdr_reply, zwave_no_fixture, zwave_no_fixture)
 	zwave_nwk_rhdr_decode(buf, 4, false, &d);
 	TEST_ASSERT_NO_MSG(d.r_err);
 	TEST_ASSERT_NO_MSG(d.failed_hop == 1);
+
+	ZWAVE_TEST_PASS_AND_EXIT("frames_rhdr_reply");
 }
 
 /** An extended header (5006 clause 4.2.2.2.2) and malformed headers. */
-ZWAVE_TEST(test_frames_rhdr_ext_and_bad, zwave_no_fixture, zwave_no_fixture)
+static void test_frames_rhdr_ext_and_bad(void)
 {
+	TEST_START("frames_rhdr_ext_and_bad");
+
 	static const uint8_t rssi[] = {0x7f, 0x7f, 0x7f, 0x7f};
 	struct zwave_nwk_rhdr h = {.r_ack = true,
 				   .reply = true,
@@ -114,11 +128,15 @@ ZWAVE_TEST(test_frames_rhdr_ext_and_bad, zwave_no_fixture, zwave_no_fixture)
 	TEST_ASSERT(zwave_nwk_rhdr_decode(buf, len, false, &d) == -EBADMSG, "five repeaters");
 	h.repeaters = 0;
 	TEST_ASSERT_NO_MSG(zwave_nwk_rhdr_encode(&h, buf, sizeof(buf)) == -EINVAL);
+
+	ZWAVE_TEST_PASS_AND_EXIT("frames_rhdr_ext_and_bad");
 }
 
 /** The Node Information Frame of an AL routing end node (5006 Table 4.25). */
-ZWAVE_TEST(test_frames_nif, zwave_no_fixture, zwave_no_fixture)
+static void test_frames_nif(void)
 {
+	TEST_START("frames_nif");
+
 	static const uint8_t ccs[] = {0x5e, 0x25, 0x86};
 	static const struct zwave_nwk_node_info info = {
 		.generic = 0x10,
@@ -149,11 +167,15 @@ ZWAVE_TEST(test_frames_nif, zwave_no_fixture, zwave_no_fixture)
 	expected[3] = 0xbc;
 	TEST_ASSERT_NO_MSG(zwave_nwk_nif_encode(&fl, false, buf, sizeof(buf)) == sizeof(expected));
 	TEST_ASSERT_NO_MSG(memcmp(buf, expected, sizeof(expected)) == 0);
+
+	ZWAVE_TEST_PASS_AND_EXIT("frames_nif");
 }
 
 /** A controller's NIF has a Basic Device Type; every NIF decodes to what it was made of. */
-ZWAVE_TEST(test_frames_nif_decode, zwave_no_fixture, zwave_no_fixture)
+static void test_frames_nif_decode(void)
 {
+	TEST_START("frames_nif_decode");
+
 	static const uint8_t ccs[] = {0x5e, 0x25};
 	const uint8_t expected[] = {0x01, 0x01, 0xdb, 0x96, 0x01, 0x02, 0x02, 0x07, 0x5e, 0x25};
 	/* No Specific Device Class, no Command Classes. */
@@ -192,6 +214,8 @@ ZWAVE_TEST(test_frames_nif_decode, zwave_no_fixture, zwave_no_fixture)
 	}
 	/* Cut before the Specific Device Class. */
 	TEST_ASSERT_NO_MSG(zwave_nwk_nif_decode(expected, 7, &nif) == -EBADMSG);
+
+	ZWAVE_TEST_PASS_AND_EXIT("frames_nif_decode");
 }
 
 static const struct bst_test_instance frames_tests[] = {
@@ -204,7 +228,7 @@ static const struct bst_test_instance frames_tests[] = {
 	BSTEST_END_MARKER,
 };
 
-struct bst_test_list *frames_tests_install(struct bst_test_list *tests)
+struct bst_test_list *test_frames_install(struct bst_test_list *tests)
 {
 	return bst_add_tests(tests, frames_tests);
 }

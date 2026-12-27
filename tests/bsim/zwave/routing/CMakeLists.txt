@@ -5,7 +5,7 @@ include(../common/common.cmake)
 find_package(Zephyr REQUIRED HINTS $ENV{ZEPHYR_BASE})
 project(zwave_routing)
 
-zwave_test_includes()
+zwave_test_sources()
 target_sources(app PRIVATE src/routing.c)
 target_include_directories(app PRIVATE
   ${ZEPHYR_ZWAVE_MODULE_DIR}/subsys/zwave/nwk

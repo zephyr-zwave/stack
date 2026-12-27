@@ -22,8 +22,9 @@ target_sources(native_simulator INTERFACE
 zephyr_include_directories(
   .
   ${NSI_DIR}/common/src/include
-  # For the headers of tests
+  # For the headers of tests and babblekit
   ${BSIM_COMPONENTS_PATH}/libUtilv1/src
+  ${BSIM_COMPONENTS_PATH}/libPhyComv1/src
 )
 zephyr_library_include_directories(
   ${ZEPHYR_BASE}/kernel/include

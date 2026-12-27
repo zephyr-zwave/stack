@@ -9,12 +9,12 @@
 
 #include "zwave_bridge.h"
 
-struct bst_test_list *mac_tests_install(struct bst_test_list *tests);
-struct bst_test_list *mpdu_tests_install(struct bst_test_list *tests);
-struct bst_test_list *lr_tests_install(struct bst_test_list *tests);
+struct bst_test_list *test_mac_install(struct bst_test_list *tests);
+struct bst_test_list *test_mpdu_install(struct bst_test_list *tests);
+struct bst_test_list *test_lr_install(struct bst_test_list *tests);
 
 bst_test_install_t test_installers[] = {
-	zwave_bridge_install, mac_tests_install, mpdu_tests_install, lr_tests_install, NULL,
+	zwave_bridge_install, test_mac_install, test_mpdu_install, test_lr_install, NULL,
 };
 
 int main(void)

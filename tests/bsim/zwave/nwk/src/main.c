@@ -9,13 +9,13 @@
 
 #include "zwave_bridge.h"
 
-struct bst_test_list *frames_tests_install(struct bst_test_list *tests);
-struct bst_test_list *nwk_tests_install(struct bst_test_list *tests);
+struct bst_test_list *test_frames_install(struct bst_test_list *tests);
+struct bst_test_list *test_nwk_install(struct bst_test_list *tests);
 
 bst_test_install_t test_installers[] = {
 	zwave_bridge_install,
-	frames_tests_install,
-	nwk_tests_install,
+	test_frames_install,
+	test_nwk_install,
 	NULL,
 };
 

@@ -196,8 +196,10 @@ static void check_node(uint8_t id)
 }
 
 /** A node out of direct range joins, leaves and joins by SmartStart. */
-ZWAVE_TEST(test_over_repeater, zwave_no_fixture, zwave_no_fixture)
+static void test_over_repeater(void)
 {
+	TEST_START("over_repeater");
+
 	static const struct zwave_nwk_node_info info = {
 		.basic = ZWAVE_NWK_BASIC_STATIC_CONTROLLER,
 		.generic = GENERIC_STATIC_CONTROLLER,
@@ -241,6 +243,8 @@ ZWAVE_TEST(test_over_repeater, zwave_no_fixture, zwave_no_fixture)
 	expect(ZWAVE_CTL_EVT_NODE_FAILED, ZWAVE_NODE_ID_UNINIT);
 	TEST_ASSERT(zwave_ctl_update_neighbours(&ctl, REPEATER, false) == 0, "still waiting");
 	expect(ZWAVE_CTL_EVT_NEIGHBOURS_UPDATED, REPEATER);
+
+	ZWAVE_TEST_PASS_AND_EXIT("over_repeater");
 }
 
 /** Be the repeater or the node, which is no failure until it asserts. */
@@ -256,13 +260,13 @@ static const struct bst_test_instance inclusion_tests[] = {
 	BSTEST_END_MARKER,
 };
 
-struct bst_test_list *inclusion_tests_install(struct bst_test_list *tests)
+struct bst_test_list *test_inclusion_install(struct bst_test_list *tests)
 {
 	return bst_add_tests(tests, inclusion_tests);
 }
 
 bst_test_install_t test_installers[] = {
-	inclusion_tests_install,
+	test_inclusion_install,
 	NULL,
 };
 

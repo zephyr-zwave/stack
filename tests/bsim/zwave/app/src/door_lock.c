@@ -54,8 +54,11 @@ static void before(void)
 }
 
 /** Operation Set, Get and Report; modes that are not advertised are ignored. */
-ZWAVE_TEST(test_operation, before, harness_stop)
+static void test_operation(void)
 {
+	TEST_START("operation");
+	before();
+
 	grant(ACCESS);
 
 	CS_SEND(ACCESS, 0x62, 0x02);
@@ -75,11 +78,17 @@ ZWAVE_TEST(test_operation, before, harness_stop)
 
 	CS_SEND(ACCESS, 0x62, 0x01, 0xFF);
 	TEST_ASSERT_NO_MSG(lock_cb_state == 1);
+
+	harness_stop();
+	ZWAVE_TEST_PASS_AND_EXIT("operation");
 }
 
 /** The one configuration, and what the lock can do. */
-ZWAVE_TEST(test_configuration_and_capabilities, before, harness_stop)
+static void test_configuration_and_capabilities(void)
 {
+	TEST_START("configuration_and_capabilities");
+	before();
+
 	grant(ACCESS);
 
 	/* Timed operation is not supported: nothing changes. */
@@ -88,11 +97,17 @@ ZWAVE_TEST(test_configuration_and_capabilities, before, harness_stop)
 	CS_EXPECT(ACCESS, 0x62, 0x06, 0x01, 0x00, 0xFE, 0xFE, 0x00, 0x00, 0x00, 0x00, 0x00);
 	CS_SEND(ACCESS, 0x62, 0x07);
 	CS_EXPECT(ACCESS, 0x62, 0x08, 0x01, 0x02, 0x02, 0x00, 0xFF, 0x00, 0x02, 0x00);
+
+	harness_stop();
+	ZWAVE_TEST_PASS_AND_EXIT("configuration_and_capabilities");
 }
 
 /** Basic maps to the Door Lock Mode. */
-ZWAVE_TEST(test_basic, before, harness_stop)
+static void test_basic(void)
 {
+	TEST_START("basic");
+	before();
+
 	grant(ACCESS);
 
 	CS_SEND(ACCESS, 0x20, 0x01, 0x00);
@@ -103,11 +118,17 @@ ZWAVE_TEST(test_basic, before, harness_stop)
 	TEST_ASSERT_NO_MSG(lock_cb_state == 1);
 	CS_SEND(ACCESS, 0x20, 0x02);
 	CS_EXPECT(ACCESS, 0x20, 0x03, 0xFF, 0xFF, 0x00);
+
+	harness_stop();
+	ZWAVE_TEST_PASS_AND_EXIT("basic");
 }
 
 /** Locking by hand is reported to the Lifeline (5032 registry), which lists both reports. */
-ZWAVE_TEST(test_lifeline, before, harness_stop)
+static void test_lifeline(void)
 {
+	TEST_START("lifeline");
+	before();
+
 	uint8_t list[ZWAVE_RADIO_MAX_FRAME_SIZE];
 	size_t len;
 	int found = 0;
@@ -126,19 +147,31 @@ ZWAVE_TEST(test_lifeline, before, harness_stop)
 	k_sleep(SETTLE);
 	CS_EXPECT_SUPERVISED(ACCESS, 0x62, 0x03, 0x00, 0x00, 0x02, 0xFE, 0xFE, 0x00, 0x00);
 	TEST_ASSERT(lock_cb_state == -1, "the application did it itself");
+
+	harness_stop();
+	ZWAVE_TEST_PASS_AND_EXIT("lifeline");
 }
 
 /** The lock asks for the S2 Access Control key only. */
-ZWAVE_TEST(test_requested_key, before, harness_stop)
+static void test_requested_key(void)
 {
+	TEST_START("requested_key");
+	before();
+
 	zwave_s2_included();
 	CTL_SEND(0x9F, 0x04);
 	EXPECT(&ctl, 0x9F, 0x05, 0x04, 0x02, 0x01, KEY_ACCESS);
+
+	harness_stop();
+	ZWAVE_TEST_PASS_AND_EXIT("requested_key");
 }
 
 /** Without the S2 Access Control key the lock cannot be operated (5046 clause 7.2.6.8.3). */
-ZWAVE_TEST(test_other_keys_refused, before, harness_stop)
+static void test_other_keys_refused(void)
 {
+	TEST_START("other_keys_refused");
+	before();
+
 	/* No key. */
 	CTL_SEND(0x62, 0x01, 0x00);
 	CTL_SEND(0x20, 0x01, 0x00);
@@ -162,11 +195,17 @@ ZWAVE_TEST(test_other_keys_refused, before, harness_stop)
 	CTL_SEND(0x62, 0x01, 0x00);
 	TEST_ASSERT_NO_MSG(lock_cb_state == -1);
 	TEST_ASSERT_NO_MSG(zwave_app_lock_get());
+
+	harness_stop();
+	ZWAVE_TEST_PASS_AND_EXIT("other_keys_refused");
 }
 
 /** The NIF never lists what needs the key. */
-ZWAVE_TEST(test_nif, before, harness_stop)
+static void test_nif(void)
 {
+	TEST_START("nif");
+	before();
+
 	const struct logged *l;
 
 	CTL_SEND(0x01, 0x02); /* Request Node Information */
@@ -174,6 +213,9 @@ ZWAVE_TEST(test_nif, before, harness_stop)
 	TEST_ASSERT_NO_MSG(l != NULL);
 	TEST_ASSERT_NO_MSG(memchr(&l->data[8], ZWAVE_CC_DOOR_LOCK, l->len - 8) == NULL);
 	TEST_ASSERT_NO_MSG(memchr(&l->data[8], ZWAVE_CC_SECURITY_2, l->len - 8) != NULL);
+
+	harness_stop();
+	ZWAVE_TEST_PASS_AND_EXIT("nif");
 }
 
 static const struct bst_test_instance door_lock_tests[] = {
@@ -188,7 +230,7 @@ static const struct bst_test_instance door_lock_tests[] = {
 	BSTEST_END_MARKER,
 };
 
-struct bst_test_list *door_lock_tests_install(struct bst_test_list *tests)
+struct bst_test_list *test_door_lock_install(struct bst_test_list *tests)
 {
 	return bst_add_tests(tests, door_lock_tests);
 }

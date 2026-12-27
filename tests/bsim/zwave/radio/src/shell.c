@@ -79,8 +79,11 @@ static void before(void)
 }
 
 /** tx sends the PSDU given in hex; bad arguments are refused. */
-ZWAVE_TEST(test_shell_tx, before, zwave_no_fixture)
+static void test_shell_tx(void)
 {
+	TEST_START("shell_tx");
+	before();
+
 	static const uint8_t psdu[] = {0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x0a};
 
 	TEST_ASSERT_NO_MSG(zwave_radio_start(b, b_rx, NULL) == 0);
@@ -92,11 +95,16 @@ ZWAVE_TEST(test_shell_tx, before, zwave_no_fixture)
 	TEST_ASSERT(run("zwave_radio tx 0 r1 0102") == -EINVAL, "EU F1 has no R1");
 	TEST_ASSERT_NO_MSG(run("zwave_radio tx 0 r9 0102") == -EINVAL);
 	TEST_ASSERT_NO_MSG(run("zwave_radio region xx") == -EINVAL);
+
+	ZWAVE_TEST_PASS_AND_EXIT("shell_tx");
 }
 
 /** rx on prints every received frame with its channel, rate and RSSI. */
-ZWAVE_TEST(test_shell_rx_print, before, zwave_no_fixture)
+static void test_shell_rx_print(void)
 {
+	TEST_START("shell_rx_print");
+	before();
+
 	static const uint8_t psdu[] = {0xc0, 0xff, 0xee, 0x01, 0x41, 0x01, 0x0d, 0x0a};
 	const struct shell *sh = shell_backend_dummy_get_ptr();
 	size_t size;
@@ -119,11 +127,16 @@ ZWAVE_TEST(test_shell_rx_print, before, zwave_no_fixture)
 	k_sleep(RX_WAIT);
 	out = shell_backend_dummy_get_output(sh, &size);
 	TEST_ASSERT(strstr(out, "rx ch") == NULL, "printed after rx off: %s", out);
+
+	ZWAVE_TEST_PASS_AND_EXIT("shell_rx_print");
 }
 
 /** rx quiet prints nothing; count tells how many frames came since the last time. */
-ZWAVE_TEST(test_shell_count, before, zwave_no_fixture)
+static void test_shell_count(void)
 {
+	TEST_START("shell_count");
+	before();
+
 	static const uint8_t psdu[] = {0xc0, 0xff, 0xee, 0x01, 0x41, 0x01, 0x0d, 0x0a};
 	const struct shell *sh = shell_backend_dummy_get_ptr();
 	size_t size;
@@ -144,16 +157,23 @@ ZWAVE_TEST(test_shell_count, before, zwave_no_fixture)
 	TEST_ASSERT_NO_MSG(strstr(shell_backend_dummy_get_output(sh, &size), "3 frames") != NULL);
 	TEST_ASSERT_NO_MSG(run("zwave_radio count") == 0);
 	TEST_ASSERT_NO_MSG(strstr(shell_backend_dummy_get_output(sh, &size), "0 frames") != NULL);
+
+	ZWAVE_TEST_PASS_AND_EXIT("shell_count");
 }
 
 /** stream refuses bad arguments and a started radio. What it sends is not simulated. */
-ZWAVE_TEST(test_shell_stream, before, zwave_no_fixture)
+static void test_shell_stream(void)
 {
+	TEST_START("shell_stream");
+	before();
+
 	TEST_ASSERT_NO_MSG(run("zwave_radio stream 0 r3 noise") == -EINVAL);
 	TEST_ASSERT(run("zwave_radio stream 0 r1 carrier") == -EINVAL, "EU F1 has no R1");
 	TEST_ASSERT_NO_MSG(run("zwave_radio stream 3 r3 carrier") == -EINVAL);
 	TEST_ASSERT_NO_MSG(run("zwave_radio rx quiet") == 0);
 	TEST_ASSERT_NO_MSG(run("zwave_radio stream 0 r3 carrier") == -EBUSY);
+
+	ZWAVE_TEST_PASS_AND_EXIT("shell_stream");
 }
 
 static const struct bst_test_instance shell_tests[] = {
@@ -164,7 +184,7 @@ static const struct bst_test_instance shell_tests[] = {
 	BSTEST_END_MARKER,
 };
 
-struct bst_test_list *shell_tests_install(struct bst_test_list *tests)
+struct bst_test_list *test_shell_install(struct bst_test_list *tests)
 {
 	return bst_add_tests(tests, shell_tests);
 }

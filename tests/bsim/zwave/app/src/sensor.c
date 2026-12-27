@@ -83,8 +83,11 @@ static void before(void)
 }
 
 /** 5046 8.4.7.1: not listening, and no FL node. */
-ZWAVE_TEST(test_nif, before, harness_stop)
+static void test_nif(void)
 {
+	TEST_START("nif");
+	before();
+
 	const struct logged *l;
 
 	CTL_SEND(0x01, 0x02);
@@ -93,11 +96,17 @@ ZWAVE_TEST(test_nif, before, harness_stop)
 	TEST_ASSERT((l->data[2] & 0x80) == 0, "listening: %02x", l->data[2]);
 	TEST_ASSERT((l->data[3] & 0x60) == 0, "frequently listening: %02x", l->data[3]);
 	TEST_ASSERT_NO_MSG(l->data[5] == 0x07);
+
+	harness_stop();
+	ZWAVE_TEST_PASS_AND_EXIT("nif");
 }
 
 /** 5046 3.2.48: it sleeps, and only after a Wake Up Notification it listens for a while. */
-ZWAVE_TEST(test_wake_up_period, before, harness_stop)
+static void test_wake_up_period(void)
 {
+	TEST_START("wake_up_period");
+	before();
+
 	const uint8_t get[] = {0x01, 0x00};
 	const struct zwave_mac_tx tx = {
 		.dst = DUT,
@@ -126,11 +135,17 @@ ZWAVE_TEST(test_wake_up_period, before, harness_stop)
 	press();
 	CS_SEND(AUTH, 0x84, 0x08);
 	TEST_ASSERT(asleep(), "awake after No More Information");
+
+	harness_stop();
+	ZWAVE_TEST_PASS_AND_EXIT("wake_up_period");
 }
 
 /** 5046 3.2.49: the interval wakes it, and is one of those it supports. */
-ZWAVE_TEST(test_interval, before, harness_stop)
+static void test_interval(void)
 {
+	TEST_START("interval");
+	before();
+
 	set_up();
 	k_sleep(K_SECONDS(60));
 	CS_EXPECT(AUTH, 0x84, 0x07);
@@ -154,11 +169,17 @@ ZWAVE_TEST(test_interval, before, harness_stop)
 	/* Longer than the shortest interval, which 0 must not be taken for. */
 	k_sleep(K_SECONDS(70));
 	TEST_ASSERT(find(&ctl, (const uint8_t[]){0x9F, 0x03}, 2) == NULL, "woke without a timer");
+
+	harness_stop();
+	ZWAVE_TEST_PASS_AND_EXIT("interval");
 }
 
 /** The interval and destination survive a restart. */
-ZWAVE_TEST(test_stored, before, harness_stop)
+static void test_stored(void)
 {
+	TEST_START("stored");
+	before();
+
 	set_up();
 	/* The key, which a bootstrapping would have stored. */
 	zwave_store_s2();
@@ -170,11 +191,17 @@ ZWAVE_TEST(test_stored, before, harness_stop)
 	ctl.log_len = 0;
 	k_sleep(K_SECONDS(61));
 	TEST_ASSERT(find(&ctl, (const uint8_t[]){0x9F}, 1) != NULL, "no Wake Up after a restart");
+
+	harness_stop();
+	ZWAVE_TEST_PASS_AND_EXIT("stored");
 }
 
 /** 5046 2.2.76: the door's events, sent while asleep, and what the node supports. */
-ZWAVE_TEST(test_notification, before, harness_stop)
+static void test_notification(void)
 {
+	TEST_START("notification");
+	before();
+
 	uint8_t session;
 
 	set_up();
@@ -229,11 +256,17 @@ ZWAVE_TEST(test_notification, before, harness_stop)
 	zwave_app_door_update(true);
 	k_sleep(SETTLE);
 	TEST_ASSERT(ctl.log_len == 0, "reported though turned off");
+
+	harness_stop();
+	ZWAVE_TEST_PASS_AND_EXIT("notification");
 }
 
 /** Out of a network it sleeps, also between SmartStart requests. */
-ZWAVE_TEST(test_smart_start_sleeps, before, harness_stop)
+static void test_smart_start_sleeps(void)
 {
+	TEST_START("smart_start_sleeps");
+	before();
+
 	TEST_ASSERT_NO_MSG(zwave_app_start(0, 0) == 0);
 	k_sleep(ASLEEP);
 	TEST_ASSERT(asleep(), "awake in no network");
@@ -243,6 +276,9 @@ ZWAVE_TEST(test_smart_start_sleeps, before, harness_stop)
 	k_sleep(K_SECONDS(8));
 	k_sleep(ASLEEP);
 	TEST_ASSERT(asleep(), "awake between SmartStart requests");
+
+	harness_stop();
+	ZWAVE_TEST_PASS_AND_EXIT("smart_start_sleeps");
 }
 
 static const struct bst_test_instance sensor_tests[] = {
@@ -255,7 +291,7 @@ static const struct bst_test_instance sensor_tests[] = {
 	BSTEST_END_MARKER,
 };
 
-struct bst_test_list *sensor_tests_install(struct bst_test_list *tests)
+struct bst_test_list *test_sensor_install(struct bst_test_list *tests)
 {
 	return bst_add_tests(tests, sensor_tests);
 }

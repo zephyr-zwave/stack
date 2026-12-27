@@ -5,7 +5,7 @@ include(../common/common.cmake)
 find_package(Zephyr REQUIRED HINTS $ENV{ZEPHYR_BASE})
 project(zwave_inclusion)
 
-zwave_test_includes()
+zwave_test_sources()
 target_sources(app PRIVATE src/inclusion.c)
 target_include_directories(app PRIVATE
   ${BSIM_COMPONENTS_PATH}/libUtilv1/src

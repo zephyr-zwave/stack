@@ -438,14 +438,23 @@ static void include_b(void)
 }
 
 /** 5006 4.5.4.1 with 4.5.9 neighbour discovery: classic inclusion of an end node. */
-ZWAVE_TEST(test_classic_inclusion, before, after)
+static void test_classic_inclusion(void)
 {
+	TEST_START("classic_inclusion");
+	before();
+
 	include_b();
+
+	after();
+	ZWAVE_TEST_PASS_AND_EXIT("classic_inclusion");
 }
 
 /** 5006 4.3.2.2: a Request Node Information Frame gets the NIF, acknowledged this time. */
-ZWAVE_TEST(test_request_nif, before, after)
+static void test_request_nif(void)
 {
+	TEST_START("request_nif");
+	before();
+
 	const uint8_t req[] = {ZWAVE_CC_PROTOCOL, ZWAVE_CMD_REQUEST_NODE_INFO};
 	const struct logged *l;
 
@@ -458,11 +467,17 @@ ZWAVE_TEST(test_request_nif, before, after)
 	TEST_ASSERT_NO_MSG(l->f.payload_len == 2 + 5 + sizeof(ccs));
 	TEST_ASSERT_NO_MSG(l->f.payload[5] == GENERIC_SWITCH);
 	TEST_ASSERT_NO_MSG(memcmp(&l->f.payload[7], ccs, sizeof(ccs)) == 0);
+
+	after();
+	ZWAVE_TEST_PASS_AND_EXIT("request_nif");
 }
 
 /** 5006 4.5.5.1: classic exclusion leaves NodeID 0 and a random HomeID. */
-ZWAVE_TEST(test_classic_exclusion, before, after)
+static void test_classic_exclusion(void)
 {
+	TEST_START("classic_exclusion");
+	before();
+
 	const uint8_t tp_in[] = {ZWAVE_CC_PROTOCOL, ZWAVE_CMD_TRANSFER_PRESENTATION, TP_INCLUDE};
 	const uint8_t tp_out[] = {ZWAVE_CC_PROTOCOL, ZWAVE_CMD_TRANSFER_PRESENTATION, TP_EXCLUDE};
 	const uint8_t assign[] = {ZWAVE_CC_PROTOCOL, ZWAVE_CMD_ASSIGN_ID, 0, 0, 0, 0, 0};
@@ -484,11 +499,17 @@ ZWAVE_TEST(test_classic_exclusion, before, after)
 	TEST_ASSERT_NO_MSG(zwave_nwk_node_id(&nwk_c) == 0);
 	TEST_ASSERT_NO_MSG(zwave_nwk_home_id(&nwk_c) >= 0xC0000000);
 	TEST_ASSERT_NO_MSG(zwave_nwk_send(&nwk_c, CTL, ccs, sizeof(ccs)) == -ENOTCONN);
+
+	after();
+	ZWAVE_TEST_PASS_AND_EXIT("classic_exclusion");
 }
 
 /** 5006 Figure 4.30: the controller of another network excludes C, but cannot take it over. */
-ZWAVE_TEST(test_foreign_exclusion, before, after)
+static void test_foreign_exclusion(void)
 {
+	TEST_START("foreign_exclusion");
+	before();
+
 	uint8_t assign[] = {ZWAVE_CC_PROTOCOL, ZWAVE_CMD_ASSIGN_ID, NODE_B, 0xC0, 0xFF, 0xEE, 0x02};
 	const struct zwave_mac_tx tx = {
 		.dst = NODE_C,
@@ -516,11 +537,17 @@ ZWAVE_TEST(test_foreign_exclusion, before, after)
 	k_sleep(SETTLE);
 	TEST_ASSERT_NO_MSG(last_event_c == ZWAVE_NWK_EVT_EXCLUDED);
 	TEST_ASSERT_NO_MSG(zwave_nwk_node_id(&nwk_c) == 0);
+
+	after();
+	ZWAVE_TEST_PASS_AND_EXIT("foreign_exclusion");
 }
 
 /** 5006 4.3.2.3.3: Assign IDs outside learn mode, or multicast, is ignored. */
-ZWAVE_TEST(test_assign_id_ignored, before, after)
+static void test_assign_id_ignored(void)
 {
+	TEST_START("assign_id_ignored");
+	before();
+
 	const uint8_t assign[] = {
 		ZWAVE_CC_PROTOCOL, ZWAVE_CMD_ASSIGN_ID, 7, 0x12, 0x34, 0x56, 0x78};
 
@@ -528,11 +555,17 @@ ZWAVE_TEST(test_assign_id_ignored, before, after)
 	k_sleep(SETTLE);
 	TEST_ASSERT_NO_MSG(zwave_nwk_node_id(&nwk_c) == NODE_C);
 	TEST_ASSERT_NO_MSG(zwave_nwk_home_id(&nwk_c) == HOME_ID);
+
+	after();
+	ZWAVE_TEST_PASS_AND_EXIT("assign_id_ignored");
 }
 
 /** 5012 3.20: a HomeID of 0 or a NodeID of 0 alone excludes too; a HomeID given is taken. */
-ZWAVE_TEST(test_half_exclusion, before, after)
+static void test_half_exclusion(void)
 {
+	TEST_START("half_exclusion");
+	before();
+
 	const uint8_t no_node[] = {
 		ZWAVE_CC_PROTOCOL, ZWAVE_CMD_ASSIGN_ID, 0, 0xC0, 0xFF, 0xEE, 0x02};
 	const uint8_t no_home[] = {ZWAVE_CC_PROTOCOL, ZWAVE_CMD_ASSIGN_ID, NODE_B, 0, 0, 0, 0};
@@ -553,11 +586,17 @@ ZWAVE_TEST(test_half_exclusion, before, after)
 	TEST_ASSERT_NO_MSG(last_event_b == ZWAVE_NWK_EVT_EXCLUDED);
 	TEST_ASSERT_NO_MSG(zwave_nwk_node_id(&nwk_b) == 0);
 	TEST_ASSERT_NO_MSG(zwave_nwk_home_id(&nwk_b) != 0);
+
+	after();
+	ZWAVE_TEST_PASS_AND_EXIT("half_exclusion");
 }
 
 /** 5012 3.25: Transfer Presentation is not answered once Assign IDs was taken. */
-ZWAVE_TEST(test_presentation_included, before, after)
+static void test_presentation_included(void)
 {
+	TEST_START("presentation_included");
+	before();
+
 	const uint8_t assign[] = {
 		ZWAVE_CC_PROTOCOL, ZWAVE_CMD_ASSIGN_ID, NODE_B, 0xC0, 0xFF, 0xEE, 0x01};
 	const uint8_t tp_out[] = {ZWAVE_CC_PROTOCOL, ZWAVE_CMD_TRANSFER_PRESENTATION, TP_EXCLUDE};
@@ -574,11 +613,17 @@ ZWAVE_TEST(test_presentation_included, before, after)
 	TEST_ASSERT_NO_MSG(ctl_send(ZWAVE_NODE_ID_BROADCAST, tp_out, sizeof(tp_out), false) == 0);
 	k_sleep(SETTLE);
 	TEST_ASSERT(ctl_count(ZWAVE_CMD_NODE_INFO) == 0, "answered in the middle of an inclusion");
+
+	after();
+	ZWAVE_TEST_PASS_AND_EXIT("presentation_included");
 }
 
 /** 5012 3.56: a malformed Find Nodes in Range is ignored. */
-ZWAVE_TEST(test_find_nodes_invalid, before, after)
+static void test_find_nodes_invalid(void)
 {
+	TEST_START("find_nodes_invalid");
+	before();
+
 	/* What follows the command: Speed Present and Bitmask Length, bitmask, Wake Up, rate. */
 	static const struct {
 		uint8_t param[5];
@@ -611,19 +656,31 @@ ZWAVE_TEST(test_find_nodes_invalid, before, after)
 		k_sleep(SETTLE);
 		TEST_ASSERT(ctl_count(ZWAVE_CMD_COMMAND_COMPLETE) == cases[i].valid, "case %zu", i);
 	}
+
+	after();
+	ZWAVE_TEST_PASS_AND_EXIT("find_nodes_invalid");
 }
 
 /** Learn mode ends on its own after CONFIG_ZWAVE_NWK_LEARN_TIMEOUT_MS. */
-ZWAVE_TEST(test_learn_timeout, before, after)
+static void test_learn_timeout(void)
 {
+	TEST_START("learn_timeout");
+	before();
+
 	TEST_ASSERT_NO_MSG(zwave_nwk_learn_mode(&nwk_b, true) == 0);
 	k_sleep(K_MSEC(CONFIG_ZWAVE_NWK_LEARN_TIMEOUT_MS + 200));
 	TEST_ASSERT_NO_MSG(last_event_b == ZWAVE_NWK_EVT_LEARN_TIMEOUT);
+
+	after();
+	ZWAVE_TEST_PASS_AND_EXIT("learn_timeout");
 }
 
 /** 5006 Table 4.73: learn mode lasts its whole time again when started again. */
-ZWAVE_TEST(test_learn_restart, before, after)
+static void test_learn_restart(void)
 {
+	TEST_START("learn_restart");
+	before();
+
 	TEST_ASSERT_NO_MSG(zwave_nwk_learn_mode(&nwk_b, true) == 0);
 	k_sleep(K_MSEC(CONFIG_ZWAVE_NWK_LEARN_TIMEOUT_MS - 1000));
 	TEST_ASSERT_NO_MSG(zwave_nwk_learn_mode(&nwk_b, true) == 0);
@@ -631,6 +688,9 @@ ZWAVE_TEST(test_learn_restart, before, after)
 	TEST_ASSERT(last_event_b == -1, "ended at the time of the first start");
 	k_sleep(K_MSEC(1200));
 	TEST_ASSERT_NO_MSG(last_event_b == ZWAVE_NWK_EVT_LEARN_TIMEOUT);
+
+	after();
+	ZWAVE_TEST_PASS_AND_EXIT("learn_restart");
 }
 
 /** Learn mode on node B and Assign IDs, @p after_ms later, with nothing after it. */
@@ -650,19 +710,28 @@ static void assign_b(uint32_t after_ms)
 }
 
 /** A node that took Assign IDs is in the network, even if the controller then goes silent. */
-ZWAVE_TEST(test_inclusion_interrupted, before, after)
+static void test_inclusion_interrupted(void)
 {
+	TEST_START("inclusion_interrupted");
+	before();
+
 	/* The controller gets the whole time for the rest of the inclusion. */
 	assign_b(CONFIG_ZWAVE_NWK_LEARN_TIMEOUT_MS - 1000);
 	k_sleep(K_MSEC(CONFIG_ZWAVE_NWK_LEARN_TIMEOUT_MS - 1000));
 	TEST_ASSERT(last_event_b == -1, "event %d at the time of the first start", last_event_b);
 	k_sleep(K_MSEC(1200));
 	TEST_ASSERT(last_event_b == ZWAVE_NWK_EVT_INCLUDED, "event %d", last_event_b);
+
+	after();
+	ZWAVE_TEST_PASS_AND_EXIT("inclusion_interrupted");
 }
 
 /** The same when learn mode is ended, or started again, in the middle of an inclusion. */
-ZWAVE_TEST(test_inclusion_learn_again, before, after)
+static void test_inclusion_learn_again(void)
 {
+	TEST_START("inclusion_learn_again");
+	before();
+
 	assign_b(0);
 	TEST_ASSERT_NO_MSG(zwave_nwk_learn_mode(&nwk_b, false) == 0);
 	TEST_ASSERT(last_event_b == ZWAVE_NWK_EVT_INCLUDED, "ended: event %d", last_event_b);
@@ -671,11 +740,17 @@ ZWAVE_TEST(test_inclusion_learn_again, before, after)
 	assign_b(0);
 	TEST_ASSERT_NO_MSG(zwave_nwk_learn_mode(&nwk_b, true) == 0);
 	TEST_ASSERT(last_event_b == ZWAVE_NWK_EVT_INCLUDED, "again: event %d", last_event_b);
+
+	after();
+	ZWAVE_TEST_PASS_AND_EXIT("inclusion_learn_again");
 }
 
 /** Application frames go up, network frames do not; an end node sends application frames. */
-ZWAVE_TEST(test_application_frames, before, after)
+static void test_application_frames(void)
 {
+	TEST_START("application_frames");
+	before();
+
 	const uint8_t basic_set[] = {0x20, 0x01, 0xff};
 	const uint8_t report[] = {0x20, 0x03, 0xff};
 
@@ -690,6 +765,9 @@ ZWAVE_TEST(test_application_frames, before, after)
 	TEST_ASSERT_NO_MSG(ctl_log_len == 1);
 	TEST_ASSERT_NO_MSG(memcmp(ctl_log[0].data, report, sizeof(report)) == 0);
 	TEST_ASSERT_NO_MSG(zwave_nwk_send(&nwk_c, NODE_NONE, report, sizeof(report)) == -ETIMEDOUT);
+
+	after();
+	ZWAVE_TEST_PASS_AND_EXIT("application_frames");
 }
 
 /**
@@ -712,8 +790,11 @@ static void check_routed_rssi(const struct zwave_nwk_rhdr *h)
  * 5006 4.5.1.4 and Figure 4.13: node B repeats a routed frame from the controller to node C,
  * which returns a Routed Acknowledgement along the route.
  */
-ZWAVE_TEST(test_repeat, before, after)
+static void test_repeat(void)
 {
+	TEST_START("repeat");
+	before();
+
 	const struct zwave_nwk_rhdr h = {.repeaters = 1, .repeater = {NODE_B}};
 	const uint8_t basic_set[] = {0x20, 0x01, 0x00};
 	struct zwave_nwk_rhdr ack;
@@ -738,6 +819,9 @@ ZWAVE_TEST(test_repeat, before, after)
 	TEST_ASSERT_NO_MSG(ack.r_ack && ack.reply);
 	TEST_ASSERT_NO_MSG(ack.hops == ZWAVE_NWK_HOPS_AT_SOURCE);
 	check_routed_rssi(&ack);
+
+	after();
+	ZWAVE_TEST_PASS_AND_EXIT("repeat");
 }
 
 /** Channels the radio of node C finds busy once @ref free_timer expires, as a bit mask. */
@@ -755,8 +839,11 @@ static void free_fn(struct k_timer *timer)
 static K_TIMER_DEFINE(free_timer, free_fn, NULL);
 
 /** 5011 3.11: with every channel busy, a broadcast goes out on the first to become free. */
-ZWAVE_TEST(test_ch3_cca, before, after)
+static void test_ch3_cca(void)
 {
+	TEST_START("ch3_cca");
+	before();
+
 	const uint8_t all = BIT_MASK(ZWAVE_RADIO_MAX_CHANNELS);
 	const uint8_t nop[] = {0x00, 0x00};
 
@@ -776,11 +863,17 @@ ZWAVE_TEST(test_ch3_cca, before, after)
 		TEST_ASSERT_NO_MSG(ctl_log_len == 1);
 		TEST_ASSERT_NO_MSG(ctl_log[0].f.channel == ch);
 	}
+
+	after();
+	ZWAVE_TEST_PASS_AND_EXIT("ch3_cca");
 }
 
 /** Channel configuration 3: classic inclusion, a routed frame and its acknowledgement. */
-ZWAVE_TEST(test_ch3, before, after)
+static void test_ch3(void)
 {
+	TEST_START("ch3");
+	before();
+
 	struct zwave_nwk_rhdr h = {.ch3 = true, .repeaters = 1, .repeater = {NODE_B}};
 	const uint8_t basic_set[] = {0x20, 0x01, 0x00};
 	struct zwave_nwk_rhdr reply;
@@ -822,6 +915,9 @@ ZWAVE_TEST(test_ch3, before, after)
 	TEST_ASSERT_NO_MSG(zwave_nwk_rhdr_decode(l->f.payload, l->f.payload_len, true, &reply) > 0);
 	TEST_ASSERT_NO_MSG(reply.r_err);
 	TEST_ASSERT_NO_MSG(reply.ext_len == 0);
+
+	after();
+	ZWAVE_TEST_PASS_AND_EXIT("ch3");
 }
 
 /** Payload node C sends over its return route. */
@@ -873,21 +969,30 @@ static void check_seq(int n, uint8_t min, uint8_t max)
 }
 
 /** G.9959 8.1.3.3.7: 1 to 15 in channel configurations 1 and 2; 8.1.3.5: 0 to 255 in 3. */
-ZWAVE_TEST(test_sequence_number, before, after)
+static void test_sequence_number(void)
 {
+	TEST_START("sequence_number");
+	before();
+
 	check_seq(17, 1, 0xF);
 
 	after();
 	start_nodes(ZWAVE_RADIO_REGION_JP);
 	check_seq(257, 0, 0xFF);
+
+	after();
+	ZWAVE_TEST_PASS_AND_EXIT("sequence_number");
 }
 
 /**
  * 5006 4.3.2.12 and 4.5.1.1: an end node out of the controller's range reaches it over its
  * assigned return route once direct transmission fails.
  */
-ZWAVE_TEST(test_return_route, before, after)
+static void test_return_route(void)
 {
+	TEST_START("return_route");
+	before();
+
 	/* Route 0 to the controller over node B, 40 kbit/s destination. */
 	const uint8_t arr[] = {
 		ZWAVE_CC_PROTOCOL, ZWAVE_CMD_ASSIGN_RETURN_ROUTE, CTL, 0x01, NODE_B, 0, 0, 0, 0x10};
@@ -942,14 +1047,20 @@ ZWAVE_TEST(test_return_route, before, after)
 		}
 	}
 	TEST_ASSERT_NO_MSG(acks == 1);
+
+	after();
+	ZWAVE_TEST_PASS_AND_EXIT("return_route");
 }
 
 /**
  * 5012 3.43.2 and 3.37.3: a return route command may leave out the unused Repeater fields, and
  * one for the SUC with NodeID 0 erases that route only.
  */
-ZWAVE_TEST(test_return_route_forms, before, after)
+static void test_return_route_forms(void)
 {
+	TEST_START("return_route_forms");
+	before();
+
 	const uint8_t brief[] = {ZWAVE_CC_PROTOCOL, ZWAVE_CMD_ASSIGN_RETURN_ROUTE, CTL, 0x01,
 				 NODE_B};
 	const uint8_t cut[] = {ZWAVE_CC_PROTOCOL, ZWAVE_CMD_ASSIGN_RETURN_ROUTE, CTL, 0x12, NODE_B};
@@ -982,11 +1093,17 @@ ZWAVE_TEST(test_return_route_forms, before, after)
 	k_sleep(SETTLE);
 	TEST_ASSERT_NO_MSG(zwave_nwk_return_route(&nwk_c, CTL, 0) != NULL);
 	TEST_ASSERT(zwave_nwk_return_route(&nwk_c, CTL, 1) == NULL, "not erased");
+
+	after();
+	ZWAVE_TEST_PASS_AND_EXIT("return_route_forms");
 }
 
 /** 5011 3.8: a multicast reaches the application of the nodes in its mask, and no other. */
-ZWAVE_TEST(test_multicast, before, after)
+static void test_multicast(void)
 {
+	TEST_START("multicast");
+	before();
+
 	static const uint8_t on[] = {0x25, 0x01, 0xFF};
 	uint8_t mask[ZWAVE_MAC_MCAST_MASK_SIZE] = {BIT(NODE_C - 1)};
 	struct zwave_mac_tx tx = {
@@ -1008,6 +1125,9 @@ ZWAVE_TEST(test_multicast, before, after)
 	TEST_ASSERT_NO_MSG(zwave_mac_send(&ctl, &tx) == 0);
 	k_sleep(SETTLE);
 	TEST_ASSERT(app_c_count == 1, "a multicast for others arrived");
+
+	after();
+	ZWAVE_TEST_PASS_AND_EXIT("multicast");
 }
 
 /** The first frame at the controller from node C since @ref ctl_log_len was reset, or NULL. */
@@ -1026,8 +1146,11 @@ static const struct logged *first_from_c(void)
  * 5006 4.3.2.31, 4.3.2.32 and 4.5.1.2: an end node tries its priority route first, though the
  * controller is in direct range; a Route Number not assigned changes nothing.
  */
-ZWAVE_TEST(test_priority_route, before, after)
+static void test_priority_route(void)
 {
+	TEST_START("priority_route");
+	before();
+
 	/* Routes 0, direct range, and 1, over node B. */
 	const uint8_t direct[] = {
 		ZWAVE_CC_PROTOCOL, ZWAVE_CMD_ASSIGN_SUC_RETURN_ROUTE, CTL, 0x00, 0, 0, 0, 0, 0x10};
@@ -1085,11 +1208,17 @@ ZWAVE_TEST(test_priority_route, before, after)
 	l = first_from_c();
 	TEST_ASSERT_NO_MSG(l != NULL);
 	TEST_ASSERT(!l->f.routed, "the old priority route is still first");
+
+	after();
+	ZWAVE_TEST_PASS_AND_EXIT("priority_route");
 }
 
 /** 5006 4.3.2.22.3: a Lost Command goes on to the SUC once that is known, else nowhere. */
-ZWAVE_TEST(test_lost, before, after)
+static void test_lost(void)
 {
+	TEST_START("lost");
+	before();
+
 	const uint8_t arr[] = {
 		ZWAVE_CC_PROTOCOL, ZWAVE_CMD_ASSIGN_SUC_RETURN_ROUTE, CTL, 0x00, 0, 0, 0, 0, 0x10};
 	const uint8_t lost[] = {ZWAVE_CC_PROTOCOL, ZWAVE_CMD_LOST, NODE_B};
@@ -1110,6 +1239,9 @@ ZWAVE_TEST(test_lost, before, after)
 	TEST_ASSERT(l != NULL, "not forwarded to the SUC");
 	TEST_ASSERT_NO_MSG(l->f.dst == CTL);
 	TEST_ASSERT_NO_MSG(memcmp(l->f.payload, lost, sizeof(lost)) == 0);
+
+	after();
+	ZWAVE_TEST_PASS_AND_EXIT("lost");
 }
 
 /** The return route command @p cmd: Route Number 0 to @p dst in direct range, for node C. */
@@ -1139,8 +1271,11 @@ static void check_lost_to_ctl(void)
  * 5006 4.3.2.20.3 and 4.5.9.5: the SUC stays known when other destinations overfill the table,
  * when an application's return route replaces its routes, and until another one is assigned.
  */
-ZWAVE_TEST(test_suc_kept, before, after)
+static void test_suc_kept(void)
 {
+	TEST_START("suc_kept");
+	before();
+
 	/** A destination not in the network; so are those after it. */
 	const uint8_t other = 100;
 
@@ -1158,6 +1293,9 @@ ZWAVE_TEST(test_suc_kept, before, after)
 	assign_direct(ZWAVE_CMD_ASSIGN_SUC_RETURN_ROUTE, other);
 	assign_direct(ZWAVE_CMD_ASSIGN_SUC_RETURN_ROUTE, CTL);
 	check_lost_to_ctl();
+
+	after();
+	ZWAVE_TEST_PASS_AND_EXIT("suc_kept");
 }
 
 /** A new Normal Explore Frame's header. */
@@ -1168,8 +1306,11 @@ static const struct zwave_nwk_ehdr normal = {
 };
 
 /** 5006 Tables 4.14 to 4.21: Explore Frame headers, and those that make no sense. */
-ZWAVE_TEST(test_explore_header, before, after)
+static void test_explore_header(void)
 {
+	TEST_START("explore_header");
+	before();
+
 	const struct zwave_nwk_ehdr h = {.cmd = ZWAVE_NWK_EXPLORE_NORMAL,
 					 .interval_ms = EXPLORE_INTERVAL,
 					 .ttl = 3,
@@ -1206,11 +1347,17 @@ ZWAVE_TEST(test_explore_header, before, after)
 	buf[1] = 0x00;
 	buf[3] = 0x35;
 	TEST_ASSERT(zwave_nwk_ehdr_decode(buf, sizeof(buf), &d) == -EBADMSG, "5 repeaters");
+
+	after();
+	ZWAVE_TEST_PASS_AND_EXIT("explore_header");
 }
 
 /** 5006 4.5.1.8: the destination takes an Explore Frame once and returns the route it took. */
-ZWAVE_TEST(test_explore_destination, before, after)
+static void test_explore_destination(void)
 {
+	TEST_START("explore_destination");
+	before();
+
 	const uint8_t basic_set[] = {0x20, 0x01, 0xff};
 	const uint8_t want[] = {CTL, 5, 0x31, NODE_NONE, 0, 0, 0};
 	struct zwave_nwk_ehdr sent = normal;
@@ -1239,11 +1386,17 @@ ZWAVE_TEST(test_explore_destination, before, after)
 	TEST_ASSERT_NO_MSG(h.interval_ms == 0);
 	TEST_ASSERT_NO_MSG(memcmp(&l->f.payload[ZWAVE_NWK_EHDR_LEN], want, sizeof(want)) == 0);
 	TEST_ASSERT(ctl_find_explore(ZWAVE_NWK_EXPLORE_NORMAL, &h, NULL) == NULL, "repeated");
+
+	after();
+	ZWAVE_TEST_PASS_AND_EXIT("explore_destination");
 }
 
 /** 5006 4.2.3.1.4 to 4.2.3.1.7: repeating Normal Explore Frames, and what stops it. */
-ZWAVE_TEST(test_explore_repeat, before, after)
+static void test_explore_repeat(void)
 {
+	TEST_START("explore_repeat");
+	before();
+
 	const uint8_t basic_set[] = {0x20, 0x01, 0xff};
 	const uint8_t result[ZWAVE_NWK_RESULT_LEN] = {CTL, 3, 0x31, NODE_C};
 	const struct zwave_nwk_ehdr stop = {
@@ -1309,11 +1462,17 @@ ZWAVE_TEST(test_explore_repeat, before, after)
 	TEST_ASSERT_NO_MSG(h.repeaters == 0);
 	TEST_ASSERT_NO_MSG(h.repeater[0] == NODE_C);
 	TEST_ASSERT_NO_MSG(memcmp(&l->f.payload[ZWAVE_NWK_EHDR_LEN], result, sizeof(result)) == 0);
+
+	after();
+	ZWAVE_TEST_PASS_AND_EXIT("explore_repeat");
 }
 
 /** 5006 4.2.3.1.6: Explore Frames that come close together are all repeated. */
-ZWAVE_TEST(test_explore_repeat_several, before, after)
+static void test_explore_repeat_several(void)
 {
+	TEST_START("explore_repeat_several");
+	before();
+
 	const uint8_t basic_set[] = {0x20, 0x01, 0xff};
 	const int frames = 4;
 	struct zwave_nwk_ehdr sent = normal;
@@ -1332,6 +1491,9 @@ ZWAVE_TEST(test_explore_repeat_several, before, after)
 	k_sleep(EXPLORE_SETTLE);
 	(void)ctl_find_explore(ZWAVE_NWK_EXPLORE_NORMAL, &h, &count);
 	TEST_ASSERT(count == frames, "%d repeated", count);
+
+	after();
+	ZWAVE_TEST_PASS_AND_EXIT("explore_repeat_several");
 }
 
 /** Send from C to the controller, which acknowledges by itself; returns the time it took. */
@@ -1347,8 +1509,11 @@ static int64_t send_direct_c(void)
 }
 
 /** A 100 kbit/s frame that gets no ACK goes at 40 kbit/s, marked so (G.9959 8.1.3.3.4). */
-ZWAVE_TEST(test_slower_direct, before, after)
+static void test_slower_direct(void)
 {
+	TEST_START("slower_direct");
+	before();
+
 	const uint8_t nop[] = {ZWAVE_CC_NO_OPERATION};
 	int64_t first;
 
@@ -1377,6 +1542,9 @@ ZWAVE_TEST(test_slower_direct, before, after)
 	(void)send_direct_c();
 	TEST_ASSERT_NO_MSG(ctl_log[0].f.rate == ZWAVE_RADIO_RATE_R3);
 	TEST_ASSERT_NO_MSG(!ctl_log[0].f.speed_modified);
+
+	after();
+	ZWAVE_TEST_PASS_AND_EXIT("slower_direct");
 }
 
 /** Send from C over B and acknowledge it at 40 kbit/s; returns the time until it arrived. */
@@ -1404,8 +1572,11 @@ static int64_t send_routed_c(void)
 }
 
 /** A route whose last hop needs 40 kbit/s, though its first hop was heard at 100. */
-ZWAVE_TEST(test_slower_route, before, after)
+static void test_slower_route(void)
 {
+	TEST_START("slower_route");
+	before();
+
 	const uint8_t arr[] = {
 		ZWAVE_CC_PROTOCOL, ZWAVE_CMD_ASSIGN_RETURN_ROUTE, CTL, 0x01, NODE_B, 0, 0, 0, 0x10};
 	int64_t took;
@@ -1422,11 +1593,17 @@ ZWAVE_TEST(test_slower_route, before, after)
 	nwk_c.last_rate[NODE_B] = ZWAVE_RADIO_RATE_R3 + 1;
 	took = send_routed_c();
 	TEST_ASSERT(took <= 60, "tried something else first: %lld ms", took);
+
+	after();
+	ZWAVE_TEST_PASS_AND_EXIT("slower_route");
 }
 
 /** 5006 4.5.1.3: with direct range lost and no return route, C explores and keeps the route. */
-ZWAVE_TEST(test_explore_route, before, after)
+static void test_explore_route(void)
 {
+	TEST_START("explore_route");
+	before();
+
 	const struct zwave_nwk_rhdr ack = {
 		.r_ack = true, .reply = true, .repeaters = 1, .hops = 0, .repeater = {NODE_B}};
 	const struct zwave_nwk_ehdr result = {.cmd = ZWAVE_NWK_EXPLORE_RESULT,
@@ -1464,11 +1641,17 @@ ZWAVE_TEST(test_explore_route, before, after)
 	ctl_send_routed(NODE_C, &ack, NULL, 0);
 	TEST_ASSERT_NO_MSG(k_thread_join(&send_thread, K_SECONDS(4)) == 0);
 	TEST_ASSERT_NO_MSG(send_result == 0);
+
+	after();
+	ZWAVE_TEST_PASS_AND_EXIT("explore_route");
 }
 
 /** With the channel of the last rate busy, C still reaches the controller, on the other one. */
-ZWAVE_TEST(test_busy_channel, before, after)
+static void test_busy_channel(void)
 {
+	TEST_START("busy_channel");
+	before();
+
 	const uint8_t nop[] = {ZWAVE_CC_NO_OPERATION};
 	const struct zwave_mac_tx tx = {
 		.dst = NODE_C,
@@ -1502,6 +1685,9 @@ ZWAVE_TEST(test_busy_channel, before, after)
 	ctl_send_explore(NODE_C, 9, &result, body, sizeof(body));
 	TEST_ASSERT_NO_MSG(k_thread_join(&send_thread, K_SECONDS(4)) == 0);
 	TEST_ASSERT_NO_MSG(send_result == 0);
+
+	after();
+	ZWAVE_TEST_PASS_AND_EXIT("busy_channel");
 }
 
 /** Set NWI mode in the whole network (5006 clause 4.3.2.29). */
@@ -1514,8 +1700,11 @@ static void set_nwi(uint8_t seq, uint8_t mode, uint8_t minutes)
 }
 
 /** 5006 4.3.2.29: NWI mode ends on command, after its Timeout, or after 5 min. */
-ZWAVE_TEST(test_nwi_mode, before, after)
+static void test_nwi_mode(void)
 {
+	TEST_START("nwi_mode");
+	before();
+
 	uint8_t body[ZWAVE_NWK_EHDR_HOME_LEN + 1] = {0};
 	struct zwave_nwk_ehdr sent = normal, h;
 	uint8_t seq = 1;
@@ -1553,14 +1742,20 @@ ZWAVE_TEST(test_nwi_mode, before, after)
 	k_sleep(EXPLORE_SETTLE);
 	TEST_ASSERT(ctl_find_explore(ZWAVE_NWK_EXPLORE_INCLUSION, &h, NULL) == NULL,
 		    "not disabled");
+
+	after();
+	ZWAVE_TEST_PASS_AND_EXIT("nwi_mode");
 }
 
 /**
  * 5006 4.5.4.2 and 4.5.5.3: node C, out of the controller's range, joins over node B and leaves
  * the same way.
  */
-ZWAVE_TEST(test_network_wide, before, after)
+static void test_network_wide(void)
 {
+	TEST_START("network_wide");
+	before();
+
 	const struct zwave_nwk_rhdr via_b = {.repeaters = 1, .repeater = {NODE_B}};
 	const uint8_t nop[] = {ZWAVE_CC_NO_OPERATION};
 	uint8_t assign[ASSIGN_ID_LEN] = {ZWAVE_CC_PROTOCOL, ZWAVE_CMD_ASSIGN_ID, NODE_C};
@@ -1641,6 +1836,9 @@ ZWAVE_TEST(test_network_wide, before, after)
 	l = ctl_find_routed(NODE_C);
 	TEST_ASSERT(l != NULL, "exclusion not acknowledged");
 	TEST_ASSERT_NO_MSG(l->f.home_id == HOME_ID);
+
+	after();
+	ZWAVE_TEST_PASS_AND_EXIT("network_wide");
 }
 
 /** Whether node B acknowledges a frame. */
@@ -1655,8 +1853,11 @@ static bool b_answers(void)
  * 5006 3.3.5.2 and 5046 8.4.8: an FL node stays awake to be included and in learn mode,
  * otherwise sleeps until a beam, and does not repeat.
  */
-ZWAVE_TEST(test_fl_node, before, after)
+static void test_fl_node(void)
 {
+	TEST_START("fl_node");
+	before();
+
 	const struct zwave_nwk_rhdr h = {.repeaters = 1, .repeater = {NODE_B}};
 	const uint8_t basic_set[] = {0x20, 0x01, 0x00};
 	struct zwave_nwk_ehdr eh;
@@ -1699,6 +1900,9 @@ ZWAVE_TEST(test_fl_node, before, after)
 	k_msleep(FL_AWAKE_MS);
 	TEST_ASSERT(b_answers(), "asleep in learn mode");
 	TEST_ASSERT_NO_MSG(zwave_nwk_learn_mode(&nwk_b, false) == 0);
+
+	after();
+	ZWAVE_TEST_PASS_AND_EXIT("fl_node");
 }
 
 static const struct bst_test_instance nwk_tests[] = {
@@ -1739,7 +1943,7 @@ static const struct bst_test_instance nwk_tests[] = {
 	BSTEST_END_MARKER,
 };
 
-struct bst_test_list *nwk_tests_install(struct bst_test_list *tests)
+struct bst_test_list *test_nwk_install(struct bst_test_list *tests)
 {
 	return bst_add_tests(tests, nwk_tests);
 }

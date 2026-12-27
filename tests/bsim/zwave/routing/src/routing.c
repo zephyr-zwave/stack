@@ -180,8 +180,10 @@ static int64_t check_switch(uint8_t value)
 }
 
 /** A node moves out of the controller's range (5006 clauses 4.3.2, 4.5.1 and 4.5.6). */
-ZWAVE_TEST(test_fl_node_behind_repeater, zwave_no_fixture, zwave_no_fixture)
+static void test_fl_node_behind_repeater(void)
 {
+	TEST_START("fl_node_behind_repeater");
+
 	struct zwave_nwk_route route;
 	int64_t took;
 
@@ -239,6 +241,8 @@ ZWAVE_TEST(test_fl_node_behind_repeater, zwave_no_fixture, zwave_no_fixture)
 	k_sleep(FL_SLEEP);
 	TEST_ASSERT_NO_MSG(zwave_ctl_remove_failed(&ctl, FL_NODE) == 0);
 	check_neighbours(REPEATER, false, BIT(ZWAVE_CTL_NODE_ID - 1));
+
+	ZWAVE_TEST_PASS_AND_EXIT("fl_node_behind_repeater");
 }
 
 /** Be the repeater or the FL node, which is no failure until it asserts. */
@@ -254,13 +258,13 @@ static const struct bst_test_instance routing_tests[] = {
 	BSTEST_END_MARKER,
 };
 
-struct bst_test_list *routing_tests_install(struct bst_test_list *tests)
+struct bst_test_list *test_routing_install(struct bst_test_list *tests)
 {
 	return bst_add_tests(tests, routing_tests);
 }
 
 bst_test_install_t test_installers[] = {
-	routing_tests_install,
+	test_routing_install,
 	NULL,
 };
 
