@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """The air as the tester board hears it, and frames written from G.9959 and 5006."""
 
+import errno
 import re
 import threading
 import time
@@ -18,6 +19,15 @@ ONE_CHANNEL = ("cn", "il", "in", "ru")
 MASK_BYTES = 29
 # Bytes of a frame that fit in a line to the tester
 LINE_BYTES = 100
+
+
+# The tester listens before it talks, and a channel in the air is at times busy.
+BUSY_TRIES = 20
+BUSY_WAIT = 0.05
+
+
+class Busy(RuntimeError):
+    """The channel was not free."""
 
 
 class Fail(Exception):
@@ -212,6 +222,7 @@ class Air:
         self.port = serial.Serial(port, 115200, timeout=0.02)
         self.seq = 0
         self.pos = 0
+        self.beams = []
         threading.Thread(target=self._read, daemon=True).start()
         self.port.write(b"\r")
         time.sleep(0.2)
@@ -238,6 +249,8 @@ class Air:
                     f.sent, f.end_us = m[1] == "a", int(m[2])
                     f.channel, f.rssi = int(m[3]), int(m[5])
                     self.heard.append(f)
+            elif m := re.search(r"beam (\d+) (\d+) (\d+) (\d+)$", line):
+                self.beams.append(tuple(int(x) for x in m.groups()))
             elif m := re.search(r"= (-?\d+) (\d+)$", line):
                 self.answers.append((int(m[1]), int(m[2])))
             elif "lost" in line:
@@ -254,7 +267,7 @@ class Air:
             check(self.news.wait_for(lambda: self.answers, timeout), f"no answer to {cmd}")
             ret, end = self.answers[0]
         if ret != 0:
-            raise RuntimeError(f"{cmd}: {ret}")
+            raise (Busy if ret == -errno.EBUSY else RuntimeError)(f"{cmd}: {ret}")
         return end
 
     def nodes(self, *ids, home=0):
@@ -285,7 +298,19 @@ class Air:
         if len(data) > LINE_BYTES:
             self.run(f"part {data[:LINE_BYTES].hex()}")
             data = data[LINE_BYTES:]
+        for _ in range(BUSY_TRIES - 1):
+            try:
+                return self.run(f"{cmd} {channel} {rate} {data.hex()}")
+            except Busy:
+                time.sleep(BUSY_WAIT)
         return self.run(f"{cmd} {channel} {rate} {data.hex()}")
+
+    def hear(self, node, ms):
+        """The stretches of beam to @p node in the next @p ms: (NodeID, hash, start, end)."""
+        self.beams = []
+        self.mark()
+        self.run(f"hear {node} {ms}")
+        return self.beams
 
     def mark(self):
         with self.news:

@@ -70,7 +70,7 @@ def is_explore(cmd):
 # Routed frames
 
 
-@case("3.3", "3.5", "3.6", "repeating a routed frame")
+@case("3.2", "3.3", "3.5", "3.6", "repeating a routed frame")
 def repeat_routed(light, air):
     for rate in (R1, R2, R3):
         for hops, repeaters in ((0, [DUT]), (0, [DUT, REP]), (1, [REP, DUT])):
@@ -114,7 +114,7 @@ def repeat_routed_ack(light, air):
         light.quiet()
 
 
-@case("3.9", "3.10", "last repeater to a sleeping node")
+@case("3.9", "3.10", "3.48", "3.49", "3.50", "last repeater to a sleeping node")
 def repeat_to_sleeping(light, air):
     route = (
         Route([DUT], wake_up=FL_1000MS, payload=NOP)
@@ -124,8 +124,19 @@ def repeat_to_sleeping(light, air):
     sent, end = light.routed(route, dst=REP2)
     ack = air.wait(light.is_ack(replace(sent, dst=DUT)), 0.2, "ACK before the beam")
     check(ack.end_us - end < 50000, "ACK too late")
+    # G.9959 clauses 8.1.3.10 and 8.1.3.11: what the beam says, and its fragments
+    beams = air.hear(REP2, 3500 if air.ch3 else 800)
+    check(beams, "no beam")
+    home_hash = 0xFF
+    for byte in HOME.to_bytes(4, "big"):
+        home_hash ^= byte
+    check({b[:2] for b in beams} == {(REP2, home_hash)}, f"beam fields {beams[0][:2]}")
     if air.ch3:
-        light.quiet(4)  # Its fragmented beams, one ACK of which would end them, are not looked at
+        lengths = [(end - start) / 1000 for _, _, start, end in beams]
+        periods = [(b[2] - a[2]) / 1000 for a, b in zip(beams, beams[1:], strict=False)]
+        print(f"      {len(beams)} fragments, {lengths}, {periods} ms apart")
+        check(len(beams) >= 15, f"{len(beams)} fragments")
+        light.quiet()
         return
     f = air.wait(is_routed(CTL, REP2), 3, "frame after the beam")
     # From 5006 Table 4.33 and G.9959 clause 8.1.3.13

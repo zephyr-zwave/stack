@@ -254,6 +254,42 @@ static int cmd_beam(char **arg, int count)
 				   strtoul(arg[4], NULL, 0));
 }
 
+/** Report a stretch of beam: "beam <NodeID> <HomeID hash> <start> <end>", times in µs. */
+static void report_beam(const struct zwave_radio_beam *beam, uint32_t start_us, uint32_t end_us)
+{
+	printk("beam %u %u %u %u\n", beam->node_id, beam->home_id_hash, start_us, end_us);
+}
+
+/** hear <NodeID> <ms>: with the receiver off, check for beams to a node and report them. */
+static int cmd_hear(char **arg, int count)
+{
+	const uint16_t node_id = strtoul(arg[1], NULL, 0);
+	const k_timepoint_t end = sys_timepoint_calc(K_MSEC(strtoul(arg[2], NULL, 0)));
+	struct zwave_radio_beam beam, heard;
+	uint32_t start_us = 0, end_us = 0;
+	bool on = false;
+
+	ARG_UNUSED(count);
+
+	(void)zwave_radio_stop(radio);
+	while (!sys_timepoint_expired(end)) {
+		if (zwave_radio_receive_beam(radio, node_id, &heard) == 0) {
+			start_us = on ? start_us : now_us();
+			end_us = now_us();
+			beam = heard;
+			on = true;
+		} else if (on) {
+			report_beam(&beam, start_us, end_us);
+			on = false;
+		}
+	}
+	if (on) {
+		report_beam(&beam, start_us, end_us);
+	}
+
+	return zwave_radio_start(radio, received, NULL);
+}
+
 /** noise <channel> <rate> <ms>: a carrier, during which nothing is received. */
 static int cmd_noise(char **arg, int count)
 {
@@ -279,6 +315,7 @@ static const struct {
 	{"region", cmd_region, 2}, {"power", cmd_power, 2}, {"nodes", cmd_nodes, 3},
 	{"tx", cmd_tx, 4},         {"cca", cmd_tx, 4},      {"raw", cmd_tx, 4},
 	{"beam", cmd_beam, 5},     {"noise", cmd_noise, 4}, {"part", cmd_part, 2},
+	{"hear", cmd_hear, 3},
 };
 
 /** Run commands, and answer each with "= <result> <time in µs when it was done>". */

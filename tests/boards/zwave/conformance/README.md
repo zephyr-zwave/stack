@@ -31,5 +31,9 @@ the output holds everything heard and sent. For another frequency plan, build th
 `CONFIG_ZWAVE_MAC_REGION_*`; the cases of channel configuration 3 need `jp` or `kr`. Mind which
 plans may be used on the air where you are.
 
-Not covered: 5011 clauses 3.2 to 3.5, which need radio test equipment, its beam cases for
-sleeping nodes, and the cases whose device under test is a controller.
+Frames are sent once, so a case can fail for a frame lost on the air: run it again. On the bench,
+about two of three whole runs in Europe had one or two such failures.
+
+Not covered: 5011 clauses 3.2 to 3.5, which need radio test equipment, the beam cases whose
+device under test is a controller (the light's beams are checked as a repeater), and the other
+controller cases.
