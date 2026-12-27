@@ -34,6 +34,11 @@ extern "C" {
 
 /** Role Type of an always listening end node (5046 Z-Wave Plus Info Command Class). */
 #define ZWAVE_PLUS_ROLE_END_NODE_ALWAYS_ON          0x05
+/**
+ * Role Type of a node that sleeps with its radio off and wakes to report: Reporting Sleeping End
+ * Node (RSEN).
+ */
+#define ZWAVE_PLUS_ROLE_END_NODE_SLEEPING_REPORTING 0x06
 /** Role Type of a frequently listening (FLiRS) end node: Listening Sleeping End Node (LSEN). */
 #define ZWAVE_PLUS_ROLE_END_NODE_LISTENING_SLEEPING 0x07
 
@@ -164,6 +169,23 @@ void zwave_app_lock_update(bool locked);
 bool zwave_app_lock_get(void);
 
 /**
+ * @brief The door opened or closed: report it to the Lifeline. A sleeping node wakes to send.
+ *
+ * Also tells the stack the position of the door at boot, before zwave_app_resume().
+ * Needs CONFIG_ZWAVE_APP_NOTIFICATION_SENSOR, as does @ref zwave_app_door_get.
+ *
+ * @param open Whether it is open.
+ */
+void zwave_app_door_update(bool open);
+
+/**
+ * @brief Position of the door; closed until told otherwise.
+ *
+ * @return Whether it is open.
+ */
+bool zwave_app_door_get(void);
+
+/**
  * @brief Report a measured battery level to the Lifeline; needs CONFIG_ZWAVE_APP_BATTERY.
  *
  * Call it at every periodic measurement, not more often than the Lifeline shall hear of it
@@ -172,6 +194,12 @@ bool zwave_app_lock_get(void);
  * @param percent The level, 0..100.
  */
 void zwave_app_battery_update(uint8_t percent);
+
+/**
+ * @brief Wake a sleeping node by hand: send a Wake Up Notification, and stay awake for the
+ *	  answer; needs CONFIG_ZWAVE_APP_WAKE_UP. Nothing in no network.
+ */
+void zwave_app_wake_up(void);
 
 /**
  * @brief Reset to factory default (5046 clause 3.2.14): send Device Reset Locally

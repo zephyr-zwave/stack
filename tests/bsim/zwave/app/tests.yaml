@@ -24,3 +24,11 @@ tests:
       bsim_exe_name: tests_bsim_zwave_app_prj_conf_door_lock
       tests_scripts:
         - tests_scripts/door_lock
+  bsim.zwave.app.sensor:
+    extra_configs:
+      - CONFIG_ZWAVE_APP_NOTIFICATION_SENSOR=y
+    harness_config:
+      fixture: bsim_multi_test
+      bsim_exe_name: tests_bsim_zwave_app_prj_conf_sensor
+      tests_scripts:
+        - tests_scripts/sensor

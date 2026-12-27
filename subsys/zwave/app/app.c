@@ -418,6 +418,8 @@ static void on_rx(struct zwave_nwk *n, const struct zwave_nwk_rx *rx)
 	if (rx->src > ZWAVE_NODE_ID_MAX) {
 		return;
 	}
+	/* Before, for a No More Information to have the last word. */
+	zwave_wake_up_heard();
 	(void)zwave_cc_dispatch(&ctx, rx->data, rx->len);
 }
 
@@ -480,6 +482,7 @@ static void on_event(struct zwave_nwk *n, enum zwave_nwk_event event)
 			zwave_s0_included();
 		}
 		zwave_s2_included();
+		zwave_wake_up_included();
 	}
 	if (event != ZWAVE_NWK_EVT_LEARN_TIMEOUT) {
 		zwave_store_nwk();
@@ -533,6 +536,7 @@ int zwave_app_init(const struct device *radio, const struct zwave_app_info *info
 	nif.specific = info->specific;
 	nif.cmd_classes = nif_ccs;
 	nif.fl_interval_ms = info->fl_interval_ms;
+	nif.sleeping = info->role_type == ZWAVE_PLUS_ROLE_END_NODE_SLEEPING_REPORTING;
 
 	if (!workq_started) {
 		const struct k_work_queue_config cfg = {.name = "zwave_app"};
@@ -565,6 +569,7 @@ int zwave_app_start(uint32_t home_id, uint16_t node_id)
 		return ret;
 	}
 	zwave_app_security_changed();
+	zwave_wake_up_start();
 
 	return zwave_nwk_start(&nwk, home_id, node_id);
 }

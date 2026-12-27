@@ -118,8 +118,9 @@ static inline const struct logged *find(const struct peer *p, const uint8_t *dat
 	} while (0)
 
 /** What the node under test stores. */
-static const char *const stored_keys[] = {"zwave/id",  "zwave/routes", "zwave/lifeline", "zwave/s2",
-					  "zwave/nls", "zwave/s0",     "zwave/fw"};
+static const char *const stored_keys[] = {"zwave/id", "zwave/routes", "zwave/lifeline",
+					  "zwave/s2", "zwave/nls",    "zwave/s0",
+					  "zwave/fw", "zwave/wakeup", "zwave/notify"};
 
 /**
  * @brief Start the scripted nodes and the node under test, included and with nothing stored.

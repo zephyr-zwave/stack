@@ -30,10 +30,12 @@ enum zwave_cc_id {
 	ZWAVE_CC_MULTI_CHANNEL = 0x60,
 	ZWAVE_CC_DOOR_LOCK = 0x62,
 	ZWAVE_CC_SUPERVISION = 0x6C,
+	ZWAVE_CC_NOTIFICATION = 0x71,
 	ZWAVE_CC_MANUFACTURER_SPECIFIC = 0x72,
 	ZWAVE_CC_POWERLEVEL = 0x73,
 	ZWAVE_CC_FIRMWARE_UPDATE_MD = 0x7A,
 	ZWAVE_CC_BATTERY = 0x80,
+	ZWAVE_CC_WAKE_UP = 0x84,
 	ZWAVE_CC_ASSOCIATION = 0x85,
 	ZWAVE_CC_VERSION = 0x86,
 	ZWAVE_CC_INDICATOR = 0x87,
@@ -393,6 +395,58 @@ static inline void zwave_s0_included(void)
 {
 }
 static inline void zwave_s0_block(void)
+{
+}
+#endif
+
+/** What a controller sets of Wake Up, kept across reboots. */
+struct zwave_wake_up_stored {
+	/** Wake Up Interval in s; 0 for none. */
+	uint32_t interval_s;
+	/** Wake Up destination NodeID; 0 for none. */
+	uint8_t node;
+};
+
+#if defined(CONFIG_ZWAVE_APP_WAKE_UP)
+/** The node was included: a Wake Up period starts, for the controller to interview it. */
+void zwave_wake_up_included(void);
+/** A command came: a Wake Up period goes on. */
+void zwave_wake_up_heard(void);
+/** The state to store. */
+struct zwave_wake_up_stored *zwave_wake_up_stored(void);
+/** The node starts, its stored state loaded: the interval counts from now. */
+void zwave_wake_up_start(void);
+#else
+static inline void zwave_wake_up_included(void)
+{
+}
+static inline void zwave_wake_up_heard(void)
+{
+}
+static inline void zwave_wake_up_start(void)
+{
+}
+#endif
+
+#if defined(CONFIG_ZWAVE_APP_SETTINGS) && defined(CONFIG_ZWAVE_APP_WAKE_UP)
+/** Store the Wake Up state. */
+void zwave_store_wake_up(void);
+#else
+static inline void zwave_store_wake_up(void)
+{
+}
+#endif
+
+#if defined(CONFIG_ZWAVE_APP_NOTIFICATION_SENSOR)
+/** The Notification Status to store. */
+uint8_t *zwave_notification_stored(void);
+#endif
+
+#if defined(CONFIG_ZWAVE_APP_SETTINGS) && defined(CONFIG_ZWAVE_APP_NOTIFICATION_SENSOR)
+/** Store the Notification Status. */
+void zwave_store_notification(void);
+#else
+static inline void zwave_store_notification(void)
 {
 }
 #endif

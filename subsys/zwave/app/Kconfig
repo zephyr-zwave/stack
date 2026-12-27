@@ -34,7 +34,22 @@ config ZWAVE_APP_DOOR_LOCK
 	  with a bolt, in constant operation. Its commands work only with the
 	  S2 Access Control or S0 key (5046 clause 7.2.6.8.3).
 
+config ZWAVE_APP_NOTIFICATION_SENSOR
+	bool "Notification Sensor: a door sensor"
+	select ZWAVE_APP_BATTERY
+	select ZWAVE_APP_WAKE_UP
+	help
+	  Notification Command Class, version 8, for a door that opens and
+	  closes (5046 clause 7.3.6.3). The node is a Reporting Sleeping End
+	  Node: give it that Role Type. It has no Basic Command Class.
+
 endchoice
+
+config ZWAVE_APP_WAKE_UP
+	bool
+	help
+	  Wake Up Command Class, version 3 (5046 clause 3.2.50), of a node
+	  that sleeps with its radio off.
 
 config ZWAVE_APP_THREAD_STACK_SIZE
 	int "Application layer work queue stack size"

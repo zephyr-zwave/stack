@@ -66,6 +66,16 @@ static int load(const char *key, size_t len, settings_read_cb read_cb, void *cb_
 		dst = &fw_checksum;
 		size = sizeof(fw_checksum);
 #endif
+#if defined(CONFIG_ZWAVE_APP_WAKE_UP)
+	} else if (settings_name_steq(key, "wakeup", NULL)) {
+		dst = zwave_wake_up_stored();
+		size = sizeof(struct zwave_wake_up_stored);
+#endif
+#if defined(CONFIG_ZWAVE_APP_NOTIFICATION_SENSOR)
+	} else if (settings_name_steq(key, "notify", NULL)) {
+		dst = zwave_notification_stored();
+		size = sizeof(uint8_t);
+#endif
 	} else if (settings_name_steq(key, "lifeline", NULL)) {
 		dst = lifeline;
 		if (len > sizeof(lifeline) || len % sizeof(lifeline[0]) != 0) {
@@ -143,6 +153,20 @@ void zwave_store_fw(const uint16_t *checksum)
 		LOG_ERR("deleting zwave/fw failed: %d", ret);
 	}
 }
+
+#if defined(CONFIG_ZWAVE_APP_WAKE_UP)
+void zwave_store_wake_up(void)
+{
+	save("zwave/wakeup", zwave_wake_up_stored(), sizeof(struct zwave_wake_up_stored));
+}
+#endif
+
+#if defined(CONFIG_ZWAVE_APP_NOTIFICATION_SENSOR)
+void zwave_store_notification(void)
+{
+	save("zwave/notify", zwave_notification_stored(), sizeof(uint8_t));
+}
+#endif
 
 #if defined(CONFIG_ZWAVE_APP_S2)
 void zwave_store_s2(void)
