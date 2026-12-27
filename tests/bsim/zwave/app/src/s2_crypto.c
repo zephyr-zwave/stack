@@ -7,22 +7,18 @@
  * @brief Security 2 building blocks against published test vectors.
  */
 
-#include <zephyr/ztest.h>
+#include "zwave_test.h"
 
 #include "app_internal.h"
 #include "s2_crypto.h"
 
-static void *setup(void)
+static void setup(void)
 {
-	zassert_ok(s2_crypto_init());
-
-	return NULL;
+	TEST_ASSERT_NO_MSG(s2_crypto_init() == 0);
 }
 
-ZTEST_SUITE(zwave_s2_crypto, NULL, setup, NULL, NULL, NULL);
-
 /** FIPS-197 Appendix C.1. */
-ZTEST(zwave_s2_crypto, test_aes)
+ZWAVE_TEST(test_s2_crypto_aes, setup, zwave_no_fixture)
 {
 	static const uint8_t key[] = {0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07,
 				      0x08, 0x09, 0x0a, 0x0b, 0x0c, 0x0d, 0x0e, 0x0f};
@@ -32,12 +28,12 @@ ZTEST(zwave_s2_crypto, test_aes)
 				     0xd8, 0xcd, 0xb7, 0x80, 0x70, 0xb4, 0xc5, 0x5a};
 	uint8_t out[16];
 
-	zassert_ok(s2_aes(key, pt, out));
-	zassert_mem_equal(out, ct, sizeof(ct));
+	TEST_ASSERT_NO_MSG(s2_aes(key, pt, out) == 0);
+	TEST_ASSERT_NO_MSG(memcmp(out, ct, sizeof(ct)) == 0);
 }
 
 /** RFC 4493 section 4, examples 1 and 2. */
-ZTEST(zwave_s2_crypto, test_cmac)
+ZWAVE_TEST(test_s2_crypto_cmac, setup, zwave_no_fixture)
 {
 	static const uint8_t key[] = {0x2b, 0x7e, 0x15, 0x16, 0x28, 0xae, 0xd2, 0xa6,
 				      0xab, 0xf7, 0x15, 0x88, 0x09, 0xcf, 0x4f, 0x3c};
@@ -49,14 +45,14 @@ ZTEST(zwave_s2_crypto, test_cmac)
 					0xf7, 0x9b, 0xdd, 0x9d, 0xd0, 0x4a, 0x28, 0x7c};
 	uint8_t out[16];
 
-	zassert_ok(s2_cmac(key, msg, 0, out));
-	zassert_mem_equal(out, mac0, sizeof(mac0));
-	zassert_ok(s2_cmac(key, msg, sizeof(msg), out));
-	zassert_mem_equal(out, mac16, sizeof(mac16));
+	TEST_ASSERT_NO_MSG(s2_cmac(key, msg, 0, out) == 0);
+	TEST_ASSERT_NO_MSG(memcmp(out, mac0, sizeof(mac0)) == 0);
+	TEST_ASSERT_NO_MSG(s2_cmac(key, msg, sizeof(msg), out) == 0);
+	TEST_ASSERT_NO_MSG(memcmp(out, mac16, sizeof(mac16)) == 0);
 }
 
 /** RFC 3610 packet vector #1: M = 8, L = 2, 13-byte nonce, as S2 uses. */
-ZTEST(zwave_s2_crypto, test_ccm)
+ZWAVE_TEST(test_s2_crypto_ccm, setup, zwave_no_fixture)
 {
 	static const uint8_t key[] = {0xc0, 0xc1, 0xc2, 0xc3, 0xc4, 0xc5, 0xc6, 0xc7,
 				      0xc8, 0xc9, 0xca, 0xcb, 0xcc, 0xcd, 0xce, 0xcf};
@@ -74,18 +70,18 @@ ZTEST(zwave_s2_crypto, test_ccm)
 		buf[i] = 0x08 + i;
 	}
 	memcpy(pt, buf, sizeof(pt));
-	zassert_ok(s2_ccm_encrypt(key, nonce, aad, sizeof(aad), buf, sizeof(pt)));
-	zassert_mem_equal(buf, ct, sizeof(ct));
+	TEST_ASSERT_NO_MSG(s2_ccm_encrypt(key, nonce, aad, sizeof(aad), buf, sizeof(pt)) == 0);
+	TEST_ASSERT_NO_MSG(memcmp(buf, ct, sizeof(ct)) == 0);
 
 	memset(buf, 0, sizeof(buf));
-	zassert_ok(s2_ccm_decrypt(key, nonce, aad, sizeof(aad), ct, sizeof(ct), buf));
-	zassert_mem_equal(buf, pt, sizeof(pt));
-	zassert_equal(s2_ccm_decrypt(key, nonce, aad, sizeof(aad) - 1, ct, sizeof(ct), buf),
-		      -EBADMSG);
+	TEST_ASSERT_NO_MSG(s2_ccm_decrypt(key, nonce, aad, sizeof(aad), ct, sizeof(ct), buf) == 0);
+	TEST_ASSERT_NO_MSG(memcmp(buf, pt, sizeof(pt)) == 0);
+	TEST_ASSERT_NO_MSG(s2_ccm_decrypt(key, nonce, aad, sizeof(aad) - 1, ct, sizeof(ct), buf) ==
+			   -EBADMSG);
 }
 
 /** RFC 7748 section 6.1. */
-ZTEST(zwave_s2_crypto, test_x25519)
+ZWAVE_TEST(test_s2_crypto_x25519, setup, zwave_no_fixture)
 {
 	static const uint8_t alice_priv[] = {0x77, 0x07, 0x6d, 0x0a, 0x73, 0x18, 0xa5, 0x7d,
 					     0x3c, 0x16, 0xc1, 0x72, 0x51, 0xb2, 0x66, 0x45,
@@ -105,14 +101,14 @@ ZTEST(zwave_s2_crypto, test_x25519)
 					 0x76, 0xf0, 0x9b, 0x3c, 0x1e, 0x16, 0x17, 0x42};
 	uint8_t out[32];
 
-	zassert_ok(s2_x25519_public(alice_priv, out));
-	zassert_mem_equal(out, alice_pub, sizeof(out));
-	zassert_ok(s2_x25519_shared(alice_priv, bob_pub, out));
-	zassert_mem_equal(out, shared, sizeof(out));
+	TEST_ASSERT_NO_MSG(s2_x25519_public(alice_priv, out) == 0);
+	TEST_ASSERT_NO_MSG(memcmp(out, alice_pub, sizeof(out)) == 0);
+	TEST_ASSERT_NO_MSG(s2_x25519_shared(alice_priv, bob_pub, out) == 0);
+	TEST_ASSERT_NO_MSG(memcmp(out, shared, sizeof(out)) == 0);
 }
 
 /** Two DRBGs from the same seed agree, and successive outputs differ. */
-ZTEST(zwave_s2_crypto, test_drbg)
+ZWAVE_TEST(test_s2_crypto_drbg, setup, zwave_no_fixture)
 {
 	uint8_t seed[32], pers[32], a[16], b[16], c[16];
 	struct s2_drbg x, y;
@@ -121,20 +117,20 @@ ZTEST(zwave_s2_crypto, test_drbg)
 		seed[i] = i;
 		pers[i] = 0xA5;
 	}
-	zassert_ok(s2_drbg_init(&x, seed, pers));
-	zassert_ok(s2_drbg_init(&y, seed, pers));
-	zassert_ok(s2_drbg_generate(&x, a));
-	zassert_ok(s2_drbg_generate(&y, b));
-	zassert_mem_equal(a, b, sizeof(a));
-	zassert_ok(s2_drbg_generate(&x, c));
-	zassert_true(memcmp(a, c, sizeof(a)) != 0);
+	TEST_ASSERT_NO_MSG(s2_drbg_init(&x, seed, pers) == 0);
+	TEST_ASSERT_NO_MSG(s2_drbg_init(&y, seed, pers) == 0);
+	TEST_ASSERT_NO_MSG(s2_drbg_generate(&x, a) == 0);
+	TEST_ASSERT_NO_MSG(s2_drbg_generate(&y, b) == 0);
+	TEST_ASSERT_NO_MSG(memcmp(a, b, sizeof(a)) == 0);
+	TEST_ASSERT_NO_MSG(s2_drbg_generate(&x, c) == 0);
+	TEST_ASSERT_NO_MSG(memcmp(a, c, sizeof(a)) != 0);
 }
 
 /**
  * The Acme Light Dimmer example of 5044 clause 3.3.1; with Long Range, the same with Supported
  * Protocols at its end.
  */
-ZTEST(zwave_s2_crypto, test_qr_code)
+ZWAVE_TEST(test_s2_crypto_qr_code, setup, zwave_no_fixture)
 {
 	static const uint8_t dsk[] = {0xC9, 0x45, 0x8A, 0x7F, 0xA1, 0xD0, 0x86, 0x8D,
 				      0x7A, 0x5B, 0x82, 0x9B, 0x52, 0xE6, 0x7E, 0xA9};
@@ -154,6 +150,22 @@ ZTEST(zwave_s2_crypto, test_qr_code)
 					  "00100435301537022065520001000000300578080203";
 	char qr[ZWAVE_QR_CODE_LEN + 1];
 
-	zassert_equal(zwave_qr_encode(dsk, 0x03, &acme, qr, sizeof(qr)), ZWAVE_QR_CODE_LEN);
-	zassert_str_equal(qr, IS_ENABLED(CONFIG_ZWAVE_NWK_LR) ? expected_lr : expected);
+	TEST_ASSERT_NO_MSG(zwave_qr_encode(dsk, 0x03, &acme, qr, sizeof(qr)) == ZWAVE_QR_CODE_LEN);
+	TEST_ASSERT_NO_MSG(strcmp(qr, IS_ENABLED(CONFIG_ZWAVE_NWK_LR) ? expected_lr : expected) ==
+			   0);
+}
+
+static const struct bst_test_instance s2_crypto_tests[] = {
+	{.test_id = "s2_crypto_aes", .test_main_f = test_s2_crypto_aes},
+	{.test_id = "s2_crypto_cmac", .test_main_f = test_s2_crypto_cmac},
+	{.test_id = "s2_crypto_ccm", .test_main_f = test_s2_crypto_ccm},
+	{.test_id = "s2_crypto_x25519", .test_main_f = test_s2_crypto_x25519},
+	{.test_id = "s2_crypto_drbg", .test_main_f = test_s2_crypto_drbg},
+	{.test_id = "s2_crypto_qr_code", .test_main_f = test_s2_crypto_qr_code},
+	BSTEST_END_MARKER,
+};
+
+struct bst_test_list *s2_crypto_tests_install(struct bst_test_list *tests)
+{
+	return bst_add_tests(tests, s2_crypto_tests);
 }

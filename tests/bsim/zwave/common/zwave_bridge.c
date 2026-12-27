@@ -6,8 +6,8 @@
  * @file
  * @brief The bridge: gives its device's Z-Wave radio to the test on device 0.
  *
- * Every device of a simulation runs the same image. Device 0 runs the tests; in the others
- * test_main() is the bridge, until the simulation ends with device 0.
+ * Every device of a simulation runs the same image. Device 0 runs a test; the others run the
+ * test "bridge", until the simulation ends with device 0.
  */
 
 /* For the "uint" of the BabbleSim headers. */
@@ -16,13 +16,14 @@
 #include <zephyr/drivers/zwave_radio.h>
 #include <zephyr/kernel.h>
 #include <zephyr/sys/util.h>
-#include <zephyr/ztest.h>
 
 #include <bs_pc_backchannel.h>
 #include <bs_tracing.h>
 #include <bsim_args_runner.h>
 
 #include "bridge_msg.h"
+#include "zwave_bridge.h"
+#include "zwave_test.h"
 
 /** The radio of this device. */
 static const struct device *const radio = DEVICE_DT_GET(DT_CHOSEN(zephyr_zwave_radio));
@@ -132,17 +133,19 @@ static void bridge_run(void)
 	}
 }
 
-/** Run the tests on device 0, the bridge on the others. */
-void test_main(void)
+/** Be a bridge until the simulation ends, which is no failure of this device. */
+static void bridge_main(void)
 {
-	if (get_device_nbr() != BRIDGE_TEST_DEV) {
-		bridge_run();
-	}
-	ztest_run_all(NULL, false, 1, 1);
-	/*
-	 * The PHY grants this only once every device is in the simulation: a test that takes no
-	 * time would else end it while the others still join, and they die of a broken pipe.
-	 */
-	k_sleep(K_MSEC(1));
-	ztest_verify_all_test_suites_ran();
+	TEST_PASS("bridge");
+	bridge_run();
+}
+
+static const struct bst_test_instance bridge_tests[] = {
+	{.test_id = "bridge", .test_main_f = bridge_main},
+	BSTEST_END_MARKER,
+};
+
+struct bst_test_list *zwave_bridge_install(struct bst_test_list *tests)
+{
+	return bst_add_tests(tests, bridge_tests);
 }

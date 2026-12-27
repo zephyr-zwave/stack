@@ -6,6 +6,7 @@ find_package(Zephyr REQUIRED HINTS $ENV{ZEPHYR_BASE})
 project(zwave_app)
 
 zwave_bridge_sources()
+target_sources(app PRIVATE src/main.c)
 if(CONFIG_ZWAVE_APP_DOOR_LOCK)
   target_sources(app PRIVATE src/door_lock.c src/s0.c)
 elseif(CONFIG_ZWAVE_APP_NOTIFICATION_SENSOR)

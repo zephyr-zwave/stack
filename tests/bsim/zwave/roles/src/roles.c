@@ -17,7 +17,7 @@
 #include <zephyr/drivers/zwave_radio.h>
 #include <zephyr/kernel.h>
 #include <zephyr/zwave/controller.h>
-#include <zephyr/ztest.h>
+#include "zwave_test.h"
 
 /** Device numbers. */
 #define DEV_A                     0
@@ -116,7 +116,7 @@ static void ctl_event(struct zwave_ctl *c, enum zwave_ctl_event event, uint16_t 
 	ARG_UNUSED(c);
 
 	if (event != ZWAVE_CTL_EVT_NODE_FOUND) {
-		zassert_ok(k_msgq_put(&events, &e, K_NO_WAIT));
+		TEST_ASSERT_NO_MSG(k_msgq_put(&events, &e, K_NO_WAIT) == 0);
 	}
 }
 
@@ -133,9 +133,9 @@ static void expect(enum zwave_ctl_event event, uint8_t node_id)
 {
 	struct event e;
 
-	zassert_ok(k_msgq_get(&events, &e, EVENT_WAIT), "no event %d", event);
-	zassert_equal(e.event, event, "event %d, not %d", e.event, event);
-	zassert_equal(e.node_id, node_id, "NodeID %u, not %u", e.node_id, node_id);
+	TEST_ASSERT(k_msgq_get(&events, &e, EVENT_WAIT) == 0, "no event %d", event);
+	TEST_ASSERT(e.event == event, "event %d, not %d", e.event, event);
+	TEST_ASSERT(e.node_id == node_id, "NodeID %u, not %u", e.node_id, node_id);
 }
 
 /** Expect the roles of this controller. */
@@ -144,10 +144,10 @@ static void check_role(uint8_t suc_id, bool primary, bool formed)
 	struct zwave_ctl_role role;
 
 	zwave_ctl_get_role(&ctl, &role);
-	zassert_equal(role.suc_id, suc_id, "SUC %u", role.suc_id);
-	zassert_equal(role.sis, suc_id != 0);
-	zassert_equal(role.primary, primary);
-	zassert_equal(role.formed, formed);
+	TEST_ASSERT(role.suc_id == suc_id, "SUC %u", role.suc_id);
+	TEST_ASSERT_NO_MSG(role.sis == (suc_id != 0));
+	TEST_ASSERT_NO_MSG(role.primary == primary);
+	TEST_ASSERT_NO_MSG(role.formed == formed);
 }
 
 /** Expect that the node list holds these nodes, bit 0 for NodeID 1, all neighbours. */
@@ -158,10 +158,10 @@ static void check_nodes(uint8_t nodes)
 	for (int id = 1; id <= BITS_PER_BYTE; id++) {
 		const bool there = (nodes & BIT(id - 1)) != 0;
 
-		zassert_equal(zwave_ctl_node(&ctl, id, NULL), there ? 0 : -ENOENT, "node %d", id);
+		TEST_ASSERT(zwave_ctl_node(&ctl, id, NULL) == (there ? 0 : -ENOENT), "node %d", id);
 		zwave_ctl_neighbours(&ctl, id, false, mask);
-		zassert_equal(mask[0], there ? nodes & ~BIT(id - 1) : 0, "neighbours of %d: %02x",
-			      id, mask[0]);
+		TEST_ASSERT(mask[0] == (there ? nodes & ~BIT(id - 1) : 0), "neighbours of %d: %02x",
+			    id, mask[0]);
 	}
 }
 
@@ -179,8 +179,8 @@ static void restart(void)
 	};
 
 	(void)zwave_radio_stop(radio);
-	zassert_ok(zwave_ctl_init(&ctl, &nwk, radio, &info, &nwk_cb, &ctl_cb));
-	zassert_ok(zwave_ctl_start(&ctl));
+	TEST_ASSERT_NO_MSG(zwave_ctl_init(&ctl, &nwk, radio, &info, &nwk_cb, &ctl_cb) == 0);
+	TEST_ASSERT_NO_MSG(zwave_ctl_start(&ctl) == 0);
 }
 
 /** Controller A: forms the network, then gives it away. */
@@ -188,62 +188,62 @@ static void run_a(void)
 {
 	restart();
 	check_role(A, true, true);
-	zassert_equal(zwave_ctl_request_update(&ctl), -ENOENT, "it is the SUC");
+	TEST_ASSERT(zwave_ctl_request_update(&ctl) == -ENOENT, "it is the SUC");
 
 	wait_step(STEP_ADD_C);
-	zassert_ok(zwave_ctl_add_node(&ctl, ZWAVE_CTL_DIRECT));
+	TEST_ASSERT_NO_MSG(zwave_ctl_add_node(&ctl, ZWAVE_CTL_DIRECT) == 0);
 	expect(ZWAVE_CTL_EVT_NODE_ADDED, C);
-	zassert_equal(zwave_ctl_learn_mode(&ctl, ZWAVE_CTL_LEARN_LEAVE), -EPERM, "C needs it");
+	TEST_ASSERT(zwave_ctl_learn_mode(&ctl, ZWAVE_CTL_LEARN_LEAVE) == -EPERM, "C needs it");
 
 	wait_step(STEP_ADD_B);
-	zassert_ok(zwave_ctl_add_node(&ctl, ZWAVE_CTL_WIDE));
+	TEST_ASSERT_NO_MSG(zwave_ctl_add_node(&ctl, ZWAVE_CTL_WIDE) == 0);
 	expect(ZWAVE_CTL_EVT_NODE_ADDED, B);
 	check_nodes(BIT(A - 1) | BIT(B - 1) | BIT(C - 1));
-	zassert_equal(zwave_ctl_shift_primary(&ctl, ZWAVE_CTL_DIRECT), -EPERM, "it is the SIS");
+	TEST_ASSERT(zwave_ctl_shift_primary(&ctl, ZWAVE_CTL_DIRECT) == -EPERM, "it is the SIS");
 
 	wait_step(STEP_B_ADDS);
 	k_sleep(SETTLE);
-	zassert_equal(registered_id, D_BY_B);
-	zassert_equal(registered.node.generic, GENERIC_SWITCH_BINARY);
-	zassert_equal(registered.cmd_classes_len, 1);
+	TEST_ASSERT_NO_MSG(registered_id == D_BY_B);
+	TEST_ASSERT_NO_MSG(registered.node.generic == GENERIC_SWITCH_BINARY);
+	TEST_ASSERT_NO_MSG(registered.cmd_classes_len == 1);
 	check_nodes(BIT(A - 1) | BIT(B - 1) | BIT(C - 1) | BIT(D_BY_B - 1));
 
 	wait_step(STEP_B_REMOVES);
 	k_sleep(SETTLE);
-	zassert_equal(registered_id, D_BY_B);
-	zassert_equal(registered.node.generic, 0);
+	TEST_ASSERT_NO_MSG(registered_id == D_BY_B);
+	TEST_ASSERT_NO_MSG(registered.node.generic == 0);
 	check_nodes(BIT(A - 1) | BIT(B - 1) | BIT(C - 1));
 
 	wait_step(STEP_UPDATE_ADDED);
-	zassert_ok(zwave_ctl_add_node(&ctl, ZWAVE_CTL_DIRECT));
+	TEST_ASSERT_NO_MSG(zwave_ctl_add_node(&ctl, ZWAVE_CTL_DIRECT) == 0);
 	expect(ZWAVE_CTL_EVT_NODE_ADDED, D_BY_A);
 
 	wait_step(STEP_UPDATE_REMOVED);
-	zassert_ok(zwave_ctl_remove_node(&ctl, ZWAVE_CTL_DIRECT));
+	TEST_ASSERT_NO_MSG(zwave_ctl_remove_node(&ctl, ZWAVE_CTL_DIRECT) == 0);
 	expect(ZWAVE_CTL_EVT_NODE_REMOVED, D_BY_A);
 
 	wait_step(STEP_GIVE_SIS);
-	zassert_equal(zwave_ctl_set_suc(&ctl, B, true), -EPERM, "there is a SUC");
-	zassert_ok(zwave_ctl_set_suc(&ctl, A, false));
+	TEST_ASSERT(zwave_ctl_set_suc(&ctl, B, true) == -EPERM, "there is a SUC");
+	TEST_ASSERT_NO_MSG(zwave_ctl_set_suc(&ctl, A, false) == 0);
 	check_role(0, true, true);
-	zassert_equal(zwave_ctl_set_suc(&ctl, C, true), -ENOENT, "an end node");
-	zassert_ok(zwave_ctl_set_suc(&ctl, B, true));
+	TEST_ASSERT(zwave_ctl_set_suc(&ctl, C, true) == -ENOENT, "an end node");
+	TEST_ASSERT_NO_MSG(zwave_ctl_set_suc(&ctl, B, true) == 0);
 	expect(ZWAVE_CTL_EVT_SUC_CHANGED, B);
 	check_role(B, false, true);
 
 	wait_step(STEP_A_ADDS);
-	zassert_ok(zwave_ctl_add_node(&ctl, ZWAVE_CTL_DIRECT));
+	TEST_ASSERT_NO_MSG(zwave_ctl_add_node(&ctl, ZWAVE_CTL_DIRECT) == 0);
 	expect(ZWAVE_CTL_EVT_NODE_ADDED, D_BY_SIS);
 
 	wait_step(STEP_A_LEAVES);
-	zassert_ok(zwave_ctl_learn_mode(&ctl, ZWAVE_CTL_LEARN_LEAVE));
+	TEST_ASSERT_NO_MSG(zwave_ctl_learn_mode(&ctl, ZWAVE_CTL_LEARN_LEAVE) == 0);
 	expect(ZWAVE_CTL_EVT_LEFT, A_SECOND);
 	check_role(A_SECOND, true, true);
 	check_nodes(BIT(A_SECOND - 1));
 
 	wait_step(STEP_CREATE);
-	zassert_equal(zwave_ctl_create_primary(&ctl, ZWAVE_CTL_DIRECT), -EPERM, "it is that");
-	zassert_ok(zwave_ctl_learn_mode(&ctl, ZWAVE_CTL_LEARN_JOIN));
+	TEST_ASSERT(zwave_ctl_create_primary(&ctl, ZWAVE_CTL_DIRECT) == -EPERM, "it is that");
+	TEST_ASSERT_NO_MSG(zwave_ctl_learn_mode(&ctl, ZWAVE_CTL_LEARN_JOIN) == 0);
 	expect(ZWAVE_CTL_EVT_SUC_CHANGED, B);
 	expect(ZWAVE_CTL_EVT_LEARN_DONE, A_CREATED);
 	check_role(B, false, false);
@@ -251,23 +251,23 @@ static void run_a(void)
 	/* Without a SIS, it gives out the NodeIDs. */
 	expect(ZWAVE_CTL_EVT_SUC_CHANGED, 0);
 	check_role(0, true, false);
-	zassert_ok(zwave_ctl_reset(&ctl));
-	zassert_ok(zwave_ctl_set_suc(&ctl, A_SECOND, false));
+	TEST_ASSERT_NO_MSG(zwave_ctl_reset(&ctl) == 0);
+	TEST_ASSERT_NO_MSG(zwave_ctl_set_suc(&ctl, A_SECOND, false) == 0);
 
 	wait_step(STEP_SHIFT);
-	zassert_ok(zwave_ctl_shift_primary(&ctl, ZWAVE_CTL_DIRECT));
+	TEST_ASSERT_NO_MSG(zwave_ctl_shift_primary(&ctl, ZWAVE_CTL_DIRECT) == 0);
 	expect(ZWAVE_CTL_EVT_PRIMARY_SHIFTED, B_SECOND);
 	expect(ZWAVE_CTL_EVT_SUC_CHANGED, B_SECOND);
 	check_role(B_SECOND, false, true);
 
 	wait_step(STEP_COPY);
-	zassert_ok(zwave_ctl_learn_mode(&ctl, ZWAVE_CTL_LEARN_JOIN));
+	TEST_ASSERT_NO_MSG(zwave_ctl_learn_mode(&ctl, ZWAVE_CTL_LEARN_JOIN) == 0);
 	expect(ZWAVE_CTL_EVT_LEARN_DONE, A_SECOND);
 	check_role(B_SECOND, false, true);
 	check_nodes(BIT(A_SECOND - 1) | BIT(B_SECOND - 1));
 
 	wait_step(STEP_SHIFT_BACK);
-	zassert_ok(zwave_ctl_learn_mode(&ctl, ZWAVE_CTL_LEARN_JOIN));
+	TEST_ASSERT_NO_MSG(zwave_ctl_learn_mode(&ctl, ZWAVE_CTL_LEARN_JOIN) == 0);
 	expect(ZWAVE_CTL_EVT_LEARN_DONE, A_SECOND);
 	check_role(A_SECOND, true, true);
 }
@@ -279,39 +279,39 @@ static void run_b(void)
 	check_role(ZWAVE_CTL_NODE_ID, true, true);
 
 	wait_step(STEP_ADD_B);
-	zassert_ok(zwave_ctl_learn_mode(&ctl, ZWAVE_CTL_LEARN_JOIN));
+	TEST_ASSERT_NO_MSG(zwave_ctl_learn_mode(&ctl, ZWAVE_CTL_LEARN_JOIN) == 0);
 	expect(ZWAVE_CTL_EVT_SUC_CHANGED, A);
 	expect(ZWAVE_CTL_EVT_LEARN_DONE, B);
 	/* What the controller still has to do is done then. */
 	k_sleep(K_SECONDS(1));
 	restart();
-	zassert_equal(zwave_nwk_node_id(&nwk), B, "not stored");
+	TEST_ASSERT(zwave_nwk_node_id(&nwk) == B, "not stored");
 	check_role(A, false, false);
 	check_nodes(BIT(A - 1) | BIT(B - 1) | BIT(C - 1));
-	zassert_equal(zwave_ctl_smart_start(&ctl, true), -EPERM, "only the primary does it");
+	TEST_ASSERT(zwave_ctl_smart_start(&ctl, true) == -EPERM, "only the primary does it");
 
 	wait_step(STEP_B_ADDS);
-	zassert_ok(zwave_ctl_add_node(&ctl, ZWAVE_CTL_DIRECT));
+	TEST_ASSERT_NO_MSG(zwave_ctl_add_node(&ctl, ZWAVE_CTL_DIRECT) == 0);
 	expect(ZWAVE_CTL_EVT_NODE_ADDED, D_BY_B);
 
 	wait_step(STEP_B_REMOVES);
-	zassert_ok(zwave_ctl_remove_node(&ctl, ZWAVE_CTL_DIRECT));
+	TEST_ASSERT_NO_MSG(zwave_ctl_remove_node(&ctl, ZWAVE_CTL_DIRECT) == 0);
 	expect(ZWAVE_CTL_EVT_NODE_REMOVED, D_BY_B);
 
 	wait_step(STEP_UPDATE_ADDED);
 	k_sleep(SECOND_PART);
-	zassert_ok(zwave_ctl_request_update(&ctl));
+	TEST_ASSERT_NO_MSG(zwave_ctl_request_update(&ctl) == 0);
 	expect(ZWAVE_CTL_EVT_UPDATED, A);
-	zassert_equal(registered_id, D_BY_A);
-	zassert_equal(registered.node.generic, GENERIC_SWITCH_BINARY);
+	TEST_ASSERT_NO_MSG(registered_id == D_BY_A);
+	TEST_ASSERT_NO_MSG(registered.node.generic == GENERIC_SWITCH_BINARY);
 	check_nodes(BIT(A - 1) | BIT(B - 1) | BIT(C - 1) | BIT(D_BY_A - 1));
 
 	wait_step(STEP_UPDATE_REMOVED);
 	k_sleep(SECOND_PART);
-	zassert_ok(zwave_ctl_request_update(&ctl));
+	TEST_ASSERT_NO_MSG(zwave_ctl_request_update(&ctl) == 0);
 	expect(ZWAVE_CTL_EVT_UPDATED, A);
-	zassert_equal(registered_id, D_BY_A);
-	zassert_equal(registered.node.generic, 0);
+	TEST_ASSERT_NO_MSG(registered_id == D_BY_A);
+	TEST_ASSERT_NO_MSG(registered.node.generic == 0);
 	check_nodes(BIT(A - 1) | BIT(B - 1) | BIT(C - 1));
 
 	wait_step(STEP_GIVE_SIS);
@@ -320,38 +320,38 @@ static void run_b(void)
 
 	wait_step(STEP_A_ADDS);
 	k_sleep(SETTLE);
-	zassert_equal(registered_id, D_BY_SIS);
+	TEST_ASSERT_NO_MSG(registered_id == D_BY_SIS);
 	check_nodes(BIT(A - 1) | BIT(B - 1) | BIT(C - 1) | BIT(D_BY_SIS - 1));
 
 	wait_step(STEP_A_LEAVES);
-	zassert_ok(zwave_ctl_remove_node(&ctl, ZWAVE_CTL_DIRECT));
+	TEST_ASSERT_NO_MSG(zwave_ctl_remove_node(&ctl, ZWAVE_CTL_DIRECT) == 0);
 	expect(ZWAVE_CTL_EVT_NODE_REMOVED, A);
 	check_nodes(BIT(B - 1) | BIT(C - 1) | BIT(D_BY_SIS - 1));
 
 	wait_step(STEP_CREATE);
-	zassert_equal(zwave_ctl_shift_primary(&ctl, ZWAVE_CTL_DIRECT), -EPERM, "it is the SIS");
-	zassert_ok(zwave_ctl_create_primary(&ctl, ZWAVE_CTL_DIRECT));
+	TEST_ASSERT(zwave_ctl_shift_primary(&ctl, ZWAVE_CTL_DIRECT) == -EPERM, "it is the SIS");
+	TEST_ASSERT_NO_MSG(zwave_ctl_create_primary(&ctl, ZWAVE_CTL_DIRECT) == 0);
 	expect(ZWAVE_CTL_EVT_PRIMARY_SHIFTED, A_CREATED);
 	check_role(B, true, false);
 	k_sleep(K_SECONDS(1));
-	zassert_ok(zwave_ctl_set_suc(&ctl, B, false));
+	TEST_ASSERT_NO_MSG(zwave_ctl_set_suc(&ctl, B, false) == 0);
 	check_role(0, false, false);
-	zassert_ok(zwave_ctl_send_suc_id(&ctl, A_CREATED));
-	zassert_ok(zwave_ctl_reset(&ctl));
+	TEST_ASSERT_NO_MSG(zwave_ctl_send_suc_id(&ctl, A_CREATED) == 0);
+	TEST_ASSERT_NO_MSG(zwave_ctl_reset(&ctl) == 0);
 
 	wait_step(STEP_SHIFT);
-	zassert_ok(zwave_ctl_learn_mode(&ctl, ZWAVE_CTL_LEARN_JOIN));
+	TEST_ASSERT_NO_MSG(zwave_ctl_learn_mode(&ctl, ZWAVE_CTL_LEARN_JOIN) == 0);
 	expect(ZWAVE_CTL_EVT_LEARN_DONE, B_SECOND);
 	check_role(B_SECOND, true, false);
 	check_nodes(BIT(A_SECOND - 1) | BIT(B_SECOND - 1));
 
 	wait_step(STEP_COPY);
-	zassert_ok(zwave_ctl_add_node(&ctl, ZWAVE_CTL_DIRECT));
+	TEST_ASSERT_NO_MSG(zwave_ctl_add_node(&ctl, ZWAVE_CTL_DIRECT) == 0);
 	expect(ZWAVE_CTL_EVT_NODE_ADDED, A_SECOND);
 
 	wait_step(STEP_SHIFT_BACK);
-	zassert_ok(zwave_ctl_set_suc(&ctl, B_SECOND, false));
-	zassert_ok(zwave_ctl_shift_primary(&ctl, ZWAVE_CTL_DIRECT));
+	TEST_ASSERT_NO_MSG(zwave_ctl_set_suc(&ctl, B_SECOND, false) == 0);
+	TEST_ASSERT_NO_MSG(zwave_ctl_shift_primary(&ctl, ZWAVE_CTL_DIRECT) == 0);
 	expect(ZWAVE_CTL_EVT_PRIMARY_SHIFTED, A_SECOND);
 	expect(ZWAVE_CTL_EVT_SUC_CHANGED, A_SECOND);
 	check_role(A_SECOND, false, false);
@@ -365,13 +365,14 @@ static void check_route(uint8_t dst, bool suc)
 	zwave_nwk_get_routes(&nwk, &routes);
 	ARRAY_FOR_EACH(routes.dst, i) {
 		if (routes.dst[i] == dst) {
-			zassert_equal(routes.route[i][0].flags,
-				      ZWAVE_NWK_ROUTE_DEFINED | (suc ? ZWAVE_NWK_ROUTE_SUC : 0));
-			zassert_equal(routes.route[i][0].hops, 0);
+			TEST_ASSERT_NO_MSG(
+				routes.route[i][0].flags ==
+				(ZWAVE_NWK_ROUTE_DEFINED | (suc ? ZWAVE_NWK_ROUTE_SUC : 0)));
+			TEST_ASSERT_NO_MSG(routes.route[i][0].hops == 0);
 			return;
 		}
 	}
-	zassert_unreachable("no route to %u", dst);
+	TEST_FAIL("no route to %u", dst);
 }
 
 static void start_end_node(void)
@@ -384,8 +385,8 @@ static void start_end_node(void)
 	};
 	static const struct zwave_nwk_cb cb = {0};
 
-	zassert_ok(zwave_nwk_init(&nwk, radio, &info, &cb));
-	zassert_ok(zwave_nwk_start(&nwk, 0, ZWAVE_NODE_ID_UNINIT));
+	TEST_ASSERT_NO_MSG(zwave_nwk_init(&nwk, radio, &info, &cb) == 0);
+	TEST_ASSERT_NO_MSG(zwave_nwk_start(&nwk, 0, ZWAVE_NODE_ID_UNINIT) == 0);
 }
 
 /** End node C: stays in the network, and asks the SUC for routes and for help. */
@@ -396,18 +397,18 @@ static void run_c(void)
 
 	start_end_node();
 	wait_step(STEP_ADD_C);
-	zassert_ok(zwave_nwk_learn_mode(&nwk, true));
+	TEST_ASSERT_NO_MSG(zwave_nwk_learn_mode(&nwk, true) == 0);
 	wait_step(STEP_ADD_B);
-	zassert_equal(zwave_nwk_node_id(&nwk), C);
+	TEST_ASSERT_NO_MSG(zwave_nwk_node_id(&nwk) == C);
 	check_route(A, true);
 
 	wait_step(STEP_C_ASKS);
-	zassert_ok(zwave_nwk_send(&nwk, A, request, sizeof(request)));
+	TEST_ASSERT_NO_MSG(zwave_nwk_send(&nwk, A, request, sizeof(request)) == 0);
 	k_sleep(SECOND_PART);
 	check_route(B, false);
 	/* Not from memory: B passes the call on to the SUC. */
 	zwave_nwk_set_routes(&nwk, &(const struct zwave_nwk_routes){0});
-	zassert_ok(zwave_nwk_send(&nwk, B, lost, sizeof(lost)));
+	TEST_ASSERT_NO_MSG(zwave_nwk_send(&nwk, B, lost, sizeof(lost)) == 0);
 	wait_step(STEP_GIVE_SIS);
 	check_route(A, true);
 }
@@ -426,20 +427,20 @@ static void run_d(void)
 	start_end_node();
 	ARRAY_FOR_EACH_PTR(joins, j) {
 		wait_step(j->step);
-		zassert_ok(zwave_nwk_learn_mode(&nwk, true));
+		TEST_ASSERT_NO_MSG(zwave_nwk_learn_mode(&nwk, true) == 0);
 		wait_step(j->step + 1);
-		zassert_equal(zwave_nwk_node_id(&nwk), j->node_id);
+		TEST_ASSERT_NO_MSG(zwave_nwk_node_id(&nwk) == j->node_id);
 		check_route(j->suc_id, true);
 		if (j->step != STEP_A_ADDS) {
-			zassert_ok(zwave_nwk_learn_mode(&nwk, true));
+			TEST_ASSERT_NO_MSG(zwave_nwk_learn_mode(&nwk, true) == 0);
 			k_sleep(SETTLE);
-			zassert_equal(zwave_nwk_node_id(&nwk), ZWAVE_NODE_ID_UNINIT);
+			TEST_ASSERT_NO_MSG(zwave_nwk_node_id(&nwk) == ZWAVE_NODE_ID_UNINIT);
 		}
 	}
 }
 
 /** Each device runs its part; one that ends early stays, for its radio repeats and answers. */
-ZTEST(zwave_roles, test_two_controllers)
+ZWAVE_TEST(test_two_controllers, zwave_no_fixture, zwave_no_fixture)
 {
 	switch (get_device_nbr()) {
 	case DEV_A:
@@ -458,10 +459,24 @@ ZTEST(zwave_roles, test_two_controllers)
 	wait_step(STEP_END);
 }
 
-ZTEST_SUITE(zwave_roles, NULL, NULL, NULL, NULL, NULL);
+static const struct bst_test_instance roles_tests[] = {
+	{.test_id = "two_controllers", .test_main_f = test_two_controllers},
+	BSTEST_END_MARKER,
+};
 
-void test_main(void)
+struct bst_test_list *roles_tests_install(struct bst_test_list *tests)
 {
-	ztest_run_all(NULL, false, 1, 1);
-	ztest_verify_all_test_suites_ran();
+	return bst_add_tests(tests, roles_tests);
+}
+
+bst_test_install_t test_installers[] = {
+	roles_tests_install,
+	NULL,
+};
+
+int main(void)
+{
+	bst_main();
+
+	return 0;
 }

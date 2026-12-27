@@ -3,4 +3,4 @@
 
 source $(dirname "${BASH_SOURCE[0]}")/../../common/run.source
 
-run_zwave_case tests_bsim_zwave_radio_prj_conf 2 zwave_radio::test_tx_checks
+run_zwave_case tests_bsim_zwave_radio_prj_conf 2 tx_checks

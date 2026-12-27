@@ -6,6 +6,7 @@ find_package(BabbleSim)
 zephyr_library()
 zephyr_library_sources(
   board.c
+  bstests.c
   cpu_wait.c
   irq_handler.c
   nsi_if.c
@@ -21,9 +22,10 @@ target_sources(native_simulator INTERFACE
 zephyr_include_directories(
   .
   ${NSI_DIR}/common/src/include
+  # For the headers of tests
+  ${BSIM_COMPONENTS_PATH}/libUtilv1/src
 )
 zephyr_library_include_directories(
-  ${BSIM_COMPONENTS_PATH}/libUtilv1/src
   ${ZEPHYR_BASE}/kernel/include
   ${ZEPHYR_BASE}/arch/posix/include
 )

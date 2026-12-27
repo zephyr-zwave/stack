@@ -3,4 +3,4 @@
 
 source $(dirname "${BASH_SOURCE[0]}")/../../common/run.source
 
-run_zwave_case tests_bsim_zwave_mac_prj_conf 3 zwave_lr_mpdu::test_ack
+run_zwave_case tests_bsim_zwave_mac_prj_conf 3 lr_mpdu_ack

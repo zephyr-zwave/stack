@@ -14,7 +14,7 @@
 #include <string.h>
 #include <zephyr/kernel.h>
 #include <zephyr/sys/util.h>
-#include <zephyr/ztest.h>
+#include "zwave_test.h"
 #include <zephyr/zwave/mac.h>
 
 #include "zwave_radio_remote.h"
@@ -118,7 +118,7 @@ static void c_rx(const struct device *dev, const struct zwave_radio_rx_frame *rx
 	ARG_UNUSED(dev);
 	ARG_UNUSED(user);
 
-	zassert_ok(zwave_mac_decode(rx->psdu, rx->len, rx->rate, false, &f));
+	TEST_ASSERT_NO_MSG(zwave_mac_decode(rx->psdu, rx->len, rx->rate, false, &f) == 0);
 	f.channel = rx->channel;
 	if (c_log_len < MAX_LOG) {
 		c_log[c_log_len].time_ms = k_uptime_get();
@@ -153,36 +153,32 @@ static void use_regions(enum zwave_radio_region controller, enum zwave_radio_reg
 	(void)zwave_mac_stop(&mac_a);
 	(void)zwave_mac_stop(&mac_b);
 	(void)zwave_radio_stop(radio_c);
-	zassert_ok(zwave_mac_init(&mac_a, radio_a, a_cb, NULL));
-	zassert_ok(zwave_mac_init(&mac_b, radio_b, b_cb, NULL));
-	zassert_ok(zwave_mac_set_address(&mac_a, HOME_ID, ZWAVE_NODE_ID_CONTROLLER));
-	zassert_ok(zwave_mac_set_address(&mac_b, HOME_ID, NODE_B));
-	zassert_ok(zwave_mac_set_region(&mac_a, controller));
-	zassert_ok(zwave_mac_set_region(&mac_b, node));
-	zassert_ok(zwave_radio_set_region(radio_c, node));
-	zassert_ok(zwave_mac_start(&mac_a));
-	zassert_ok(zwave_mac_start(&mac_b));
-	zassert_ok(zwave_radio_start(radio_c, c_rx, NULL));
+	TEST_ASSERT_NO_MSG(zwave_mac_init(&mac_a, radio_a, a_cb, NULL) == 0);
+	TEST_ASSERT_NO_MSG(zwave_mac_init(&mac_b, radio_b, b_cb, NULL) == 0);
+	TEST_ASSERT_NO_MSG(zwave_mac_set_address(&mac_a, HOME_ID, ZWAVE_NODE_ID_CONTROLLER) == 0);
+	TEST_ASSERT_NO_MSG(zwave_mac_set_address(&mac_b, HOME_ID, NODE_B) == 0);
+	TEST_ASSERT_NO_MSG(zwave_mac_set_region(&mac_a, controller) == 0);
+	TEST_ASSERT_NO_MSG(zwave_mac_set_region(&mac_b, node) == 0);
+	TEST_ASSERT_NO_MSG(zwave_radio_set_region(radio_c, node) == 0);
+	TEST_ASSERT_NO_MSG(zwave_mac_start(&mac_a) == 0);
+	TEST_ASSERT_NO_MSG(zwave_mac_start(&mac_b) == 0);
+	TEST_ASSERT_NO_MSG(zwave_radio_start(radio_c, c_rx, NULL) == 0);
 	c_log_len = 0;
 	a_rx_len = 0;
 	b_rx_len = 0;
 }
 
 /** Before each test: the US plans, A on channel A. */
-static void before(void *fixture)
+static void before(void)
 {
-	ARG_UNUSED(fixture);
-
 	(void)zwave_mac_init(&mac_a, radio_a, NULL, NULL);
 	(void)zwave_mac_init(&mac_b, radio_b, NULL, NULL);
 	use_regions(ZWAVE_RADIO_REGION_US_LR_A, ZWAVE_RADIO_REGION_US_LR);
 }
 
 /** Stop the MACs, whose work must not outlive a test. */
-static void after(void *fixture)
+static void after(void)
 {
-	ARG_UNUSED(fixture);
-
 	(void)zwave_mac_stop(&mac_a);
 	(void)zwave_mac_stop(&mac_b);
 }
@@ -213,7 +209,7 @@ static size_t c_sends(const uint8_t *psdu, size_t len)
 {
 	b_rx_len = 0;
 	c_log_len = 0;
-	zassert_ok(zwave_radio_tx(radio_c, 0, ZWAVE_RADIO_RATE_LR1, psdu, len, 0));
+	TEST_ASSERT_NO_MSG(zwave_radio_tx(radio_c, 0, ZWAVE_RADIO_RATE_LR1, psdu, len, 0) == 0);
 	k_sleep(SETTLE);
 
 	return c_log_len;
@@ -231,13 +227,13 @@ static size_t c_sends_frame(struct zwave_mac_frame f)
 	f.payload = nop;
 	f.payload_len = sizeof(nop);
 	len = zwave_mac_encode(&f, ZWAVE_RADIO_RATE_LR1, psdu, sizeof(psdu));
-	zassert_true(len > 0);
+	TEST_ASSERT_NO_MSG(len > 0);
 
 	return c_sends(psdu, len);
 }
 
 /** 5007 3.12, 3.16 to 3.23: singlecasts and ACKs on both channels of both regions. */
-ZTEST(zwave_lr, test_ack)
+ZWAVE_TEST(test_lr_ack, before, after)
 {
 	static const struct {
 		enum zwave_radio_region controller;
@@ -254,35 +250,36 @@ ZTEST(zwave_lr, test_ack)
 		const struct zwave_mac_frame *f = &c_log[0].f;
 
 		use_regions(c->controller, c->node);
-		zassert_ok(send_a(NODE_B), "case %d", (int)(c - cases));
-		zassert_equal(b_rx_len, 1);
-		zassert_equal(c_log_len, 2, "data and ACK, got %zu frames", c_log_len);
-		zassert_equal(f->src, ZWAVE_NODE_ID_CONTROLLER);
-		zassert_equal(f->dst, NODE_B);
-		zassert_equal(f->channel, c->channel);
-		zassert_equal(f->tx_power_dbm, FULL_DBM);
-		zassert_equal(f->noise_dbm, ZWAVE_MAC_DBM_UNKNOWN);
+		TEST_ASSERT(send_a(NODE_B) == 0, "case %d", (int)(c - cases));
+		TEST_ASSERT_NO_MSG(b_rx_len == 1);
+		TEST_ASSERT(c_log_len == 2, "data and ACK, got %zu frames", c_log_len);
+		TEST_ASSERT_NO_MSG(f->src == ZWAVE_NODE_ID_CONTROLLER);
+		TEST_ASSERT_NO_MSG(f->dst == NODE_B);
+		TEST_ASSERT_NO_MSG(f->channel == c->channel);
+		TEST_ASSERT_NO_MSG(f->tx_power_dbm == FULL_DBM);
+		TEST_ASSERT_NO_MSG(f->noise_dbm == ZWAVE_MAC_DBM_UNKNOWN);
 		f = &c_log[1].f;
-		zassert_equal(f->header_type, ZWAVE_MAC_HDR_ACK);
-		zassert_equal(f->home_id, HOME_ID);
-		zassert_equal(f->src, NODE_B);
-		zassert_equal(f->dst, ZWAVE_NODE_ID_CONTROLLER);
-		zassert_equal(f->seq, SEQ);
-		zassert_equal(f->channel, c->channel);
-		zassert_false(f->ack_req);
-		zassert_equal(f->acked_rssi_dbm, FULL_DBM - LOSS_DB);
+		TEST_ASSERT_NO_MSG(f->header_type == ZWAVE_MAC_HDR_ACK);
+		TEST_ASSERT_NO_MSG(f->home_id == HOME_ID);
+		TEST_ASSERT_NO_MSG(f->src == NODE_B);
+		TEST_ASSERT_NO_MSG(f->dst == ZWAVE_NODE_ID_CONTROLLER);
+		TEST_ASSERT_NO_MSG(f->seq == SEQ);
+		TEST_ASSERT_NO_MSG(f->channel == c->channel);
+		TEST_ASSERT_NO_MSG(!f->ack_req);
+		TEST_ASSERT_NO_MSG(f->acked_rssi_dbm == FULL_DBM - LOSS_DB);
 
 		/* B answers where it heard A (5009 clause 6.5.1.4). */
-		zassert_ok(send(&mac_b, (struct zwave_mac_tx){.dst = ZWAVE_NODE_ID_CONTROLLER,
-							      .ack_req = true}));
-		zassert_equal(a_rx_len, 1);
-		zassert_equal(c_log_len, 4);
-		zassert_equal(c_log[2].f.channel, c->channel);
+		TEST_ASSERT_NO_MSG(
+			send(&mac_b, (struct zwave_mac_tx){.dst = ZWAVE_NODE_ID_CONTROLLER,
+							   .ack_req = true}) == 0);
+		TEST_ASSERT_NO_MSG(a_rx_len == 1);
+		TEST_ASSERT_NO_MSG(c_log_len == 4);
+		TEST_ASSERT_NO_MSG(c_log[2].f.channel == c->channel);
 	}
 }
 
 /** The controller's plan has classic nodes and those of Long Range at once. */
-ZTEST(zwave_lr, test_classic_too)
+ZWAVE_TEST(test_lr_classic_too, before, after)
 {
 	struct zwave_mac_tx tx = {
 		.dst = 2,
@@ -294,36 +291,36 @@ ZTEST(zwave_lr, test_classic_too)
 		.payload_len = sizeof(nop),
 	};
 
-	zassert_ok(zwave_mac_stop(&mac_b));
-	zassert_ok(zwave_mac_set_region(&mac_b, ZWAVE_RADIO_REGION_US));
-	zassert_ok(zwave_mac_set_address(&mac_b, HOME_ID, tx.dst));
-	zassert_ok(zwave_mac_start(&mac_b));
-	zassert_ok(zwave_mac_send(&mac_a, &tx));
+	TEST_ASSERT_NO_MSG(zwave_mac_stop(&mac_b) == 0);
+	TEST_ASSERT_NO_MSG(zwave_mac_set_region(&mac_b, ZWAVE_RADIO_REGION_US) == 0);
+	TEST_ASSERT_NO_MSG(zwave_mac_set_address(&mac_b, HOME_ID, tx.dst) == 0);
+	TEST_ASSERT_NO_MSG(zwave_mac_start(&mac_b) == 0);
+	TEST_ASSERT_NO_MSG(zwave_mac_send(&mac_a, &tx) == 0);
 	tx.channel = 0;
 	tx.rate = ZWAVE_RADIO_RATE_R3;
-	zassert_ok(zwave_mac_send(&mac_a, &tx));
-	zassert_equal(b_rx_len, 2);
-	zassert_equal(c_log_len, 0, "C heard classic frames");
-	zassert_equal(send_a(NODE_B), -ETIMEDOUT);
-	zassert_equal(c_log_len, 1 + RETRIES);
+	TEST_ASSERT_NO_MSG(zwave_mac_send(&mac_a, &tx) == 0);
+	TEST_ASSERT_NO_MSG(b_rx_len == 2);
+	TEST_ASSERT(c_log_len == 0, "C heard classic frames");
+	TEST_ASSERT_NO_MSG(send_a(NODE_B) == -ETIMEDOUT);
+	TEST_ASSERT_NO_MSG(c_log_len == 1 + RETRIES);
 }
 
 /** 5007 3.24: a broadcast reaches B and is not acknowledged. */
-ZTEST(zwave_lr, test_broadcast)
+ZWAVE_TEST(test_lr_broadcast, before, after)
 {
-	zassert_ok(send(&mac_a, (struct zwave_mac_tx){.dst = ZWAVE_NODE_ID_LR_BROADCAST}));
-	zassert_equal(b_rx_len, 1);
-	zassert_equal(b_rx.dst, ZWAVE_NODE_ID_LR_BROADCAST);
-	zassert_equal(c_log_len, 1);
+	TEST_ASSERT_NO_MSG(send(&mac_a, (struct zwave_mac_tx){.dst = ZWAVE_NODE_ID_LR_BROADCAST}) ==
+			   0);
+	TEST_ASSERT_NO_MSG(b_rx_len == 1);
+	TEST_ASSERT_NO_MSG(b_rx.dst == ZWAVE_NODE_ID_LR_BROADCAST);
+	TEST_ASSERT_NO_MSG(c_log_len == 1);
 	/* Also if someone asks for an ACK. */
-	zassert_equal(c_sends_frame((struct zwave_mac_frame){.src = ZWAVE_NODE_ID_CONTROLLER,
-							     .dst = ZWAVE_NODE_ID_LR_BROADCAST,
-							     .ack_req = true}),
-		      0);
+	TEST_ASSERT_NO_MSG(c_sends_frame((struct zwave_mac_frame){.src = ZWAVE_NODE_ID_CONTROLLER,
+								  .dst = ZWAVE_NODE_ID_LR_BROADCAST,
+								  .ack_req = true}) == 0);
 }
 
 /** 5007 3.13: any source gets its ACK, NodeID 0 too, but not a reserved one. */
-ZTEST(zwave_lr, test_source)
+ZWAVE_TEST(test_lr_source, before, after)
 {
 	static const struct {
 		uint16_t src;
@@ -332,36 +329,36 @@ ZTEST(zwave_lr, test_source)
 		     {0xFA6, false}, {0xFFE, false}, {0xFFF, false}};
 
 	ARRAY_FOR_EACH_PTR(cases, c) {
-		zassert_equal(c_sends_frame((struct zwave_mac_frame){
-				      .src = c->src, .dst = NODE_B, .ack_req = true}),
-			      c->ok, "source %x", c->src);
-		zassert_equal(b_rx_len, c->ok, "source %x", c->src);
+		TEST_ASSERT(c_sends_frame((struct zwave_mac_frame){
+				    .src = c->src, .dst = NODE_B, .ack_req = true}) == c->ok,
+			    "source %x", c->src);
+		TEST_ASSERT(b_rx_len == c->ok, "source %x", c->src);
 		if (c->ok) {
-			zassert_equal(c_log[0].f.dst, c->src);
+			TEST_ASSERT_NO_MSG(c_log[0].f.dst == c->src);
 		}
 	}
 }
 
 /** 5007 3.28: frames for other nodes, reserved NodeIDs and other domains are left alone. */
-ZTEST(zwave_lr, test_destination)
+ZWAVE_TEST(test_lr_destination, before, after)
 {
 	/* The first has the low 8 bits of B's, the second those of the broadcast NodeID. */
 	static const uint16_t others[] = {NODE_B & UINT8_MAX, 0x1FF, NODE_NONE, 0xFA6, 0xFFE};
 
 	ARRAY_FOR_EACH(others, i) {
-		zassert_equal(c_sends_frame((struct zwave_mac_frame){
-				      .src = 0x100, .dst = others[i], .ack_req = true}),
-			      0, "destination %x", others[i]);
-		zassert_equal(b_rx_len, 0);
+		TEST_ASSERT(c_sends_frame((struct zwave_mac_frame){
+				    .src = 0x100, .dst = others[i], .ack_req = true}) == 0,
+			    "destination %x", others[i]);
+		TEST_ASSERT_NO_MSG(b_rx_len == 0);
 	}
-	zassert_equal(c_sends_frame((struct zwave_mac_frame){
-			      .home_id = HOME_ID ^ 1, .src = 1, .dst = NODE_B, .ack_req = true}),
-		      0);
-	zassert_equal(b_rx_len, 0);
+	TEST_ASSERT_NO_MSG(
+		c_sends_frame((struct zwave_mac_frame){
+			.home_id = HOME_ID ^ 1, .src = 1, .dst = NODE_B, .ack_req = true}) == 0);
+	TEST_ASSERT_NO_MSG(b_rx_len == 0);
 }
 
 /** 5007 3.29: a frame whose Length field is not its length is ignored. */
-ZTEST(zwave_lr, test_length)
+ZWAVE_TEST(test_lr_length, before, after)
 {
 	const struct zwave_mac_frame f = {
 		.home_id = HOME_ID,
@@ -375,110 +372,110 @@ ZTEST(zwave_lr, test_length)
 	uint8_t psdu[ZWAVE_RADIO_MAX_FRAME_SIZE];
 	const int len = zwave_mac_encode(&f, ZWAVE_RADIO_RATE_LR1, psdu, sizeof(psdu));
 
-	zassert_equal(c_sends(psdu, len), 1);
+	TEST_ASSERT_NO_MSG(c_sends(psdu, len) == 1);
 	/* The radio takes as many bytes as the field says: then the FCS does not match. */
 	psdu[OFF_LEN]++;
-	zassert_equal(c_sends(psdu, len), 0);
-	zassert_equal(b_rx_len, 0);
+	TEST_ASSERT_NO_MSG(c_sends(psdu, len) == 0);
+	TEST_ASSERT_NO_MSG(b_rx_len == 0);
 	psdu[OFF_LEN] = UINT8_MAX;
-	zassert_equal(c_sends(psdu, len), 0);
-	zassert_equal(b_rx_len, 0);
+	TEST_ASSERT_NO_MSG(c_sends(psdu, len) == 0);
+	TEST_ASSERT_NO_MSG(b_rx_len == 0);
 }
 
 /** 5007 3.11: a controller tries three times, with the same number and random delays. */
-ZTEST(zwave_lr, test_retransmission)
+ZWAVE_TEST(test_lr_retransmission, before, after)
 {
-	zassert_equal(send_a(NODE_NONE), -ETIMEDOUT);
-	zassert_equal(c_log_len, 1 + RETRIES);
+	TEST_ASSERT_NO_MSG(send_a(NODE_NONE) == -ETIMEDOUT);
+	TEST_ASSERT_NO_MSG(c_log_len == 1 + RETRIES);
 	for (size_t i = 0; i < c_log_len; i++) {
-		zassert_equal(c_log[i].f.seq, SEQ);
-		zassert_equal(c_log[i].f.channel, 0);
+		TEST_ASSERT_NO_MSG(c_log[i].f.seq == SEQ);
+		TEST_ASSERT_NO_MSG(c_log[i].f.channel == 0);
 		if (i > 0) {
 			const int64_t gap = c_log[i].time_ms - c_log[i - 1].time_ms;
 
-			zassert_true(IN_RANGE(gap, BACKOFF_MIN_MS + FRAME_MS,
-					      BACKOFF_MAX_MS + ACK_WAIT_MS + FRAME_MS + SLACK_MS),
-				     "%lld ms", gap);
+			TEST_ASSERT(IN_RANGE(gap, BACKOFF_MIN_MS + FRAME_MS,
+					     BACKOFF_MAX_MS + ACK_WAIT_MS + FRAME_MS + SLACK_MS),
+				    "%lld ms", gap);
 		}
 	}
 }
 
 /** 5009 6.5.1.5.4: an end node tries once more on the other channel, which then is its own. */
-ZTEST(zwave_lr, test_secondary_channel)
+ZWAVE_TEST(test_lr_secondary_channel, before, after)
 {
 	const struct zwave_mac_tx tx = {.dst = ZWAVE_NODE_ID_CONTROLLER, .ack_req = true};
 
 	use_regions(ZWAVE_RADIO_REGION_US_LR_B, ZWAVE_RADIO_REGION_US_LR);
-	zassert_ok(send(&mac_b, tx));
-	zassert_equal(c_log_len, 1 + RETRIES + RETRIES_OTHER + 1);
+	TEST_ASSERT_NO_MSG(send(&mac_b, tx) == 0);
+	TEST_ASSERT_NO_MSG(c_log_len == 1 + RETRIES + RETRIES_OTHER + 1);
 	for (size_t i = 0; i <= RETRIES; i++) {
-		zassert_equal(c_log[i].f.channel, 0);
+		TEST_ASSERT_NO_MSG(c_log[i].f.channel == 0);
 	}
-	zassert_equal(c_log[1 + RETRIES].f.channel, 1);
+	TEST_ASSERT_NO_MSG(c_log[1 + RETRIES].f.channel == 1);
 
 	c_log_len = 0;
-	zassert_ok(send(&mac_b, tx));
-	zassert_equal(c_log_len, 2);
-	zassert_equal(c_log[0].f.channel, 1);
+	TEST_ASSERT_NO_MSG(send(&mac_b, tx) == 0);
+	TEST_ASSERT_NO_MSG(c_log_len == 2);
+	TEST_ASSERT_NO_MSG(c_log[0].f.channel == 1);
 
-	zassert_ok(zwave_mac_stop(&mac_a));
+	TEST_ASSERT_NO_MSG(zwave_mac_stop(&mac_a) == 0);
 	c_log_len = 0;
-	zassert_equal(send(&mac_b, tx), -ETIMEDOUT);
-	zassert_equal(c_log_len, 1 + RETRIES + RETRIES_OTHER);
-	zassert_equal(c_log[c_log_len - 1].f.channel, 0);
+	TEST_ASSERT_NO_MSG(send(&mac_b, tx) == -ETIMEDOUT);
+	TEST_ASSERT_NO_MSG(c_log_len == 1 + RETRIES + RETRIES_OTHER);
+	TEST_ASSERT_NO_MSG(c_log[c_log_len - 1].f.channel == 0);
 }
 
 /** 5009 6.5.1.2.1: the power falls to what the path takes, and rises when an ACK is missing. */
-ZTEST(zwave_lr, test_tx_power)
+ZWAVE_TEST(test_lr_tx_power, before, after)
 {
-	zassert_ok(send_a(NODE_B));
-	zassert_equal(c_log[0].f.tx_power_dbm, FULL_DBM);
-	zassert_equal(c_log[1].f.tx_power_dbm, MIN_DBM);
+	TEST_ASSERT_NO_MSG(send_a(NODE_B) == 0);
+	TEST_ASSERT_NO_MSG(c_log[0].f.tx_power_dbm == FULL_DBM);
+	TEST_ASSERT_NO_MSG(c_log[1].f.tx_power_dbm == MIN_DBM);
 	c_log_len = 0;
-	zassert_ok(send_a(NODE_B));
-	zassert_equal(c_log[0].f.tx_power_dbm, MIN_DBM);
-	zassert_equal(c_log[0].rssi_dbm, MIN_DBM - LOSS_DB, "the field says it, the radio not");
+	TEST_ASSERT_NO_MSG(send_a(NODE_B) == 0);
+	TEST_ASSERT_NO_MSG(c_log[0].f.tx_power_dbm == MIN_DBM);
+	TEST_ASSERT(c_log[0].rssi_dbm == MIN_DBM - LOSS_DB, "the field says it, the radio not");
 	/* B took that for the same frame again, its ACK lost. */
-	zassert_equal(c_log[1].f.tx_power_dbm, FULL_DBM);
+	TEST_ASSERT_NO_MSG(c_log[1].f.tx_power_dbm == FULL_DBM);
 
 	c_log_len = 0;
-	zassert_ok(zwave_mac_stop(&mac_b));
-	zassert_equal(send_a(NODE_B), -ETIMEDOUT);
-	zassert_equal(c_log[0].f.tx_power_dbm, MIN_DBM);
-	zassert_equal(c_log[1].f.tx_power_dbm, FULL_DBM);
-	zassert_equal(c_log[2].f.tx_power_dbm, FULL_DBM);
+	TEST_ASSERT_NO_MSG(zwave_mac_stop(&mac_b) == 0);
+	TEST_ASSERT_NO_MSG(send_a(NODE_B) == -ETIMEDOUT);
+	TEST_ASSERT_NO_MSG(c_log[0].f.tx_power_dbm == MIN_DBM);
+	TEST_ASSERT_NO_MSG(c_log[1].f.tx_power_dbm == FULL_DBM);
+	TEST_ASSERT_NO_MSG(c_log[2].f.tx_power_dbm == FULL_DBM);
 
 	/* Nothing is known of another node, nor of them all. */
 	c_log_len = 0;
-	zassert_equal(send_a(NODE_NONE), -ETIMEDOUT);
-	zassert_equal(c_log[0].f.tx_power_dbm, FULL_DBM);
+	TEST_ASSERT_NO_MSG(send_a(NODE_NONE) == -ETIMEDOUT);
+	TEST_ASSERT_NO_MSG(c_log[0].f.tx_power_dbm == FULL_DBM);
 }
 
 /** 5007 3.19 and 3.20: frames tell the average noise, and the other node's power follows it. */
-ZTEST(zwave_lr, test_noise_floor)
+ZWAVE_TEST(test_lr_noise_floor, before, after)
 {
 	struct zwave_mac_tx tx = {.dst = NODE_B, .ack_req = true, .seq = 1};
 
 	zwave_radio_remote_set_noise(radio_a, NOISE_MID_DBM - 10);
 	k_msleep(NOISE_FIRST_MS);
-	zassert_ok(send(&mac_a, tx));
-	zassert_equal(c_log[0].f.noise_dbm, NOISE_MID_DBM - 10);
-	zassert_equal(c_log[1].f.tx_power_dbm, MIN_DBM);
+	TEST_ASSERT_NO_MSG(send(&mac_a, tx) == 0);
+	TEST_ASSERT_NO_MSG(c_log[0].f.noise_dbm == NOISE_MID_DBM - 10);
+	TEST_ASSERT_NO_MSG(c_log[1].f.tx_power_dbm == MIN_DBM);
 	/* An average does not jump... */
 	zwave_radio_remote_set_noise(radio_a, NOISE_MID_DBM);
 	k_msleep(NOISE_FIRST_MS);
 	c_log_len = 0;
 	tx.seq++;
-	zassert_ok(send(&mac_a, tx));
-	zassert_true(IN_RANGE(c_log[0].f.noise_dbm, NOISE_MID_DBM - 9, NOISE_MID_DBM - 4), "%d",
-		     c_log[0].f.noise_dbm);
+	TEST_ASSERT_NO_MSG(send(&mac_a, tx) == 0);
+	TEST_ASSERT(IN_RANGE(c_log[0].f.noise_dbm, NOISE_MID_DBM - 9, NOISE_MID_DBM - 4), "%d",
+		    c_log[0].f.noise_dbm);
 	/* ...but gets there. */
 	k_msleep(NOISE_AVERAGE_MS);
 	c_log_len = 0;
 	tx.seq++;
-	zassert_ok(send(&mac_a, tx));
-	zassert_within(c_log[0].f.noise_dbm, NOISE_MID_DBM, 1);
-	zassert_within(c_log[1].f.tx_power_dbm, MID_DBM, 1);
+	TEST_ASSERT_NO_MSG(send(&mac_a, tx) == 0);
+	TEST_ASSERT_NO_MSG(IN_RANGE(c_log[0].f.noise_dbm, NOISE_MID_DBM - 1, NOISE_MID_DBM + 1));
+	TEST_ASSERT_NO_MSG(IN_RANGE(c_log[1].f.tx_power_dbm, MID_DBM - 1, MID_DBM + 1));
 	zwave_radio_remote_set_noise(radio_a, 0);
 }
 
@@ -492,14 +489,15 @@ static void noise_fn(struct k_work *work)
 
 	ARG_UNUSED(work);
 
-	zassert_ok(zwave_radio_tx_beam(radio_c, noise_channel, &beam, 3 * CCA_RETRY_MS));
+	TEST_ASSERT_NO_MSG(zwave_radio_tx_beam(radio_c, noise_channel, &beam, 3 * CCA_RETRY_MS) ==
+			   0);
 }
 
 /** Runs @ref noise_fn. */
 static K_WORK_DEFINE(noise_work, noise_fn);
 
 /** 5009 6.5.1.1: NO_CCA after macLRCCARetryDuration, but only on the channel in use. */
-ZTEST(zwave_lr, test_cca)
+ZWAVE_TEST(test_lr_cca, before, after)
 {
 	struct k_work_sync sync;
 
@@ -517,19 +515,19 @@ ZTEST(zwave_lr, test_cca)
 								    .payload = nop,
 								    .payload_len = sizeof(nop)});
 		if (noise_channel == 0) {
-			zassert_equal(ret, -EBUSY);
-			zassert_true(IN_RANGE(k_uptime_get() - start, CCA_RETRY_MS,
-					      CCA_RETRY_MS + BACKOFF_MAX_MS + SLACK_MS),
-				     "%lld ms", k_uptime_get() - start);
+			TEST_ASSERT_NO_MSG(ret == -EBUSY);
+			TEST_ASSERT(IN_RANGE(k_uptime_get() - start, CCA_RETRY_MS,
+					     CCA_RETRY_MS + BACKOFF_MAX_MS + SLACK_MS),
+				    "%lld ms", k_uptime_get() - start);
 		} else {
-			zassert_ok(ret);
+			TEST_ASSERT_NO_MSG(ret == 0);
 		}
 		k_work_flush(&noise_work, &sync);
 	}
 }
 
 /** What the MAC refuses: 5009 has neither multicast, routing nor other NodeIDs. */
-ZTEST(zwave_lr, test_bad_requests)
+ZWAVE_TEST(test_lr_bad_requests, before, after)
 {
 	static const uint8_t mask[ZWAVE_MAC_MCAST_MASK_SIZE];
 	const struct zwave_mac_tx bad[] = {
@@ -543,22 +541,24 @@ ZTEST(zwave_lr, test_bad_requests)
 	};
 
 	ARRAY_FOR_EACH(bad, i) {
-		zassert_equal(send(&mac_a, bad[i]), -EINVAL, "request %zu", i);
+		TEST_ASSERT(send(&mac_a, bad[i]) == -EINVAL, "request %zu", i);
 	}
-	zassert_equal(zwave_mac_send(&mac_a, &(struct zwave_mac_tx){.dst = NODE_B,
-								    .rate = ZWAVE_RADIO_RATE_LR1}),
-		      -EINVAL, "no payload");
-	zassert_equal(zwave_mac_set_address(&mac_b, HOME_ID, 0xFF), -EINVAL);
-	zassert_equal(zwave_mac_set_address(&mac_b, HOME_ID, ZWAVE_NODE_ID_LR_MAX + 1), -EINVAL);
-	zassert_equal(c_log_len, 0);
+	TEST_ASSERT(zwave_mac_send(&mac_a, &(struct zwave_mac_tx){.dst = NODE_B,
+								  .rate = ZWAVE_RADIO_RATE_LR1}) ==
+			    -EINVAL,
+		    "no payload");
+	TEST_ASSERT_NO_MSG(zwave_mac_set_address(&mac_b, HOME_ID, 0xFF) == -EINVAL);
+	TEST_ASSERT_NO_MSG(zwave_mac_set_address(&mac_b, HOME_ID, ZWAVE_NODE_ID_LR_MAX + 1) ==
+			   -EINVAL);
+	TEST_ASSERT_NO_MSG(c_log_len == 0);
 }
 
 /** Put B to sleep as an FL node. */
 static void b_sleeps(void)
 {
-	zassert_ok(zwave_mac_stop(&mac_b));
-	zassert_ok(zwave_mac_set_fl(&mac_b, ZWAVE_MAC_FL_1000MS));
-	zassert_ok(zwave_mac_start(&mac_b));
+	TEST_ASSERT_NO_MSG(zwave_mac_stop(&mac_b) == 0);
+	TEST_ASSERT_NO_MSG(zwave_mac_set_fl(&mac_b, ZWAVE_MAC_FL_1000MS) == 0);
+	TEST_ASSERT_NO_MSG(zwave_mac_start(&mac_b) == 0);
 	zwave_mac_allow_sleep(&mac_b, true);
 	k_msleep(FL_AWAKE_MS + SLACK_MS);
 	c_log_len = 0;
@@ -573,7 +573,8 @@ static size_t c_fragments(uint16_t node_id, uint8_t hash)
 	for (uint8_t i = 0; i < FRAGMENTS - 1; i++) {
 		const k_timepoint_t next = sys_timepoint_calc(K_MSEC(PERIOD_MIN_MS));
 
-		zassert_ok(zwave_radio_tx_beam(radio_c, i % CHANNELS, &beam, FRAGMENT_MIN_MS));
+		TEST_ASSERT_NO_MSG(
+			zwave_radio_tx_beam(radio_c, i % CHANNELS, &beam, FRAGMENT_MIN_MS) == 0);
 		k_sleep(sys_timepoint_timeout(next));
 	}
 
@@ -581,31 +582,31 @@ static size_t c_fragments(uint16_t node_id, uint8_t hash)
 }
 
 /** 5007 3.34: the beams an FL node takes and acknowledges. */
-ZTEST(zwave_lr, test_fl_beam)
+ZWAVE_TEST(test_lr_fl_beam, before, after)
 {
 	b_sleeps();
-	zassert_equal(send_a(NODE_B), -ETIMEDOUT, "B is awake");
-	zassert_equal(c_fragments(NODE_NONE, HOME_ID_HASH), 0);
-	zassert_equal(c_fragments(NODE_B, HOME_ID_HASH ^ 1), 0);
+	TEST_ASSERT(send_a(NODE_B) == -ETIMEDOUT, "B is awake");
+	TEST_ASSERT_NO_MSG(c_fragments(NODE_NONE, HOME_ID_HASH) == 0);
+	TEST_ASSERT_NO_MSG(c_fragments(NODE_B, HOME_ID_HASH ^ 1) == 0);
 	/* That of a classic beam without a hash is like any other here. */
-	zassert_equal(c_fragments(NODE_B, 0x55), 0);
-	zassert_equal(c_fragments(ZWAVE_NODE_ID_LR_BROADCAST, HOME_ID_HASH), 0);
-	zassert_equal(send_a(NODE_B), -ETIMEDOUT, "B woke up");
+	TEST_ASSERT_NO_MSG(c_fragments(NODE_B, 0x55) == 0);
+	TEST_ASSERT_NO_MSG(c_fragments(ZWAVE_NODE_ID_LR_BROADCAST, HOME_ID_HASH) == 0);
+	TEST_ASSERT(send_a(NODE_B) == -ETIMEDOUT, "B woke up");
 
 	zwave_mac_set_lr_fl_broadcast(&mac_b, true);
-	zassert_equal(c_fragments(ZWAVE_NODE_ID_LR_BROADCAST, HOME_ID_HASH), 1);
-	zassert_ok(send_a(NODE_B));
+	TEST_ASSERT_NO_MSG(c_fragments(ZWAVE_NODE_ID_LR_BROADCAST, HOME_ID_HASH) == 1);
+	TEST_ASSERT_NO_MSG(send_a(NODE_B) == 0);
 	b_sleeps();
-	zassert_equal(c_fragments(NODE_B, HOME_ID_HASH), 1);
-	zassert_equal(c_log[0].f.header_type, ZWAVE_MAC_HDR_ACK);
-	zassert_equal(c_log[0].f.src, NODE_B);
-	zassert_equal(c_log[0].f.dst, ZWAVE_NODE_ID_CONTROLLER);
-	zassert_equal(c_log[0].f.acked_rssi_dbm, ZWAVE_MAC_DBM_UNKNOWN);
-	zassert_ok(send_a(NODE_B));
+	TEST_ASSERT_NO_MSG(c_fragments(NODE_B, HOME_ID_HASH) == 1);
+	TEST_ASSERT_NO_MSG(c_log[0].f.header_type == ZWAVE_MAC_HDR_ACK);
+	TEST_ASSERT_NO_MSG(c_log[0].f.src == NODE_B);
+	TEST_ASSERT_NO_MSG(c_log[0].f.dst == ZWAVE_NODE_ID_CONTROLLER);
+	TEST_ASSERT_NO_MSG(c_log[0].f.acked_rssi_dbm == ZWAVE_MAC_DBM_UNKNOWN);
+	TEST_ASSERT_NO_MSG(send_a(NODE_B) == 0);
 }
 
 /** 5007 3.27: the ACK of B ends the beam of a controller on either channel; the frame follows. */
-ZTEST(zwave_lr, test_beam)
+ZWAVE_TEST(test_lr_beam, before, after)
 {
 	static const enum zwave_radio_region regions[] = {ZWAVE_RADIO_REGION_US_LR_A,
 							  ZWAVE_RADIO_REGION_US_LR_B};
@@ -616,17 +617,18 @@ ZTEST(zwave_lr, test_beam)
 		use_regions(regions[i], ZWAVE_RADIO_REGION_US_LR);
 		b_sleeps();
 		start = k_uptime_get();
-		zassert_ok(send(&mac_a, (struct zwave_mac_tx){.dst = NODE_B,
-							      .ack_req = true,
-							      .wake_up_ms = ZWAVE_MAC_FL_1000MS}));
-		zassert_true(k_uptime_get() - start < FL_AWAKE_MS, "%lld ms",
-			     k_uptime_get() - start);
-		zassert_equal(c_log_len, 3, "ACK, data and ACK, got %zu frames", c_log_len);
-		zassert_equal(c_log[0].f.src, NODE_B);
-		zassert_equal(c_log[0].f.header_type, ZWAVE_MAC_HDR_ACK);
-		zassert_equal(c_log[1].f.src, ZWAVE_NODE_ID_CONTROLLER);
-		zassert_equal(c_log[1].f.channel, i);
-		zassert_equal(c_log[2].f.src, NODE_B);
+		TEST_ASSERT_NO_MSG(send(&mac_a, (struct zwave_mac_tx){
+							.dst = NODE_B,
+							.ack_req = true,
+							.wake_up_ms = ZWAVE_MAC_FL_1000MS}) == 0);
+		TEST_ASSERT(k_uptime_get() - start < FL_AWAKE_MS, "%lld ms",
+			    k_uptime_get() - start);
+		TEST_ASSERT(c_log_len == 3, "ACK, data and ACK, got %zu frames", c_log_len);
+		TEST_ASSERT_NO_MSG(c_log[0].f.src == NODE_B);
+		TEST_ASSERT_NO_MSG(c_log[0].f.header_type == ZWAVE_MAC_HDR_ACK);
+		TEST_ASSERT_NO_MSG(c_log[1].f.src == ZWAVE_NODE_ID_CONTROLLER);
+		TEST_ASSERT_NO_MSG(c_log[1].f.channel == i);
+		TEST_ASSERT_NO_MSG(c_log[2].f.src == NODE_B);
 	}
 }
 
@@ -643,7 +645,7 @@ static void beam_none_fn(struct k_work *work)
 static K_WORK_DEFINE(beam_none_work, beam_none_fn);
 
 /** 5007 3.26 and 3.27: contents, length, spacing and channels of an unanswered beam. */
-ZTEST(zwave_lr, test_beam_timing)
+ZWAVE_TEST(test_lr_beam_timing, before, after)
 {
 	struct zwave_radio_beam beam;
 	struct k_work_sync sync;
@@ -653,17 +655,17 @@ ZTEST(zwave_lr, test_beam_timing)
 	bool on = false;
 	uint8_t n = 0;
 
-	zassert_ok(zwave_radio_stop(radio_c));
+	TEST_ASSERT_NO_MSG(zwave_radio_stop(radio_c) == 0);
 	k_work_submit(&beam_none_work);
 	do {
 		bool heard = zwave_radio_receive_beam(radio_c, NODE_NONE, &beam) == 0;
 		int64_t now = k_uptime_get();
 
 		if (heard && !on) {
-			zassert_equal(beam.home_id_hash, HOME_ID_HASH);
+			TEST_ASSERT_NO_MSG(beam.home_id_hash == HOME_ID_HASH);
 			/* 0 dBm is between the codes 1 and 2 (5009 Table 6.31). */
-			zassert_equal(beam.tx_power, 1);
-			zassert_equal(beam.channel, n % CHANNELS);
+			TEST_ASSERT_NO_MSG(beam.tx_power == 1);
+			TEST_ASSERT_NO_MSG(beam.channel == n % CHANNELS);
 			first = n++ == 0 ? now : first;
 			last = now;
 		} else if (!heard && on) {
@@ -673,15 +675,15 @@ ZTEST(zwave_lr, test_beam_timing)
 	} while (k_work_busy_get(&beam_none_work) != 0);
 	k_work_cancel_sync(&beam_none_work, &sync);
 
-	TC_PRINT("%u fragments, %lld ms on air, %lld ms apart\n", n, on_air / n,
-		 (last - first) / (n - 1));
-	zassert_equal(n, FRAGMENTS);
-	zassert_true(IN_RANGE(on_air / n, FRAGMENT_MIN_MS - CHECK_MS, FRAGMENT_MAX_MS));
-	zassert_true(IN_RANGE((last - first) / (n - 1), PERIOD_MIN_MS, PERIOD_MAX_MS));
+	TEST_PRINT("%u fragments, %lld ms on air, %lld ms apart", n, on_air / n,
+		   (last - first) / (n - 1));
+	TEST_ASSERT_NO_MSG(n == FRAGMENTS);
+	TEST_ASSERT_NO_MSG(IN_RANGE(on_air / n, FRAGMENT_MIN_MS - CHECK_MS, FRAGMENT_MAX_MS));
+	TEST_ASSERT_NO_MSG(IN_RANGE((last - first) / (n - 1), PERIOD_MIN_MS, PERIOD_MAX_MS));
 }
 
 /** A beam whose one channel has used its time goes whole on the other one. */
-ZTEST(zwave_lr, test_beam_one_channel)
+ZWAVE_TEST(test_lr_beam_one_channel, before, after)
 {
 	const struct zwave_radio_beam used = {.node_id = NODE_NONE};
 	struct zwave_radio_beam beam;
@@ -691,31 +693,29 @@ ZTEST(zwave_lr, test_beam_one_channel)
 
 	/* Use up 864 MHz, channel 0 of the plan with both. */
 	use_regions(ZWAVE_RADIO_REGION_EU_LR_B, ZWAVE_RADIO_REGION_EU_LR);
-	zassert_ok(zwave_mac_stop(&mac_a));
-	zassert_ok(zwave_radio_set_region(radio_a, ZWAVE_RADIO_REGION_EU_LR));
-	zassert_ok(zwave_radio_start(radio_a, c_rx, NULL));
+	TEST_ASSERT_NO_MSG(zwave_mac_stop(&mac_a) == 0);
+	TEST_ASSERT_NO_MSG(zwave_radio_set_region(radio_a, ZWAVE_RADIO_REGION_EU_LR) == 0);
+	TEST_ASSERT_NO_MSG(zwave_radio_start(radio_a, c_rx, NULL) == 0);
 	while (zwave_radio_tx_beam(radio_a, 0, &used, FRAGMENT_MIN_MS) == 0) {
 	}
-	zassert_ok(zwave_radio_stop(radio_a));
+	TEST_ASSERT_NO_MSG(zwave_radio_stop(radio_a) == 0);
 	use_regions(ZWAVE_RADIO_REGION_EU_LR_B, ZWAVE_RADIO_REGION_EU_LR);
 
-	zassert_ok(zwave_radio_stop(radio_c));
+	TEST_ASSERT_NO_MSG(zwave_radio_stop(radio_c) == 0);
 	k_work_submit(&beam_none_work);
 	do {
 		bool heard = zwave_radio_receive_beam(radio_c, NODE_NONE, &beam) == 0;
 
 		if (heard && !on) {
-			zassert_equal(beam.channel, 1);
+			TEST_ASSERT_NO_MSG(beam.channel == 1);
 			n++;
 		}
 		on = heard;
 	} while (k_work_busy_get(&beam_none_work) != 0);
 	k_work_cancel_sync(&beam_none_work, &sync);
 
-	zassert_equal(n, FRAGMENTS, "%u fragments", n);
+	TEST_ASSERT(n == FRAGMENTS, "%u fragments", n);
 }
-
-ZTEST_SUITE(zwave_lr, NULL, NULL, before, after, NULL);
 
 /** The frame of the codec tests. */
 static const struct zwave_mac_frame codec_frame = {
@@ -732,30 +732,31 @@ static const struct zwave_mac_frame codec_frame = {
 };
 
 /** 5007 3.12: where each field of a singlecast is (5009 clause 6.3.1), and back. */
-ZTEST(zwave_lr_mpdu, test_singlecast)
+ZWAVE_TEST(test_lr_mpdu_singlecast, zwave_no_fixture, zwave_no_fixture)
 {
 	static const uint8_t expected[] = {0xC0, 0xFF, 0xEE, 0x01, 0x12, 0x3F, 0xA5,
 					   15,   0x81, SEQ,  0xA1, 14,   0x00};
 	uint8_t buf[ZWAVE_RADIO_MAX_FRAME_SIZE];
 	struct zwave_mac_frame f;
 
-	zassert_equal(zwave_mac_encode(&codec_frame, ZWAVE_RADIO_RATE_LR1, buf, sizeof(buf)),
-		      sizeof(expected));
-	zassert_mem_equal(buf, expected, sizeof(expected));
-	zassert_ok(zwave_mac_decode(buf, sizeof(expected), ZWAVE_RADIO_RATE_LR1, false, &f));
-	zassert_equal(f.home_id, HOME_ID);
-	zassert_equal(f.src, NODE_B);
-	zassert_equal(f.dst, 0xFA5);
-	zassert_equal(f.header_type, ZWAVE_MAC_HDR_SINGLECAST);
-	zassert_true(f.ack_req);
-	zassert_equal(f.seq, SEQ);
-	zassert_equal(f.noise_dbm, -95);
-	zassert_equal(f.tx_power_dbm, 14);
-	zassert_equal(f.payload_len, sizeof(nop));
+	TEST_ASSERT_NO_MSG(zwave_mac_encode(&codec_frame, ZWAVE_RADIO_RATE_LR1, buf, sizeof(buf)) ==
+			   sizeof(expected));
+	TEST_ASSERT_NO_MSG(memcmp(buf, expected, sizeof(expected)) == 0);
+	TEST_ASSERT_NO_MSG(
+		zwave_mac_decode(buf, sizeof(expected), ZWAVE_RADIO_RATE_LR1, false, &f) == 0);
+	TEST_ASSERT_NO_MSG(f.home_id == HOME_ID);
+	TEST_ASSERT_NO_MSG(f.src == NODE_B);
+	TEST_ASSERT_NO_MSG(f.dst == 0xFA5);
+	TEST_ASSERT_NO_MSG(f.header_type == ZWAVE_MAC_HDR_SINGLECAST);
+	TEST_ASSERT_NO_MSG(f.ack_req);
+	TEST_ASSERT_NO_MSG(f.seq == SEQ);
+	TEST_ASSERT_NO_MSG(f.noise_dbm == -95);
+	TEST_ASSERT_NO_MSG(f.tx_power_dbm == 14);
+	TEST_ASSERT_NO_MSG(f.payload_len == sizeof(nop));
 }
 
 /** 5007 3.22 and 3.23: the ACK has the signal strength after the common fields. */
-ZTEST(zwave_lr_mpdu, test_ack)
+ZWAVE_TEST(test_lr_mpdu_ack, zwave_no_fixture, zwave_no_fixture)
 {
 	struct zwave_mac_frame f = codec_frame;
 	uint8_t buf[ZWAVE_RADIO_MAX_FRAME_SIZE];
@@ -764,40 +765,42 @@ ZTEST(zwave_lr_mpdu, test_ack)
 	f.ack_req = false;
 	f.acked_rssi_dbm = -70;
 	f.payload_len = 0;
-	zassert_equal(zwave_mac_encode(&f, ZWAVE_RADIO_RATE_LR1, buf, sizeof(buf)),
-		      OFF_PAYLOAD + 1);
-	zassert_equal(buf[OFF_FC], ZWAVE_MAC_HDR_ACK);
-	zassert_equal((int8_t)buf[OFF_PAYLOAD], -70);
-	zassert_ok(zwave_mac_decode(buf, OFF_PAYLOAD + 1, ZWAVE_RADIO_RATE_LR1, false, &f));
-	zassert_equal(f.acked_rssi_dbm, -70);
-	zassert_equal(f.payload_len, 0);
+	TEST_ASSERT_NO_MSG(zwave_mac_encode(&f, ZWAVE_RADIO_RATE_LR1, buf, sizeof(buf)) ==
+			   OFF_PAYLOAD + 1);
+	TEST_ASSERT_NO_MSG(buf[OFF_FC] == ZWAVE_MAC_HDR_ACK);
+	TEST_ASSERT_NO_MSG((int8_t)buf[OFF_PAYLOAD] == -70);
+	TEST_ASSERT_NO_MSG(
+		zwave_mac_decode(buf, OFF_PAYLOAD + 1, ZWAVE_RADIO_RATE_LR1, false, &f) == 0);
+	TEST_ASSERT_NO_MSG(f.acked_rssi_dbm == -70);
+	TEST_ASSERT_NO_MSG(f.payload_len == 0);
 	/* Without it. */
 	buf[OFF_LEN]--;
-	zassert_equal(zwave_mac_decode(buf, OFF_PAYLOAD, ZWAVE_RADIO_RATE_LR1, false, &f),
-		      -EBADMSG);
+	TEST_ASSERT_NO_MSG(zwave_mac_decode(buf, OFF_PAYLOAD, ZWAVE_RADIO_RATE_LR1, false, &f) ==
+			   -EBADMSG);
 }
 
 /** 5007 3.25: an unknown header extension is skipped, or its frame discarded if it says so. */
-ZTEST(zwave_lr_mpdu, test_extension)
+ZWAVE_TEST(test_lr_mpdu_extension, zwave_no_fixture, zwave_no_fixture)
 {
 	uint8_t buf[] = {0xC0, 0xFF, 0xEE, 0x01, 0x12, 0x3F, 0xA5, 18,
 			 0xC1, SEQ,  0xA1, 14,   0x52, 0xAA, 0xBB, 0x20};
 	struct zwave_mac_frame f;
 
-	zassert_ok(zwave_mac_decode(buf, sizeof(buf), ZWAVE_RADIO_RATE_LR1, false, &f));
-	zassert_equal(f.payload_len, 1);
-	zassert_equal(f.payload[0], 0x20);
+	TEST_ASSERT_NO_MSG(zwave_mac_decode(buf, sizeof(buf), ZWAVE_RADIO_RATE_LR1, false, &f) ==
+			   0);
+	TEST_ASSERT_NO_MSG(f.payload_len == 1);
+	TEST_ASSERT_NO_MSG(f.payload[0] == 0x20);
 	buf[OFF_PAYLOAD] |= BIT(3);
-	zassert_equal(zwave_mac_decode(buf, sizeof(buf), ZWAVE_RADIO_RATE_LR1, false, &f),
-		      -EBADMSG);
+	TEST_ASSERT_NO_MSG(zwave_mac_decode(buf, sizeof(buf), ZWAVE_RADIO_RATE_LR1, false, &f) ==
+			   -EBADMSG);
 	/* Longer than the frame. */
 	buf[OFF_PAYLOAD] = 0x57;
-	zassert_equal(zwave_mac_decode(buf, sizeof(buf), ZWAVE_RADIO_RATE_LR1, false, &f),
-		      -EBADMSG);
+	TEST_ASSERT_NO_MSG(zwave_mac_decode(buf, sizeof(buf), ZWAVE_RADIO_RATE_LR1, false, &f) ==
+			   -EBADMSG);
 }
 
 /** 5007 3.30: reserved header types are discarded, and reserved bits ignored. */
-ZTEST(zwave_lr_mpdu, test_header_type)
+ZWAVE_TEST(test_lr_mpdu_header_type, zwave_no_fixture, zwave_no_fixture)
 {
 	uint8_t buf[ZWAVE_RADIO_MAX_FRAME_SIZE];
 	const int len = zwave_mac_encode(&codec_frame, ZWAVE_RADIO_RATE_LR1, buf, sizeof(buf));
@@ -807,13 +810,14 @@ ZTEST(zwave_lr_mpdu, test_header_type)
 		const bool ok = type == ZWAVE_MAC_HDR_SINGLECAST || type == ZWAVE_MAC_HDR_ACK;
 
 		buf[OFF_FC] = BIT(7) | GENMASK(5, 3) | type;
-		zassert_equal(zwave_mac_decode(buf, len, ZWAVE_RADIO_RATE_LR1, false, &f),
-			      ok ? 0 : -EBADMSG, "type %u", type);
+		TEST_ASSERT(zwave_mac_decode(buf, len, ZWAVE_RADIO_RATE_LR1, false, &f) ==
+				    (ok ? 0 : -EBADMSG),
+			    "type %u", type);
 	}
 }
 
 /** The longest frame is of 190 bytes, FCS included (5009 Tables 5.27 and 6.32). */
-ZTEST(zwave_lr_mpdu, test_max_length)
+ZWAVE_TEST(test_lr_mpdu_max_length, zwave_no_fixture, zwave_no_fixture)
 {
 	static const uint8_t payload[ZWAVE_RADIO_MAX_FRAME_SIZE];
 	uint8_t buf[ZWAVE_RADIO_MAX_FRAME_SIZE];
@@ -822,12 +826,42 @@ ZTEST(zwave_lr_mpdu, test_max_length)
 
 	f.payload = payload;
 	f.payload_len = max - OFF_PAYLOAD;
-	zassert_equal(zwave_mac_encode(&f, ZWAVE_RADIO_RATE_LR1, buf, sizeof(buf)), max);
-	zassert_equal(buf[OFF_LEN], ZWAVE_RADIO_MAX_FRAME_SIZE_LR1);
-	zassert_ok(zwave_mac_decode(buf, max, ZWAVE_RADIO_RATE_LR1, false, &f));
-	zassert_equal(zwave_mac_decode(buf, max - 1, ZWAVE_RADIO_RATE_LR1, false, &f), -EBADMSG);
+	TEST_ASSERT_NO_MSG(zwave_mac_encode(&f, ZWAVE_RADIO_RATE_LR1, buf, sizeof(buf)) == max);
+	TEST_ASSERT_NO_MSG(buf[OFF_LEN] == ZWAVE_RADIO_MAX_FRAME_SIZE_LR1);
+	TEST_ASSERT_NO_MSG(zwave_mac_decode(buf, max, ZWAVE_RADIO_RATE_LR1, false, &f) == 0);
+	TEST_ASSERT_NO_MSG(zwave_mac_decode(buf, max - 1, ZWAVE_RADIO_RATE_LR1, false, &f) ==
+			   -EBADMSG);
 	f.payload_len++;
-	zassert_equal(zwave_mac_encode(&f, ZWAVE_RADIO_RATE_LR1, buf, sizeof(buf)), -EMSGSIZE);
+	TEST_ASSERT_NO_MSG(zwave_mac_encode(&f, ZWAVE_RADIO_RATE_LR1, buf, sizeof(buf)) ==
+			   -EMSGSIZE);
 }
 
-ZTEST_SUITE(zwave_lr_mpdu, NULL, NULL, NULL, NULL, NULL);
+static const struct bst_test_instance lr_tests[] = {
+	{.test_id = "lr_ack", .test_main_f = test_lr_ack},
+	{.test_id = "lr_classic_too", .test_main_f = test_lr_classic_too},
+	{.test_id = "lr_broadcast", .test_main_f = test_lr_broadcast},
+	{.test_id = "lr_source", .test_main_f = test_lr_source},
+	{.test_id = "lr_destination", .test_main_f = test_lr_destination},
+	{.test_id = "lr_length", .test_main_f = test_lr_length},
+	{.test_id = "lr_retransmission", .test_main_f = test_lr_retransmission},
+	{.test_id = "lr_secondary_channel", .test_main_f = test_lr_secondary_channel},
+	{.test_id = "lr_tx_power", .test_main_f = test_lr_tx_power},
+	{.test_id = "lr_noise_floor", .test_main_f = test_lr_noise_floor},
+	{.test_id = "lr_cca", .test_main_f = test_lr_cca},
+	{.test_id = "lr_bad_requests", .test_main_f = test_lr_bad_requests},
+	{.test_id = "lr_fl_beam", .test_main_f = test_lr_fl_beam},
+	{.test_id = "lr_beam", .test_main_f = test_lr_beam},
+	{.test_id = "lr_beam_timing", .test_main_f = test_lr_beam_timing},
+	{.test_id = "lr_beam_one_channel", .test_main_f = test_lr_beam_one_channel},
+	{.test_id = "lr_mpdu_singlecast", .test_main_f = test_lr_mpdu_singlecast},
+	{.test_id = "lr_mpdu_ack", .test_main_f = test_lr_mpdu_ack},
+	{.test_id = "lr_mpdu_extension", .test_main_f = test_lr_mpdu_extension},
+	{.test_id = "lr_mpdu_header_type", .test_main_f = test_lr_mpdu_header_type},
+	{.test_id = "lr_mpdu_max_length", .test_main_f = test_lr_mpdu_max_length},
+	BSTEST_END_MARKER,
+};
+
+struct bst_test_list *lr_tests_install(struct bst_test_list *tests)
+{
+	return bst_add_tests(tests, lr_tests);
+}

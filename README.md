@@ -322,15 +322,16 @@ root, build BabbleSim once, and again when one of its components changes; then r
 export BSIM_OUT_PATH=$PWD/tools/bsim BSIM_COMPONENTS_PATH=$PWD/tools/bsim/components
 make -C tools/bsim everything -j "$(nproc)"
 npm install --no-save zwave-js@15.34.1 @sinonjs/fake-timers@15.5.0
-ZEPHYR_TOOLCHAIN_VARIANT=host west twister -p efr32zg23_bsim --fixture bsim_multi_test -T zwave/tests -T zwave/samples
+ZEPHYR_TOOLCHAIN_VARIANT=host west twister -p efr32zg23_bsim --fixture bsim_multi_test -T zwave/tests
 ```
 
 A test (`tests/bsim/zwave`) runs in one device, which holds the stack under test on its own
 radio. Except in `controller`, `inclusion`, `roles`, `routing`, `multihop` and `serial_api`, where the nodes each run a full stack on a
 device of their own, its other radios, the test's peers, are the radios of further devices, driven over a
-BabbleSim side channel (`tests/bsim/zwave/common`). Each test case is a simulation of its own, with
-a script in `tests_scripts` that starts its devices and the phy, as in Zephyr's own tests; Twister runs
-as many at once as `-j` allows. To run one, build its suite and start its script.
+BabbleSim side channel (`tests/bsim/zwave/common`). As in Zephyr's own tests, they are BabbleSim
+tests (`bstests`, which the board provides), and `-testid` says which one a device runs. Each one is
+a simulation of its own, with a script in `tests_scripts` that starts its devices and the phy;
+Twister runs as many at once as `-j` allows. To run one, build its image and start its script.
 
 In `routing` the controller loses direct range to a sleeping (FLiRS) node, as the channel's
 attenuation changes, and reaches it through a light, which sends the beam. It runs on the EU plan

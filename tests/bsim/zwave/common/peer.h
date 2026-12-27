@@ -14,7 +14,7 @@
 #include <zephyr/drivers/zwave_radio.h>
 #include <zephyr/kernel.h>
 #include <zephyr/zwave/mac.h>
-#include <zephyr/ztest.h>
+#include "zwave_test.h"
 
 /** Most frames a scripted node records. */
 #ifndef MAX_LOG
@@ -87,17 +87,17 @@ static inline void peer_start(struct peer *p, const struct device *radio, uint32
 {
 	p->log_len = 0;
 	p->hook = NULL;
-	zassert_ok(zwave_mac_init(&p->mac, radio, peer_rx, p));
-	zassert_ok(zwave_mac_set_address(&p->mac, home_id, node_id));
-	zassert_ok(zwave_mac_start(&p->mac));
+	TEST_ASSERT_NO_MSG(zwave_mac_init(&p->mac, radio, peer_rx, p) == 0);
+	TEST_ASSERT_NO_MSG(zwave_mac_set_address(&p->mac, home_id, node_id) == 0);
+	TEST_ASSERT_NO_MSG(zwave_mac_start(&p->mac) == 0);
 }
 
 /** Put a scripted node on a frequency plan. */
 static inline void peer_region(struct peer *p, enum zwave_radio_region region)
 {
-	zassert_ok(zwave_mac_stop(&p->mac));
-	zassert_ok(zwave_mac_set_region(&p->mac, region));
-	zassert_ok(zwave_mac_start(&p->mac));
+	TEST_ASSERT_NO_MSG(zwave_mac_stop(&p->mac) == 0);
+	TEST_ASSERT_NO_MSG(zwave_mac_set_region(&p->mac, region) == 0);
+	TEST_ASSERT_NO_MSG(zwave_mac_start(&p->mac) == 0);
 }
 
 #endif /* ZWAVE_TESTS_PEER_H_ */

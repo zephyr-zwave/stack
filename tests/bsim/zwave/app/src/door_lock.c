@@ -40,14 +40,12 @@ static void grant(uint8_t sec)
 
 	s->granted = BIT(sec - 1);
 	memcpy(s->keys[sec - 1], net_key, S2_KEY_LEN);
-	zassert_ok(s2_network_key_expand(net_key, &cs.keys[sec]));
-	zassert_ok(zwave_app_start(HOME_ID, DUT));
+	TEST_ASSERT_NO_MSG(s2_network_key_expand(net_key, &cs.keys[sec]) == 0);
+	TEST_ASSERT_NO_MSG(zwave_app_start(HOME_ID, DUT) == 0);
 }
 
-static void before(void *fixture)
+static void before(void)
 {
-	ARG_UNUSED(fixture);
-
 	memset(&cs, 0, sizeof(cs));
 	harness_start(&info, &cb);
 	zwave_app_lock_update(true);
@@ -55,10 +53,8 @@ static void before(void *fixture)
 	lock_cb_state = -1;
 }
 
-ZTEST_SUITE(zwave_door_lock, NULL, NULL, before, harness_stop, NULL);
-
 /** Operation Set, Get and Report; modes that are not advertised are ignored. */
-ZTEST(zwave_door_lock, test_operation)
+ZWAVE_TEST(test_operation, before, harness_stop)
 {
 	grant(ACCESS);
 
@@ -66,8 +62,8 @@ ZTEST(zwave_door_lock, test_operation)
 	CS_EXPECT(ACCESS, 0x62, 0x03, 0xFF, 0x00, 0x00, 0xFE, 0xFE, 0xFF, 0x00);
 
 	CS_SEND(ACCESS, 0x62, 0x01, 0x00);
-	zassert_equal(lock_cb_state, 0);
-	zassert_false(zwave_app_lock_get());
+	TEST_ASSERT_NO_MSG(lock_cb_state == 0);
+	TEST_ASSERT_NO_MSG(!zwave_app_lock_get());
 	CS_SEND(ACCESS, 0x62, 0x02);
 	CS_EXPECT(ACCESS, 0x62, 0x03, 0x00, 0x00, 0x02, 0xFE, 0xFE, 0x00, 0x00);
 
@@ -75,14 +71,14 @@ ZTEST(zwave_door_lock, test_operation)
 	lock_cb_state = -1;
 	CS_SEND(ACCESS, 0x6C, 0x01, 0x05, 0x03, 0x62, 0x01, 0x01);
 	CS_EXPECT(ACCESS, 0x6C, 0x02, 0x05, 0x02, 0x00);
-	zassert_equal(lock_cb_state, -1);
+	TEST_ASSERT_NO_MSG(lock_cb_state == -1);
 
 	CS_SEND(ACCESS, 0x62, 0x01, 0xFF);
-	zassert_equal(lock_cb_state, 1);
+	TEST_ASSERT_NO_MSG(lock_cb_state == 1);
 }
 
 /** The one configuration, and what the lock can do. */
-ZTEST(zwave_door_lock, test_configuration_and_capabilities)
+ZWAVE_TEST(test_configuration_and_capabilities, before, harness_stop)
 {
 	grant(ACCESS);
 
@@ -95,22 +91,22 @@ ZTEST(zwave_door_lock, test_configuration_and_capabilities)
 }
 
 /** Basic maps to the Door Lock Mode. */
-ZTEST(zwave_door_lock, test_basic)
+ZWAVE_TEST(test_basic, before, harness_stop)
 {
 	grant(ACCESS);
 
 	CS_SEND(ACCESS, 0x20, 0x01, 0x00);
-	zassert_equal(lock_cb_state, 0);
+	TEST_ASSERT_NO_MSG(lock_cb_state == 0);
 	CS_SEND(ACCESS, 0x20, 0x02);
 	CS_EXPECT(ACCESS, 0x20, 0x03, 0x00, 0x00, 0x00);
 	CS_SEND(ACCESS, 0x20, 0x01, 0xFF);
-	zassert_equal(lock_cb_state, 1);
+	TEST_ASSERT_NO_MSG(lock_cb_state == 1);
 	CS_SEND(ACCESS, 0x20, 0x02);
 	CS_EXPECT(ACCESS, 0x20, 0x03, 0xFF, 0xFF, 0x00);
 }
 
 /** Locking by hand is reported to the Lifeline (5032 registry), which lists both reports. */
-ZTEST(zwave_door_lock, test_lifeline)
+ZWAVE_TEST(test_lifeline, before, harness_stop)
 {
 	uint8_t list[ZWAVE_RADIO_MAX_FRAME_SIZE];
 	size_t len;
@@ -122,18 +118,18 @@ ZTEST(zwave_door_lock, test_lifeline)
 	for (size_t i = 4; i + 1 < len; i += 2) {
 		found += list[i] == 0x62 && (list[i + 1] == 0x03 || list[i + 1] == 0x06);
 	}
-	zassert_equal(found, 2);
+	TEST_ASSERT_NO_MSG(found == 2);
 
 	CS_SEND(ACCESS, 0x85, 0x01, 0x01, CTL);
 	ctl.log_len = 0;
 	zwave_app_lock_update(false);
 	k_sleep(SETTLE);
 	CS_EXPECT_SUPERVISED(ACCESS, 0x62, 0x03, 0x00, 0x00, 0x02, 0xFE, 0xFE, 0x00, 0x00);
-	zassert_equal(lock_cb_state, -1, "the application did it itself");
+	TEST_ASSERT(lock_cb_state == -1, "the application did it itself");
 }
 
 /** The lock asks for the S2 Access Control key only. */
-ZTEST(zwave_door_lock, test_requested_key)
+ZWAVE_TEST(test_requested_key, before, harness_stop)
 {
 	zwave_s2_included();
 	CTL_SEND(0x9F, 0x04);
@@ -141,22 +137,22 @@ ZTEST(zwave_door_lock, test_requested_key)
 }
 
 /** Without the S2 Access Control key the lock cannot be operated (5046 clause 7.2.6.8.3). */
-ZTEST(zwave_door_lock, test_other_keys_refused)
+ZWAVE_TEST(test_other_keys_refused, before, harness_stop)
 {
 	/* No key. */
 	CTL_SEND(0x62, 0x01, 0x00);
 	CTL_SEND(0x20, 0x01, 0x00);
-	zassert_equal(lock_cb_state, -1);
+	TEST_ASSERT_NO_MSG(lock_cb_state == -1);
 	CTL_SEND(0x62, 0x02);
 	EXPECT_NONE(&ctl, 0x62);
 
 	/* Only S2 Authenticated: neither with it nor without encryption. */
 	grant(ZWAVE_SEC_S2_AUTH);
-	zassert_equal(zwave_s2_stored()->granted, KEY_AUTH);
-	zassert_equal(zwave_s2_highest(), ZWAVE_SEC_S2_AUTH);
+	TEST_ASSERT_NO_MSG(zwave_s2_stored()->granted == KEY_AUTH);
+	TEST_ASSERT_NO_MSG(zwave_s2_highest() == ZWAVE_SEC_S2_AUTH);
 	CS_SEND(ZWAVE_SEC_S2_AUTH, 0x62, 0x01, 0x00);
 	CTL_SEND(0x62, 0x01, 0x00);
-	zassert_equal(lock_cb_state, -1);
+	TEST_ASSERT_NO_MSG(lock_cb_state == -1);
 	/* S2 Commands Supported Get: an empty list. */
 	CS_SEND(ZWAVE_SEC_S2_AUTH, 0x9F, 0x0D);
 	CS_EXPECT(ZWAVE_SEC_S2_AUTH, 0x9F, 0x0E);
@@ -164,18 +160,35 @@ ZTEST(zwave_door_lock, test_other_keys_refused)
 	/* S2 Access Control, but the command comes without encryption. */
 	grant(ACCESS);
 	CTL_SEND(0x62, 0x01, 0x00);
-	zassert_equal(lock_cb_state, -1);
-	zassert_true(zwave_app_lock_get());
+	TEST_ASSERT_NO_MSG(lock_cb_state == -1);
+	TEST_ASSERT_NO_MSG(zwave_app_lock_get());
 }
 
 /** The NIF never lists what needs the key. */
-ZTEST(zwave_door_lock, test_nif)
+ZWAVE_TEST(test_nif, before, harness_stop)
 {
 	const struct logged *l;
 
 	CTL_SEND(0x01, 0x02); /* Request Node Information */
 	l = find(&ctl, (const uint8_t[]){0x01, 0x01}, 2);
-	zassert_not_null(l);
-	zassert_is_null(memchr(&l->data[8], ZWAVE_CC_DOOR_LOCK, l->len - 8));
-	zassert_not_null(memchr(&l->data[8], ZWAVE_CC_SECURITY_2, l->len - 8));
+	TEST_ASSERT_NO_MSG(l != NULL);
+	TEST_ASSERT_NO_MSG(memchr(&l->data[8], ZWAVE_CC_DOOR_LOCK, l->len - 8) == NULL);
+	TEST_ASSERT_NO_MSG(memchr(&l->data[8], ZWAVE_CC_SECURITY_2, l->len - 8) != NULL);
+}
+
+static const struct bst_test_instance door_lock_tests[] = {
+	{.test_id = "operation", .test_main_f = test_operation},
+	{.test_id = "configuration_and_capabilities",
+	 .test_main_f = test_configuration_and_capabilities},
+	{.test_id = "basic", .test_main_f = test_basic},
+	{.test_id = "lifeline", .test_main_f = test_lifeline},
+	{.test_id = "requested_key", .test_main_f = test_requested_key},
+	{.test_id = "other_keys_refused", .test_main_f = test_other_keys_refused},
+	{.test_id = "nif", .test_main_f = test_nif},
+	BSTEST_END_MARKER,
+};
+
+struct bst_test_list *door_lock_tests_install(struct bst_test_list *tests)
+{
+	return bst_add_tests(tests, door_lock_tests);
 }

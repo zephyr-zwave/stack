@@ -35,4 +35,4 @@ for a in 0 1 2 3 4; do
 done
 
 CHANNEL_ARGS="-file=${channel}.txt"
-run_zwave_test ${exe} 6 "$@"
+run_zwave_test ${exe} 6 four_repeaters node "$@"

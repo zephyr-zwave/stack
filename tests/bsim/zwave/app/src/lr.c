@@ -14,7 +14,7 @@
 #include <string.h>
 #include <zephyr/kernel.h>
 #include <zephyr/settings/settings.h>
-#include <zephyr/ztest.h>
+#include "zwave_test.h"
 #include <zephyr/sys/byteorder.h>
 #include <zephyr/zwave/app.h>
 
@@ -90,34 +90,30 @@ static uint16_t node_id(void)
 /** Boot the node under test on the US plan, with what it stored. */
 static void boot_node(void)
 {
-	zassert_ok(zwave_mac_stop(&zwave_app_nwk()->mac));
+	TEST_ASSERT_NO_MSG(zwave_mac_stop(&zwave_app_nwk()->mac) == 0);
 	k_sleep(SETTLE);
-	zassert_ok(zwave_app_init(radio_b, &info, &cb));
-	zassert_ok(zwave_mac_set_region(&zwave_app_nwk()->mac, ZWAVE_RADIO_REGION_US));
-	zassert_ok(settings_load());
-	zassert_ok(zwave_app_resume());
+	TEST_ASSERT_NO_MSG(zwave_app_init(radio_b, &info, &cb) == 0);
+	TEST_ASSERT_NO_MSG(zwave_mac_set_region(&zwave_app_nwk()->mac, ZWAVE_RADIO_REGION_US) == 0);
+	TEST_ASSERT_NO_MSG(settings_load() == 0);
+	TEST_ASSERT_NO_MSG(zwave_app_resume() == 0);
 }
 
 /** A controller, a recorder and the node under test, in the network of Long Range. */
-static void before(void *fixture)
+static void before(void)
 {
-	ARG_UNUSED(fixture);
-
 	harness_start(&info, &cb);
 	peer_region(&ctl, ZWAVE_RADIO_REGION_US_LR_A);
 	peer_region(&other, ZWAVE_RADIO_REGION_US_LR);
 	zwave_mac_set_promiscuous(&other.mac, true);
-	zassert_ok(zwave_mac_stop(&zwave_app_nwk()->mac));
-	zassert_ok(zwave_mac_set_region(&zwave_app_nwk()->mac, ZWAVE_RADIO_REGION_US));
-	zassert_ok(zwave_app_start(HOME_ID, NODE_LR));
+	TEST_ASSERT_NO_MSG(zwave_mac_stop(&zwave_app_nwk()->mac) == 0);
+	TEST_ASSERT_NO_MSG(zwave_mac_set_region(&zwave_app_nwk()->mac, ZWAVE_RADIO_REGION_US) == 0);
+	TEST_ASSERT_NO_MSG(zwave_app_start(HOME_ID, NODE_LR) == 0);
 	switch_state = -1;
 	on_lr = true;
 	requested = KEY_AUTH;
 	dut = NODE_LR;
 	wake_up_ms = 0;
 }
-
-ZTEST_SUITE(zwave_lr, NULL, NULL, before, harness_stop, NULL);
 
 /** NWI or Auth HomeID from DSK bytes (5006 Figures 4.11 and 4.12). */
 static uint32_t home_id_of(const uint8_t *p)
@@ -130,7 +126,7 @@ static uint32_t nwi_home_id(void)
 {
 	uint8_t dsk[ZWAVE_DSK_LEN];
 
-	zassert_ok(zwave_app_dsk(dsk));
+	TEST_ASSERT_NO_MSG(zwave_app_dsk(dsk) == 0);
 
 	return home_id_of(&dsk[8]);
 }
@@ -140,7 +136,7 @@ static uint32_t auth_home_id(void)
 {
 	uint8_t dsk[ZWAVE_DSK_LEN];
 
-	zassert_ok(zwave_app_dsk(dsk));
+	TEST_ASSERT_NO_MSG(zwave_app_dsk(dsk) == 0);
 
 	return home_id_of(&dsk[12]);
 }
@@ -203,20 +199,20 @@ static bool answers(void)
 /** Leave the network, ask for SmartStart and wait for the Inclusion Request in Long Range. */
 static void request_inclusion(void)
 {
-	zassert_ok(zwave_app_reset_locally());
+	TEST_ASSERT_NO_MSG(zwave_app_reset_locally() == 0);
 	other.log_len = 0;
-	zassert_ok(zwave_app_smart_start());
+	TEST_ASSERT_NO_MSG(zwave_app_smart_start() == 0);
 	k_sleep(K_MSEC(REQUEST_MS));
 	k_sleep(SETTLE);
-	zassert_not_null(heard(LR_INCLUDE, 0, 0), "no Inclusion Request");
+	TEST_ASSERT(heard(LR_INCLUDE, 0, 0) != NULL, "no Inclusion Request");
 }
 
 /** Give the node its NodeID. */
 static void assign(void)
 {
-	zassert_ok(send_ids(LR_ASSIGN_IDS, auth_home_id(), 0, true, NODE_LR, HOME_ID));
-	zassert_equal(node_id(), NODE_LR);
-	zassert_equal(zwave_nwk_home_id(zwave_app_nwk()), HOME_ID);
+	TEST_ASSERT_NO_MSG(send_ids(LR_ASSIGN_IDS, auth_home_id(), 0, true, NODE_LR, HOME_ID) == 0);
+	TEST_ASSERT_NO_MSG(node_id() == NODE_LR);
+	TEST_ASSERT_NO_MSG(zwave_nwk_home_id(zwave_app_nwk()) == HOME_ID);
 }
 
 /** An inclusion up to S2 bootstrapping (5006 Figure 6.5). */
@@ -224,7 +220,7 @@ static void include(void)
 {
 	request_inclusion();
 	assign();
-	zassert_true(answers());
+	TEST_ASSERT_NO_MSG(answers());
 	CTL_SEND(CC_LR, LR_COMPLETE);
 }
 
@@ -232,15 +228,15 @@ static void include(void)
 static void check_left(void)
 {
 	k_sleep(SETTLE);
-	zassert_equal(node_id(), 0, "still included");
-	zassert_not_null(heard(LR_PRIME, 0, 0), "not back in SmartStart");
-	zassert_false(answers());
+	TEST_ASSERT(node_id() == 0, "still included");
+	TEST_ASSERT(heard(LR_PRIME, 0, 0) != NULL, "not back in SmartStart");
+	TEST_ASSERT_NO_MSG(!answers());
 }
 
 /** No Operation is acknowledged (5008 clause 3.2). */
-ZTEST(zwave_lr, test_nop)
+ZWAVE_TEST(test_lr_nop, before, harness_stop)
 {
-	zassert_true(answers());
+	TEST_ASSERT_NO_MSG(answers());
 }
 
 /** Check what follows the Command in a Node Information Frame. */
@@ -249,30 +245,30 @@ static void check_info(const struct logged *l, uint8_t capabilities)
 	const uint8_t *p = &l->data[2];
 
 	/* Always listening. */
-	zassert_equal(*p++, 0x80);
-	zassert_equal(*p++, capabilities);
+	TEST_ASSERT_NO_MSG(*p++ == 0x80);
+	TEST_ASSERT_NO_MSG(*p++ == capabilities);
 	/* 100 kbit/s (5006 Table 6.5). */
-	zassert_equal(*p++, 0x02);
-	zassert_equal(*p++, GENERIC_SWITCH);
-	zassert_equal(*p++, 0x00);
-	zassert_equal(*p, l->len - (p + 1 - l->data), "Command Class List Length");
-	zassert_not_null(memchr(p + 1, 0x9F, *p), "no Security 2");
+	TEST_ASSERT_NO_MSG(*p++ == 0x02);
+	TEST_ASSERT_NO_MSG(*p++ == GENERIC_SWITCH);
+	TEST_ASSERT_NO_MSG(*p++ == 0x00);
+	TEST_ASSERT(*p == l->len - (p + 1 - l->data), "Command Class List Length");
+	TEST_ASSERT(memchr(p + 1, 0x9F, *p) != NULL, "no Security 2");
 	for (uint8_t i = 1; i <= *p; i++) {
-		zassert_true(p[i] > 0x20);
+		TEST_ASSERT_NO_MSG(p[i] > 0x20);
 	}
 }
 
 /** The answer to Request Node Information Frame, but not to a broadcast (5008 3.3 and 3.4). */
-ZTEST(zwave_lr, test_node_info)
+ZWAVE_TEST(test_lr_node_info, before, harness_stop)
 {
 	static const uint8_t request[] = {CC_LR, LR_REQUEST_NIF};
 	const struct logged *l;
 
 	CTL_SEND(CC_LR, LR_REQUEST_NIF);
 	l = find(&ctl, (const uint8_t[]){CC_LR, LR_NIF}, 2);
-	zassert_not_null(l);
-	zassert_equal(l->dst, CTL);
-	zassert_equal(l->home_id, HOME_ID);
+	TEST_ASSERT_NO_MSG(l != NULL);
+	TEST_ASSERT_NO_MSG(l->dst == CTL);
+	TEST_ASSERT_NO_MSG(l->home_id == HOME_ID);
 	check_info(l, 0x00);
 
 	send_from(&ctl, ZWAVE_NODE_ID_LR_BROADCAST, request, sizeof(request));
@@ -284,16 +280,16 @@ ZTEST(zwave_lr, test_node_info)
 }
 
 /** The first two requests in both networks, and when they come (5008 3.8, 3.9, 3.12 and 3.18). */
-ZTEST(zwave_lr, test_smart_start_requests)
+ZWAVE_TEST(test_lr_smart_start_requests, before, harness_stop)
 {
 	int64_t prime = 0, request = 0;
 	size_t classic = 0;
 
-	zassert_ok(zwave_app_reset_locally());
+	TEST_ASSERT_NO_MSG(zwave_app_reset_locally() == 0);
 	zwave_mac_set_promiscuous(&ctl.mac, true);
 	ctl.log_len = 0;
 	other.log_len = 0;
-	zassert_ok(zwave_app_smart_start());
+	TEST_ASSERT_NO_MSG(zwave_app_smart_start() == 0);
 	k_sleep(K_MSEC(2 * (REQUEST_MS + REQUEST_VARY_MS) + SECOND_MAX_MS));
 
 	for (uint8_t ch = 0; ch < LR_CHANNELS; ch++) {
@@ -301,17 +297,18 @@ ZTEST(zwave_lr, test_smart_start_requests)
 		const struct logged *r1 = heard(LR_INCLUDE, ch, 0);
 		const struct logged *p2 = heard(LR_PRIME, ch, 1);
 
-		zassert_true(p1 != NULL && r1 != NULL && p2 != NULL);
-		zassert_equal(p1->home_id, nwi_home_id());
-		zassert_equal(r1->home_id, nwi_home_id());
-		zassert_equal(p1->src, 0);
-		zassert_equal(p1->dst, ZWAVE_NODE_ID_LR_BROADCAST);
-		zassert_equal(r1->dst, ZWAVE_NODE_ID_LR_BROADCAST);
-		zassert_false(p1->ack_req);
+		TEST_ASSERT_NO_MSG(p1 != NULL && r1 != NULL && p2 != NULL);
+		TEST_ASSERT_NO_MSG(p1->home_id == nwi_home_id());
+		TEST_ASSERT_NO_MSG(r1->home_id == nwi_home_id());
+		TEST_ASSERT_NO_MSG(p1->src == 0);
+		TEST_ASSERT_NO_MSG(p1->dst == ZWAVE_NODE_ID_LR_BROADCAST);
+		TEST_ASSERT_NO_MSG(r1->dst == ZWAVE_NODE_ID_LR_BROADCAST);
+		TEST_ASSERT_NO_MSG(!p1->ack_req);
 		check_info(p1, 0x10);
 		check_info(r1, 0x10);
-		zassert_within(r1->time - p1->time, REQUEST_MS, REQUEST_VARY_MS);
-		zassert_true(p2->time - r1->time <= SECOND_MAX_MS);
+		TEST_ASSERT_NO_MSG(IN_RANGE(r1->time - p1->time, REQUEST_MS - REQUEST_VARY_MS,
+					    REQUEST_MS + REQUEST_VARY_MS));
+		TEST_ASSERT_NO_MSG(p2->time - r1->time <= SECOND_MAX_MS);
 	}
 
 	/* The classic ones come in Explore Frames. */
@@ -321,21 +318,22 @@ ZTEST(zwave_lr, test_smart_start_requests)
 		if (l->rate == ZWAVE_RADIO_RATE_LR1 || l->len < 14 || l->data[12] != 0x01) {
 			continue;
 		}
-		zassert_equal(l->home_id, nwi_home_id());
+		TEST_ASSERT_NO_MSG(l->home_id == nwi_home_id());
 		if (classic == 0) {
-			zassert_equal(l->data[13], 0x27);
+			TEST_ASSERT_NO_MSG(l->data[13] == 0x27);
 			prime = l->time;
 		} else if (classic == 1) {
-			zassert_equal(l->data[13], 0x28);
+			TEST_ASSERT_NO_MSG(l->data[13] == 0x28);
 			request = l->time;
-			zassert_within(request - prime, REQUEST_MS, REQUEST_VARY_MS);
+			TEST_ASSERT_NO_MSG(IN_RANGE(request - prime, REQUEST_MS - REQUEST_VARY_MS,
+						    REQUEST_MS + REQUEST_VARY_MS));
 		} else if (classic == 2) {
-			zassert_equal(l->data[13], 0x27);
-			zassert_true(l->time - request <= SECOND_MAX_MS);
+			TEST_ASSERT_NO_MSG(l->data[13] == 0x27);
+			TEST_ASSERT_NO_MSG(l->time - request <= SECOND_MAX_MS);
 		}
 		classic++;
 	}
-	zassert_true(classic >= 3, "only %zu classic requests", classic);
+	TEST_ASSERT(classic >= 3, "only %zu classic requests", classic);
 }
 
 /** Join with S2 Authenticated, then work as a light (5008 3.5, 3.11 and 3.15). */
@@ -345,14 +343,14 @@ static void join_and_work(void)
 
 	include();
 	s2_bootstrap_keys(KEY_AUTH);
-	zassert_equal(zwave_s2_highest(), ZWAVE_SEC_S2_AUTH);
-	zassert_equal(node_id(), NODE_LR);
+	TEST_ASSERT_NO_MSG(zwave_s2_highest() == ZWAVE_SEC_S2_AUTH);
+	TEST_ASSERT_NO_MSG(node_id() == NODE_LR);
 
 	/* Commands work with the key only. */
 	CTL_SEND(0x25, 0x01, 0xFF);
-	zassert_equal(switch_state, -1);
+	TEST_ASSERT_NO_MSG(switch_state == -1);
 	CS_SEND(ZWAVE_SEC_S2_AUTH, 0x25, 0x01, 0xFF);
-	zassert_equal(switch_state, 1);
+	TEST_ASSERT_NO_MSG(switch_state == 1);
 	CS_SEND(ZWAVE_SEC_S2_AUTH, 0x25, 0x02);
 	CS_EXPECT(ZWAVE_SEC_S2_AUTH, 0x25, 0x03, 0xFF, 0xFF, 0x00);
 
@@ -365,114 +363,114 @@ static void join_and_work(void)
 	CS_SEND(ZWAVE_SEC_S2_AUTH, 0x6C, 0x02, sid, 0xFF, 0x00);
 }
 
-ZTEST(zwave_lr, test_smart_start)
+ZWAVE_TEST(test_lr_smart_start, before, harness_stop)
 {
 	join_and_work();
 }
 
 /** The controller is on the other channel of Long Range. */
-ZTEST(zwave_lr, test_smart_start_channel_b)
+ZWAVE_TEST(test_lr_smart_start_channel_b, before, harness_stop)
 {
 	peer_region(&ctl, ZWAVE_RADIO_REGION_US_LR_B);
 	join_and_work();
 }
 
 /** The same on the European channels. */
-ZTEST(zwave_lr, test_smart_start_eu)
+ZWAVE_TEST(test_lr_smart_start_eu, before, harness_stop)
 {
 	peer_region(&ctl, ZWAVE_RADIO_REGION_EU_LR_A);
 	peer_region(&other, ZWAVE_RADIO_REGION_EU_LR);
-	zassert_ok(zwave_mac_stop(&zwave_app_nwk()->mac));
-	zassert_ok(zwave_mac_set_region(&zwave_app_nwk()->mac, ZWAVE_RADIO_REGION_EU));
-	zassert_ok(zwave_app_start(HOME_ID, NODE_LR));
+	TEST_ASSERT_NO_MSG(zwave_mac_stop(&zwave_app_nwk()->mac) == 0);
+	TEST_ASSERT_NO_MSG(zwave_mac_set_region(&zwave_app_nwk()->mac, ZWAVE_RADIO_REGION_EU) == 0);
+	TEST_ASSERT_NO_MSG(zwave_app_start(HOME_ID, NODE_LR) == 0);
 	join_and_work();
 }
 
 /** A node that sleeps joins, then hears a frame only after a beam (5008 clause 3.18). */
-ZTEST(zwave_lr, test_fl_node)
+ZWAVE_TEST(test_lr_fl_node, before, harness_stop)
 {
 	const struct logged *l;
 
 	fl_info = info;
 	fl_info.fl_interval_ms = ZWAVE_MAC_FL_1000MS;
-	zassert_ok(zwave_mac_stop(&zwave_app_nwk()->mac));
+	TEST_ASSERT_NO_MSG(zwave_mac_stop(&zwave_app_nwk()->mac) == 0);
 	k_sleep(SETTLE);
-	zassert_ok(zwave_app_init(radio_b, &fl_info, &cb));
-	zassert_ok(zwave_mac_set_region(&zwave_app_nwk()->mac, ZWAVE_RADIO_REGION_US));
-	zassert_ok(zwave_app_start(0, 0));
+	TEST_ASSERT_NO_MSG(zwave_app_init(radio_b, &fl_info, &cb) == 0);
+	TEST_ASSERT_NO_MSG(zwave_mac_set_region(&zwave_app_nwk()->mac, ZWAVE_RADIO_REGION_US) == 0);
+	TEST_ASSERT_NO_MSG(zwave_app_start(0, 0) == 0);
 
 	include();
 	s2_bootstrap_keys(KEY_AUTH);
 	k_sleep(K_SECONDS(10));
-	zassert_false(answers(), "does not sleep");
+	TEST_ASSERT(!answers(), "does not sleep");
 
 	wake_up_ms = ZWAVE_MAC_FL_1000MS;
-	zassert_true(answers(), "missed the beam");
+	TEST_ASSERT(answers(), "missed the beam");
 	CTL_SEND(CC_LR, LR_REQUEST_NIF);
 	l = find(&ctl, (const uint8_t[]){CC_LR, LR_NIF}, 2);
-	zassert_not_null(l);
+	TEST_ASSERT_NO_MSG(l != NULL);
 	/* Not listening, Sensor 1000 ms. */
-	zassert_equal(l->data[2], 0x00);
-	zassert_equal(l->data[3], 0x40);
+	TEST_ASSERT_NO_MSG(l->data[2] == 0x00);
+	TEST_ASSERT_NO_MSG(l->data[3] == 0x40);
 }
 
 /** The network, the keys and the channels survive a reboot; the node tells it once (5008 3.7). */
-ZTEST(zwave_lr, test_reboot)
+ZWAVE_TEST(test_lr_reboot, before, harness_stop)
 {
 	uint8_t included[6] = {CC_LR, LR_INCLUDED};
 
 	include();
 	s2_bootstrap_keys(KEY_AUTH);
 	boot_node();
-	zassert_equal(node_id(), NODE_LR);
-	zassert_equal(zwave_s2_highest(), ZWAVE_SEC_S2_AUTH);
+	TEST_ASSERT_NO_MSG(node_id() == NODE_LR);
+	TEST_ASSERT_NO_MSG(zwave_s2_highest() == ZWAVE_SEC_S2_AUTH);
 
 	other.log_len = 0;
-	zassert_ok(zwave_app_smart_start());
+	TEST_ASSERT_NO_MSG(zwave_app_smart_start() == 0);
 	k_sleep(K_SECONDS(20));
 	sys_put_be32(nwi_home_id(), &included[2]);
 	/* One frame, on each of the channels. */
-	zassert_equal(other.log_len, LR_CHANNELS);
+	TEST_ASSERT_NO_MSG(other.log_len == LR_CHANNELS);
 	for (uint8_t ch = 0; ch < LR_CHANNELS; ch++) {
 		const struct logged *l = heard(LR_INCLUDED, ch, 0);
 
-		zassert_not_null(l);
-		zassert_equal(l->home_id, HOME_ID);
-		zassert_equal(l->src, NODE_LR);
-		zassert_equal(l->dst, ZWAVE_NODE_ID_LR_BROADCAST);
-		zassert_equal(l->len, sizeof(included));
-		zassert_mem_equal(l->data, included, sizeof(included));
+		TEST_ASSERT_NO_MSG(l != NULL);
+		TEST_ASSERT_NO_MSG(l->home_id == HOME_ID);
+		TEST_ASSERT_NO_MSG(l->src == NODE_LR);
+		TEST_ASSERT_NO_MSG(l->dst == ZWAVE_NODE_ID_LR_BROADCAST);
+		TEST_ASSERT_NO_MSG(l->len == sizeof(included));
+		TEST_ASSERT_NO_MSG(memcmp(l->data, included, sizeof(included)) == 0);
 	}
 
 	cs.span_sec = ZWAVE_SEC_NONE;
 	CS_SEND(ZWAVE_SEC_S2_AUTH, 0x25, 0x01, 0xFF);
-	zassert_equal(switch_state, 1);
+	TEST_ASSERT_NO_MSG(switch_state == 1);
 }
 
 /** A node that restarts before it has a key is in no network (5006 clause 6.5.4.1.4). */
-ZTEST(zwave_lr, test_reboot_without_key)
+ZWAVE_TEST(test_lr_reboot_without_key, before, harness_stop)
 {
 	include();
-	zassert_equal(node_id(), NODE_LR);
+	TEST_ASSERT_NO_MSG(node_id() == NODE_LR);
 	boot_node();
-	zassert_equal(node_id(), 0);
+	TEST_ASSERT_NO_MSG(node_id() == 0);
 }
 
 /** What an older firmware stored, with a NodeID of one byte, is still a network. */
-ZTEST(zwave_lr, test_stored_before_lr)
+ZWAVE_TEST(test_lr_stored_before_lr, before, harness_stop)
 {
 	uint8_t old[5];
 
 	sys_put_le32(HOME_ID, old);
 	old[4] = DUT;
-	zassert_ok(settings_save_one("zwave/id", old, sizeof(old)));
+	TEST_ASSERT_NO_MSG(settings_save_one("zwave/id", old, sizeof(old)) == 0);
 	boot_node();
-	zassert_equal(zwave_nwk_home_id(zwave_app_nwk()), HOME_ID);
-	zassert_equal(node_id(), DUT);
+	TEST_ASSERT_NO_MSG(zwave_nwk_home_id(zwave_app_nwk()) == HOME_ID);
+	TEST_ASSERT_NO_MSG(node_id() == DUT);
 }
 
 /** Without a key that needs authentication the inclusion failed (5006 clause 6.5.4.1.4). */
-ZTEST(zwave_lr, test_no_key)
+ZWAVE_TEST(test_lr_no_key, before, harness_stop)
 {
 	include();
 	other.log_len = 0;
@@ -481,7 +479,7 @@ ZTEST(zwave_lr, test_no_key)
 }
 
 /** S2 Unauthenticated is not requested, nor accepted (5046 clause 7.2.9.1). */
-ZTEST(zwave_lr, test_key_unauthenticated)
+ZWAVE_TEST(test_lr_key_unauthenticated, before, harness_stop)
 {
 	include();
 	CTL_SEND(0x9F, 0x04);
@@ -493,7 +491,7 @@ ZTEST(zwave_lr, test_key_unauthenticated)
 }
 
 /** S2 bootstrapping that does not start: the node leaves (5006 clause 6.5.4.1.4). */
-ZTEST(zwave_lr, test_no_bootstrapping)
+ZWAVE_TEST(test_lr_no_bootstrapping, before, harness_stop)
 {
 	include();
 	other.log_len = 0;
@@ -502,129 +500,132 @@ ZTEST(zwave_lr, test_no_bootstrapping)
 }
 
 /** At most 10 s between the commands of an inclusion (5008 clause 3.12). */
-ZTEST(zwave_lr, test_step_timeout)
+ZWAVE_TEST(test_lr_step_timeout, before, harness_stop)
 {
 	request_inclusion();
 	assign();
 	k_sleep(K_MSEC(STEP_TIMEOUT_MS - 1000));
 	/* It counts from the last one. */
-	zassert_true(answers());
+	TEST_ASSERT_NO_MSG(answers());
 	k_sleep(K_MSEC(STEP_TIMEOUT_MS - 1000));
-	zassert_equal(node_id(), NODE_LR);
+	TEST_ASSERT_NO_MSG(node_id() == NODE_LR);
 	other.log_len = 0;
 	k_sleep(K_MSEC(1000));
 	check_left();
 }
 
 /** Assign IDs that a node must not take (5008 clauses 3.5 and 3.19). */
-ZTEST(zwave_lr, test_assign_ids_refused)
+ZWAVE_TEST(test_lr_assign_ids_refused, before, harness_stop)
 {
 	static const uint16_t bad[] = {0, DUT, ZWAVE_NODE_ID_LR_MIN - 1, ZWAVE_NODE_ID_LR_MAX + 1};
 	uint32_t auth;
 
 	/* A node in a network takes no other, but acknowledges the command. */
-	zassert_ok(send_ids(LR_ASSIGN_IDS, 0, NODE_LR, true, NODE_LR + 1, FOREIGN_HOME_ID));
-	zassert_equal(node_id(), NODE_LR);
+	TEST_ASSERT_NO_MSG(
+		send_ids(LR_ASSIGN_IDS, 0, NODE_LR, true, NODE_LR + 1, FOREIGN_HOME_ID) == 0);
+	TEST_ASSERT_NO_MSG(node_id() == NODE_LR);
 
 	/* Not before it asked. */
-	zassert_ok(zwave_app_reset_locally());
+	TEST_ASSERT_NO_MSG(zwave_app_reset_locally() == 0);
 	auth = auth_home_id();
-	zassert_ok(zwave_app_smart_start());
+	TEST_ASSERT_NO_MSG(zwave_app_smart_start() == 0);
 	k_sleep(SETTLE);
-	zassert_ok(send_ids(LR_ASSIGN_IDS, auth, 0, true, NODE_LR, HOME_ID));
-	zassert_equal(node_id(), 0);
+	TEST_ASSERT_NO_MSG(send_ids(LR_ASSIGN_IDS, auth, 0, true, NODE_LR, HOME_ID) == 0);
+	TEST_ASSERT_NO_MSG(node_id() == 0);
 
 	k_sleep(K_MSEC(REQUEST_MS));
 	(void)send_ids(LR_ASSIGN_IDS, auth, ZWAVE_NODE_ID_LR_BROADCAST, false, NODE_LR, HOME_ID);
-	zassert_equal(node_id(), 0, "taken from a broadcast");
+	TEST_ASSERT(node_id() == 0, "taken from a broadcast");
 	(void)send_ids(LR_ASSIGN_IDS, HOME_ID, 0, false, NODE_LR, HOME_ID);
-	zassert_equal(node_id(), 0, "taken on another HomeID");
+	TEST_ASSERT(node_id() == 0, "taken on another HomeID");
 	ARRAY_FOR_EACH(bad, i) {
 		(void)send_ids(LR_ASSIGN_IDS, auth, 0, false, bad[i], HOME_ID);
-		zassert_equal(node_id(), 0, "took NodeID %u", bad[i]);
+		TEST_ASSERT(node_id() == 0, "took NodeID %u", bad[i]);
 	}
 	assign();
 }
 
 /** The node asks to leave and is confirmed (5008 clauses 3.6, 3.10 and 3.16). */
-ZTEST(zwave_lr, test_exclude)
+ZWAVE_TEST(test_lr_exclude, before, harness_stop)
 {
 	const struct logged *l;
 
 	/* As at power up. */
-	zassert_ok(zwave_app_smart_start());
+	TEST_ASSERT_NO_MSG(zwave_app_smart_start() == 0);
 	other.log_len = 0;
-	zassert_ok(zwave_app_learn_mode(true));
+	TEST_ASSERT_NO_MSG(zwave_app_learn_mode(true) == 0);
 	k_sleep(SETTLE);
 	l = heard(LR_EXCLUDE, 0, 0);
-	zassert_not_null(l);
-	zassert_not_null(heard(LR_EXCLUDE, 1, 0));
-	zassert_equal(l->home_id, HOME_ID);
-	zassert_equal(l->src, NODE_LR);
-	zassert_equal(l->dst, ZWAVE_NODE_ID_LR_BROADCAST);
+	TEST_ASSERT_NO_MSG(l != NULL);
+	TEST_ASSERT_NO_MSG(heard(LR_EXCLUDE, 1, 0) != NULL);
+	TEST_ASSERT_NO_MSG(l->home_id == HOME_ID);
+	TEST_ASSERT_NO_MSG(l->src == NODE_LR);
+	TEST_ASSERT_NO_MSG(l->dst == ZWAVE_NODE_ID_LR_BROADCAST);
 	check_info(l, 0x00);
 
 	/* Another node's, or another network's, is not for this one. */
-	zassert_ok(send_ids(LR_CONFIRM, 0, NODE_LR, true, NODE_LR + 1, HOME_ID));
-	zassert_ok(send_ids(LR_CONFIRM, 0, NODE_LR, true, NODE_LR, FOREIGN_HOME_ID));
-	zassert_equal(node_id(), NODE_LR);
+	TEST_ASSERT_NO_MSG(send_ids(LR_CONFIRM, 0, NODE_LR, true, NODE_LR + 1, HOME_ID) == 0);
+	TEST_ASSERT_NO_MSG(send_ids(LR_CONFIRM, 0, NODE_LR, true, NODE_LR, FOREIGN_HOME_ID) == 0);
+	TEST_ASSERT_NO_MSG(node_id() == NODE_LR);
 
-	zassert_ok(send_ids(LR_CONFIRM, 0, NODE_LR, true, NODE_LR, HOME_ID), "not acknowledged");
-	zassert_equal(node_id(), 0);
-	zassert_equal(zwave_nwk_home_id(zwave_app_nwk()), nwi_home_id());
-	zassert_false(answers());
+	TEST_ASSERT(send_ids(LR_CONFIRM, 0, NODE_LR, true, NODE_LR, HOME_ID) == 0,
+		    "not acknowledged");
+	TEST_ASSERT_NO_MSG(node_id() == 0);
+	TEST_ASSERT_NO_MSG(zwave_nwk_home_id(zwave_app_nwk()) == nwi_home_id());
+	TEST_ASSERT_NO_MSG(!answers());
 }
 
 /** The controller of another network excludes the node, 2 s after it asked (5008 clause 3.17). */
-ZTEST(zwave_lr, test_exclude_foreign)
+ZWAVE_TEST(test_lr_exclude_foreign, before, harness_stop)
 {
-	zassert_ok(zwave_app_learn_mode(true));
+	TEST_ASSERT_NO_MSG(zwave_app_learn_mode(true) == 0);
 	k_sleep(K_MSEC(1900));
 	(void)send_ids(LR_CONFIRM, FOREIGN_HOME_ID, NODE_LR, false, NODE_LR, HOME_ID);
-	zassert_equal(node_id(), 0);
+	TEST_ASSERT_NO_MSG(node_id() == 0);
 }
 
 /** Only a node that asked can be excluded (5006 clause 6.3.1.9.3). */
-ZTEST(zwave_lr, test_exclude_unasked)
+ZWAVE_TEST(test_lr_exclude_unasked, before, harness_stop)
 {
-	zassert_ok(send_ids(LR_CONFIRM, 0, NODE_LR, true, NODE_LR, HOME_ID));
-	zassert_equal(node_id(), NODE_LR);
+	TEST_ASSERT_NO_MSG(send_ids(LR_CONFIRM, 0, NODE_LR, true, NODE_LR, HOME_ID) == 0);
+	TEST_ASSERT_NO_MSG(node_id() == NODE_LR);
 	(void)send_ids(LR_CONFIRM, FOREIGN_HOME_ID, NODE_LR, false, NODE_LR, HOME_ID);
-	zassert_equal(node_id(), NODE_LR);
+	TEST_ASSERT_NO_MSG(node_id() == NODE_LR);
 }
 
 /** A node resets itself: the Lifeline hears it, over Long Range too (5046 clause 3.2.18). */
-ZTEST(zwave_lr, test_reset_locally)
+ZWAVE_TEST(test_lr_reset_locally, before, harness_stop)
 {
 	CTL_SEND(0x85, 0x01, 0x01, CTL);
 	ctl.log_len = 0;
-	zassert_ok(zwave_app_reset_locally());
+	TEST_ASSERT_NO_MSG(zwave_app_reset_locally() == 0);
 	k_sleep(SETTLE);
 	EXPECT(&ctl, 0x5A, 0x01);
-	zassert_equal(node_id(), 0);
-	zassert_false(answers());
+	TEST_ASSERT_NO_MSG(node_id() == 0);
+	TEST_ASSERT_NO_MSG(!answers());
 }
 
 /** Long Range is direct range only: no routes, no Explore Frame (5008 clause 3.13). */
-ZTEST(zwave_lr, test_direct_only)
+ZWAVE_TEST(test_lr_direct_only, before, harness_stop)
 {
 	static const uint8_t report[] = {0x25, 0x03, 0xFF};
 
-	zassert_ok(zwave_mac_stop(&ctl.mac));
+	TEST_ASSERT_NO_MSG(zwave_mac_stop(&ctl.mac) == 0);
 	other.log_len = 0;
-	zassert_equal(zwave_nwk_send(zwave_app_nwk(), CTL, report, sizeof(report)), -ETIMEDOUT);
+	TEST_ASSERT_NO_MSG(zwave_nwk_send(zwave_app_nwk(), CTL, report, sizeof(report)) ==
+			   -ETIMEDOUT);
 	k_sleep(SETTLE);
-	zassert_equal(other.log_len, TRANSMISSIONS);
+	TEST_ASSERT_NO_MSG(other.log_len == TRANSMISSIONS);
 	for (size_t i = 0; i < other.log_len; i++) {
-		zassert_equal(other.log[i].len, sizeof(report));
-		zassert_mem_equal(other.log[i].data, report, sizeof(report));
-		zassert_true(other.log[i].ack_req);
+		TEST_ASSERT_NO_MSG(other.log[i].len == sizeof(report));
+		TEST_ASSERT_NO_MSG(memcmp(other.log[i].data, report, sizeof(report)) == 0);
+		TEST_ASSERT_NO_MSG(other.log[i].ack_req);
 	}
-	zassert_ok(zwave_mac_start(&ctl.mac));
+	TEST_ASSERT_NO_MSG(zwave_mac_start(&ctl.mac) == 0);
 }
 
 /** A node included as a classic one is that only (5008 clause 3.18). */
-ZTEST(zwave_lr, test_classic_only)
+ZWAVE_TEST(test_lr_classic_only, before, harness_stop)
 {
 	uint8_t ids[7] = {0x01, 0x03, DUT};
 	const struct zwave_mac_tx tx = {
@@ -641,37 +642,68 @@ ZTEST(zwave_lr, test_classic_only)
 	/* The classic Inclusion Request. */
 	k_sleep(K_SECONDS(2));
 	sys_put_be32(HOME_ID, &ids[3]);
-	zassert_ok(zwave_mac_send(&ctl.mac, &tx));
+	TEST_ASSERT_NO_MSG(zwave_mac_send(&ctl.mac, &tx) == 0);
 	k_sleep(SETTLE);
-	zassert_equal(node_id(), DUT);
+	TEST_ASSERT_NO_MSG(node_id() == DUT);
 
 	/* It neither hears Long Range nor sends there. */
 	other.log_len = 0;
-	zassert_not_equal(ctl_send_on(HOME_ID, DUT, true, (const uint8_t[]){0x00}, 1), 0);
+	TEST_ASSERT_NO_MSG(ctl_send_on(HOME_ID, DUT, true, (const uint8_t[]){0x00}, 1) != 0);
 	on_lr = false;
 	dut = DUT;
 	CTL_SEND(0x01, 0x02);
-	zassert_not_null(find(&ctl, (const uint8_t[]){0x01, 0x01}, 2));
+	TEST_ASSERT_NO_MSG(find(&ctl, (const uint8_t[]){0x01, 0x01}, 2) != NULL);
 	ARRAY_FOR_EACH(other.log, i) {
-		zassert_false(i < other.log_len && other.log[i].src == DUT);
+		TEST_ASSERT_NO_MSG(!(i < other.log_len && other.log[i].src == DUT));
 	}
 }
 
 /** Network commands may come encrypted; the answer then is too (5046 clause 4.2.7.5). */
-ZTEST(zwave_lr, test_node_info_secure)
+ZWAVE_TEST(test_lr_node_info_secure, before, harness_stop)
 {
 	uint8_t pt[ZWAVE_RADIO_MAX_FRAME_SIZE];
 
 	include();
 	s2_bootstrap_keys(KEY_AUTH);
 	CS_SEND(ZWAVE_SEC_S2_AUTH, CC_LR, LR_REQUEST_NIF);
-	zassert_true(cs_decrypt(ZWAVE_SEC_S2_AUTH, pt) > 8);
-	zassert_equal(pt[0], CC_LR);
-	zassert_equal(pt[1], LR_NIF);
+	TEST_ASSERT_NO_MSG(cs_decrypt(ZWAVE_SEC_S2_AUTH, pt) > 8);
+	TEST_ASSERT_NO_MSG(pt[0] == CC_LR);
+	TEST_ASSERT_NO_MSG(pt[1] == LR_NIF);
 	/* The others may not. */
-	zassert_ok(zwave_app_learn_mode(true));
+	TEST_ASSERT_NO_MSG(zwave_app_learn_mode(true) == 0);
 	k_sleep(SETTLE);
 	CS_SEND(ZWAVE_SEC_S2_AUTH, CC_LR, LR_CONFIRM, NODE_LR >> 8, NODE_LR & 0xFF, 0xC0, 0xFF,
 		0xEE, 0x01);
-	zassert_equal(node_id(), NODE_LR);
+	TEST_ASSERT_NO_MSG(node_id() == NODE_LR);
+}
+
+static const struct bst_test_instance lr_tests[] = {
+	{.test_id = "lr_nop", .test_main_f = test_lr_nop},
+	{.test_id = "lr_node_info", .test_main_f = test_lr_node_info},
+	{.test_id = "lr_smart_start_requests", .test_main_f = test_lr_smart_start_requests},
+	{.test_id = "lr_smart_start", .test_main_f = test_lr_smart_start},
+	{.test_id = "lr_smart_start_channel_b", .test_main_f = test_lr_smart_start_channel_b},
+	{.test_id = "lr_smart_start_eu", .test_main_f = test_lr_smart_start_eu},
+	{.test_id = "lr_fl_node", .test_main_f = test_lr_fl_node},
+	{.test_id = "lr_reboot", .test_main_f = test_lr_reboot},
+	{.test_id = "lr_reboot_without_key", .test_main_f = test_lr_reboot_without_key},
+	{.test_id = "lr_stored_before_lr", .test_main_f = test_lr_stored_before_lr},
+	{.test_id = "lr_no_key", .test_main_f = test_lr_no_key},
+	{.test_id = "lr_key_unauthenticated", .test_main_f = test_lr_key_unauthenticated},
+	{.test_id = "lr_no_bootstrapping", .test_main_f = test_lr_no_bootstrapping},
+	{.test_id = "lr_step_timeout", .test_main_f = test_lr_step_timeout},
+	{.test_id = "lr_assign_ids_refused", .test_main_f = test_lr_assign_ids_refused},
+	{.test_id = "lr_exclude", .test_main_f = test_lr_exclude},
+	{.test_id = "lr_exclude_foreign", .test_main_f = test_lr_exclude_foreign},
+	{.test_id = "lr_exclude_unasked", .test_main_f = test_lr_exclude_unasked},
+	{.test_id = "lr_reset_locally", .test_main_f = test_lr_reset_locally},
+	{.test_id = "lr_direct_only", .test_main_f = test_lr_direct_only},
+	{.test_id = "lr_classic_only", .test_main_f = test_lr_classic_only},
+	{.test_id = "lr_node_info_secure", .test_main_f = test_lr_node_info_secure},
+	BSTEST_END_MARKER,
+};
+
+struct bst_test_list *lr_tests_install(struct bst_test_list *tests)
+{
+	return bst_add_tests(tests, lr_tests);
 }

@@ -14,7 +14,7 @@
 #include <zephyr/kernel.h>
 #include <zephyr/settings/settings.h>
 #include <zephyr/storage/flash_map.h>
-#include <zephyr/ztest.h>
+#include "zwave_test.h"
 #include <zephyr/sys/byteorder.h>
 #include <zephyr/sys/crc.h>
 #include <zephyr/zwave/app.h>
@@ -75,22 +75,15 @@ static void on_identify(bool on)
 
 static const struct zwave_app_cb cb = {.switch_set = on_switch, .identify = on_identify};
 
-static void before(void *fixture)
+static void before(void)
 {
-	ARG_UNUSED(fixture);
-
 	harness_start(&info, &cb);
 	switch_cb_state = -1;
 	identify_ons = 0;
 }
 
-ZTEST_SUITE(zwave_app, NULL, NULL, before, harness_stop, NULL);
-/* Apart, for scripts that run at the same time. */
-ZTEST_SUITE(zwave_s2, NULL, NULL, before, harness_stop, NULL);
-ZTEST_SUITE(zwave_s2_timers, NULL, NULL, before, harness_stop, NULL);
-
 /** The NIF lists Z-Wave Plus Info first, Basic not (5046 clauses 3.2.53.1.1, 2.2.14.1.1). */
-ZTEST(zwave_app, test_nif)
+ZWAVE_TEST(test_nif, before, harness_stop)
 {
 	static const uint8_t must[] = {0x55, 0x9F, 0x6C, 0x85, 0x8E, 0x59, 0x72,
 				       0x73, 0x86, 0x87, 0x25, 0x5A, 0x7A, 0x80};
@@ -98,26 +91,27 @@ ZTEST(zwave_app, test_nif)
 
 	CTL_SEND(0x01, 0x02); /* Request Node Information Frame */
 	l = find(&ctl, (const uint8_t[]){0x01, 0x01}, 2);
-	zassert_not_null(l);
-	zassert_equal(l->data[5], GENERIC_SWITCH);
-	zassert_equal(l->data[6], 0x00);
-	zassert_equal(l->data[7], 0x5E, "Z-Wave Plus Info not first");
+	TEST_ASSERT_NO_MSG(l != NULL);
+	TEST_ASSERT_NO_MSG(l->data[5] == GENERIC_SWITCH);
+	TEST_ASSERT_NO_MSG(l->data[6] == 0x00);
+	TEST_ASSERT(l->data[7] == 0x5E, "Z-Wave Plus Info not first");
 	/* The order legacy controllers need (5046 Table 2.4). */
-	zassert_equal(l->data[8], 0x25, "Binary Switch not second");
-	zassert_equal(l->data[9], 0x85, "Association not third");
-	zassert_is_null(memchr(&l->data[7], 0x20, l->len - 7), "Basic advertised");
+	TEST_ASSERT(l->data[8] == 0x25, "Binary Switch not second");
+	TEST_ASSERT(l->data[9] == 0x85, "Association not third");
+	TEST_ASSERT(memchr(&l->data[7], 0x20, l->len - 7) == NULL, "Basic advertised");
 	for (size_t i = 0; i < sizeof(must); i++) {
-		zassert_not_null(memchr(&l->data[7], must[i], l->len - 7), "%02x missing", must[i]);
+		TEST_ASSERT(memchr(&l->data[7], must[i], l->len - 7) != NULL, "%02x missing",
+			    must[i]);
 	}
 }
 
-ZTEST(zwave_app, test_zwave_plus_info)
+ZWAVE_TEST(test_zwave_plus_info, before, harness_stop)
 {
 	CTL_SEND(0x5E, 0x01);
 	EXPECT(&ctl, 0x5E, 0x02, 0x02, 0x05, 0x00, 0x07, 0x01, 0x07, 0x00);
 }
 
-ZTEST(zwave_app, test_version)
+ZWAVE_TEST(test_version, before, harness_stop)
 {
 	CTL_SEND(0x86, 0x11);
 	EXPECT(&ctl, 0x86, 0x12, 0x06, 0x00, 0x01, 1, 2, 3, 0);
@@ -141,7 +135,7 @@ ZTEST(zwave_app, test_version)
 	EXPECT(&ctl, 0x86, 0x16, 0x03);
 }
 
-ZTEST(zwave_app, test_manufacturer_specific)
+ZWAVE_TEST(test_manufacturer_specific, before, harness_stop)
 {
 	const struct logged *l;
 
@@ -149,32 +143,32 @@ ZTEST(zwave_app, test_manufacturer_specific)
 	EXPECT(&ctl, 0x72, 0x05, 0x12, 0x34, 0x00, 0x01, 0x00, 0x02);
 	CTL_SEND(0x72, 0x06, 0x00);
 	l = find(&ctl, (const uint8_t[]){0x72, 0x07, 0x01}, 3);
-	zassert_not_null(l);
-	zassert_equal(l->data[3] >> 5, 1, "not binary");
-	zassert_true((l->data[3] & 0x1F) > 0);
-	zassert_equal(l->len, 4 + (l->data[3] & 0x1F));
+	TEST_ASSERT_NO_MSG(l != NULL);
+	TEST_ASSERT(l->data[3] >> 5 == 1, "not binary");
+	TEST_ASSERT_NO_MSG((l->data[3] & 0x1F) > 0);
+	TEST_ASSERT_NO_MSG(l->len == 4 + (l->data[3] & 0x1F));
 }
 
-ZTEST(zwave_app, test_binary_switch_and_basic)
+ZWAVE_TEST(test_binary_switch_and_basic, before, harness_stop)
 {
 	CTL_SEND(0x25, 0x01, 0xFF);
-	zassert_equal(switch_cb_state, 1);
+	TEST_ASSERT_NO_MSG(switch_cb_state == 1);
 	CTL_SEND(0x25, 0x02);
 	EXPECT(&ctl, 0x25, 0x03, 0xFF, 0xFF, 0x00);
 	CTL_SEND(0x20, 0x01, 0x00); /* Basic Set maps to Binary Switch Set */
-	zassert_equal(switch_cb_state, 0);
+	TEST_ASSERT_NO_MSG(switch_cb_state == 0);
 	CTL_SEND(0x20, 0x02);
 	EXPECT(&ctl, 0x20, 0x03, 0x00, 0x00, 0x00);
 	CTL_SEND(0x25, 0x01, 0x32, 0x05); /* 1..99 is on; the Duration is accepted */
-	zassert_equal(switch_cb_state, 1);
+	TEST_ASSERT_NO_MSG(switch_cb_state == 1);
 	switch_cb_state = -1;
 	CTL_SEND(0x25, 0x01, 0x80); /* reserved: ignored */
-	zassert_equal(switch_cb_state, -1);
-	zassert_true(zwave_app_switch_get());
+	TEST_ASSERT_NO_MSG(switch_cb_state == -1);
+	TEST_ASSERT_NO_MSG(zwave_app_switch_get());
 }
 
 /** Lifeline reports after 5046 clause 7.2.6.3.2. */
-ZTEST(zwave_app, test_lifeline_reports)
+ZWAVE_TEST(test_lifeline_reports, before, harness_stop)
 {
 	CTL_SEND(0x85, 0x01, 0x01, CTL); /* Association Set: Lifeline to the controller */
 	CTL_SEND(0x85, 0x02, 0x01);
@@ -192,14 +186,14 @@ ZTEST(zwave_app, test_lifeline_reports)
 	/* Broadcast: no report. */
 	ctl.log_len = 0;
 	send_from(&other, ZWAVE_NODE_ID_BROADCAST, (const uint8_t[]){0x25, 0x01, 0xFF}, 3);
-	zassert_equal(switch_cb_state, 1);
+	TEST_ASSERT_NO_MSG(switch_cb_state == 1);
 	EXPECT_NONE(&ctl, 0x25, 0x03);
 
 	/* A Supervision multicast: reported once its singlecast follow-up came, and only once. */
 	ctl.log_len = 0;
 	send_from(&other, ZWAVE_NODE_ID_BROADCAST,
 		  (const uint8_t[]){0x6C, 0x01, 0x05, 0x03, 0x25, 0x01, 0x00}, 7);
-	zassert_equal(switch_cb_state, 0);
+	TEST_ASSERT_NO_MSG(switch_cb_state == 0);
 	EXPECT_NONE(&ctl, 0x25, 0x03);
 	send_from(&other, DUT, (const uint8_t[]){0x6C, 0x01, 0x05, 0x03, 0x25, 0x01, 0x00}, 7);
 	EXPECT(&other, 0x6C, 0x02, 0x05, 0xFF, 0x00);
@@ -223,7 +217,7 @@ ZTEST(zwave_app, test_lifeline_reports)
 }
 
 /** Battery after 5046 clauses 3.2.12 and 3.2.13. */
-ZTEST(zwave_app, test_battery)
+ZWAVE_TEST(test_battery, before, harness_stop)
 {
 	zwave_app_battery_update(42);
 	CTL_SEND(0x80, 0x02);
@@ -265,7 +259,7 @@ ZTEST(zwave_app, test_battery)
 }
 
 /** 5046 clause 8.4.8: a Listening Sleeping End Node sleeps, wakes by a beam and answers. */
-ZTEST(zwave_app, test_listening_sleeping)
+ZWAVE_TEST(test_listening_sleeping, before, harness_stop)
 {
 	const uint8_t set[] = {0x25, 0x01, 0xFF};
 	const struct zwave_mac_tx tx = {
@@ -281,23 +275,24 @@ ZTEST(zwave_app, test_listening_sleeping)
 
 	fl.role_type = ZWAVE_PLUS_ROLE_END_NODE_LISTENING_SLEEPING;
 	fl.fl_interval_ms = ZWAVE_MAC_FL_1000MS;
-	zassert_ok(zwave_mac_stop(&zwave_app_nwk()->mac));
-	zassert_ok(zwave_app_init(radio_b, &fl, &cb));
-	zassert_ok(zwave_app_start(HOME_ID, DUT));
+	TEST_ASSERT_NO_MSG(zwave_mac_stop(&zwave_app_nwk()->mac) == 0);
+	TEST_ASSERT_NO_MSG(zwave_app_init(radio_b, &fl, &cb) == 0);
+	TEST_ASSERT_NO_MSG(zwave_app_start(HOME_ID, DUT) == 0);
 	k_msleep(FL_AWAKE_MS);
-	zassert_not_ok(zwave_mac_send(&ctl.mac, &tx), "awake");
+	TEST_ASSERT(zwave_mac_send(&ctl.mac, &tx) != 0, "awake");
 
-	zassert_ok(zwave_radio_tx_beam(
-		radio_c, 0,
-		&(struct zwave_radio_beam){.node_id = DUT, .home_id_hash = HOME_ID_HASH},
-		BEAM_LONG_MS));
-	zassert_ok(zwave_mac_send(&ctl.mac, &tx));
+	TEST_ASSERT_NO_MSG(
+		zwave_radio_tx_beam(
+			radio_c, 0,
+			&(struct zwave_radio_beam){.node_id = DUT, .home_id_hash = HOME_ID_HASH},
+			BEAM_LONG_MS) == 0);
+	TEST_ASSERT_NO_MSG(zwave_mac_send(&ctl.mac, &tx) == 0);
 	k_sleep(SETTLE);
-	zassert_equal(switch_cb_state, 1);
+	TEST_ASSERT_NO_MSG(switch_cb_state == 1);
 	CTL_SEND(0x5E, 0x01);
 	EXPECT(&ctl, 0x5E, 0x02, 0x02, 0x07, 0x00, 0x07, 0x01, 0x07, 0x00);
 	CTL_SEND(0x01, 0x02);
-	zassert_not_null(find(&ctl, (const uint8_t[]){0x01, 0x01, 0x1B, 0xDC}, 4), "not FL");
+	TEST_ASSERT(find(&ctl, (const uint8_t[]){0x01, 0x01, 0x1B, 0xDC}, 4) != NULL, "not FL");
 
 	/* A local change wakes it. */
 	CTL_SEND(0x85, 0x01, 0x01, CTL);
@@ -306,10 +301,10 @@ ZTEST(zwave_app, test_listening_sleeping)
 	zwave_app_switch_update(false);
 	k_sleep(SETTLE);
 	EXPECT(&ctl, 0x25, 0x03, 0x00, 0x00, 0x00);
-	zassert_ok(zwave_mac_stop(&zwave_app_nwk()->mac));
+	TEST_ASSERT_NO_MSG(zwave_mac_stop(&zwave_app_nwk()->mac) == 0);
 }
 
-ZTEST(zwave_app, test_multi_channel_association)
+ZWAVE_TEST(test_multi_channel_association, before, harness_stop)
 {
 	/* NodeID destination 1, End Point destination 3.1. */
 	CTL_SEND(0x8E, 0x01, 0x01, CTL, 0x00, OTHER, 0x01);
@@ -344,7 +339,7 @@ ZTEST(zwave_app, test_multi_channel_association)
 }
 
 /** SUCCESS only if every destination was added (5046 clause 4.2.8.5.1). */
-ZTEST(zwave_app, test_association_set_status)
+ZWAVE_TEST(test_association_set_status, before, harness_stop)
 {
 	/* Supervision Get of an Association Set for the Lifeline, one destination too many. */
 	uint8_t set[7 + CONFIG_ZWAVE_APP_LIFELINE_NODES + 1] = {0x6C, 0x01, 0x01, sizeof(set) - 4,
@@ -368,7 +363,7 @@ ZTEST(zwave_app, test_association_set_status)
 	EXPECT(&ctl, 0x6C, 0x02, 0x12, 0x02, 0x00);
 }
 
-ZTEST(zwave_app, test_association_group_info)
+ZWAVE_TEST(test_association_group_info, before, harness_stop)
 {
 	const struct logged *l;
 
@@ -380,8 +375,8 @@ ZTEST(zwave_app, test_association_group_info)
 	EXPECT(&ctl, 0x59, 0x04, 0x01, 0x01, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00);
 	CTL_SEND(0x59, 0x05, 0x00, 0x01);
 	l = find(&ctl, (const uint8_t[]){0x59, 0x06, 0x01, 8}, 4);
-	zassert_not_null(l);
-	zassert_equal(l->len, 12);
+	TEST_ASSERT_NO_MSG(l != NULL);
+	TEST_ASSERT_NO_MSG(l->len == 12);
 	/*
 	 * Binary Switch Report, Device Reset Locally Notification, Indicator Report and Battery
 	 * Report (5032).
@@ -389,21 +384,21 @@ ZTEST(zwave_app, test_association_group_info)
 	for (int i = 4; i < 12; i += 2) {
 		uint16_t c = l->data[i] << 8 | l->data[i + 1];
 
-		zassert_true(c == 0x2503 || c == 0x5A01 || c == 0x8703 || c == 0x8003, "%04x", c);
+		TEST_ASSERT(c == 0x2503 || c == 0x5A01 || c == 0x8703 || c == 0x8003, "%04x", c);
 	}
 }
 
-ZTEST(zwave_app, test_supervision)
+ZWAVE_TEST(test_supervision, before, harness_stop)
 {
 	CTL_SEND(0x6C, 0x01, 0x05, 0x03, 0x25, 0x01, 0xFF);
 	EXPECT(&ctl, 0x6C, 0x02, 0x05, 0xFF, 0x00);
-	zassert_equal(switch_cb_state, 1);
+	TEST_ASSERT_NO_MSG(switch_cb_state == 1);
 
 	/* Same Session ID again: ignored. */
 	switch_cb_state = -1;
 	CTL_SEND(0x6C, 0x01, 0x05, 0x03, 0x25, 0x01, 0x00);
 	EXPECT_NONE(&ctl, 0x6C, 0x02);
-	zassert_equal(switch_cb_state, -1);
+	TEST_ASSERT_NO_MSG(switch_cb_state == -1);
 
 	/* Unsupported command. */
 	CTL_SEND(0x6C, 0x01, 0x06, 0x02, 0x31, 0x01);
@@ -414,54 +409,54 @@ ZTEST(zwave_app, test_supervision)
 }
 
 /** An encapsulation that may not be inside Supervision is refused (5046 clause 4.1.3.5). */
-ZTEST(zwave_app, test_supervision_nested)
+ZWAVE_TEST(test_supervision_nested, before, harness_stop)
 {
 	CTL_SEND(0x6C, 0x01, 0x05, 0x07, 0x6C, 0x01, 0x06, 0x03, 0x25, 0x01, 0xFF);
 	EXPECT(&ctl, 0x6C, 0x02, 0x05, 0x00, 0x00);
 	EXPECT_NONE(&ctl, 0x6C, 0x02, 0x06);
-	zassert_equal(switch_cb_state, -1);
+	TEST_ASSERT_NO_MSG(switch_cb_state == -1);
 }
 
 /** What is not applied is not confirmed with SUCCESS (5046 clauses 3.2.26.3 and 4.2.8.5.1). */
-ZTEST(zwave_app, test_indicator_status)
+ZWAVE_TEST(test_indicator_status, before, harness_stop)
 {
 	/* An unsupported indicator besides Identify: only Identify is set. */
 	CTL_SEND(0x6C, 0x01, 0x01, 0x0D, 0x87, 0x01, 0x00, 0x03, 0x30, 0x02, 0xFF, 0x50, 0x03, 0x0A,
 		 0x50, 0x04, 0x09);
 	EXPECT(&ctl, 0x6C, 0x02, 0x01, 0x02, 0x00);
-	zassert_true(identify_on);
+	TEST_ASSERT_NO_MSG(identify_on);
 	/* Nothing that is supported. */
 	CTL_SEND(0x6C, 0x01, 0x02, 0x07, 0x87, 0x01, 0x00, 0x01, 0x30, 0x02, 0xFF);
 	EXPECT(&ctl, 0x6C, 0x02, 0x02, 0x02, 0x00);
 	CTL_SEND(0x87, 0x01, 0x00);
-	zassert_false(identify_on);
+	TEST_ASSERT_NO_MSG(!identify_on);
 	/* Reserved Indicator 0 value. */
 	CTL_SEND(0x6C, 0x01, 0x03, 0x03, 0x87, 0x01, 0x80);
 	EXPECT(&ctl, 0x6C, 0x02, 0x03, 0x02, 0x00);
-	zassert_false(identify_on);
+	TEST_ASSERT_NO_MSG(!identify_on);
 }
 
 /** The Lifeline hears that Identify ended by itself (5046 clause 7.2.6.3.2). */
-ZTEST(zwave_app, test_indicator_end)
+ZWAVE_TEST(test_indicator_end, before, harness_stop)
 {
 	CTL_SEND(0x85, 0x01, 0x01, CTL);
 	/* One period of 0.1 s: on for half of it. */
 	CTL_SEND(0x87, 0x01, 0x00, 0x02, 0x50, 0x03, 0x01, 0x50, 0x04, 0x01);
 	k_sleep(SETTLE);
-	zassert_within(identify_ms, 50, 5, "on for %lld ms", identify_ms);
+	TEST_ASSERT(IN_RANGE(identify_ms, 50 - 5, 50 + 5), "on for %lld ms", identify_ms);
 	EXPECT(&ctl, 0x87, 0x03, 0x00, 0x03, 0x50, 0x03, 0x00, 0x50, 0x04, 0x00, 0x50, 0x05, 0x00);
 }
 
 /** A factory reset turns the indicator off. */
-ZTEST(zwave_app, test_indicator_reset)
+ZWAVE_TEST(test_indicator_reset, before, harness_stop)
 {
 	CTL_SEND(0x87, 0x01, 0xFF);
-	zassert_true(identify_on);
-	zassert_ok(zwave_app_reset_locally());
-	zassert_false(identify_on);
+	TEST_ASSERT_NO_MSG(identify_on);
+	TEST_ASSERT_NO_MSG(zwave_app_reset_locally() == 0);
+	TEST_ASSERT_NO_MSG(!identify_on);
 }
 
-ZTEST(zwave_app, test_indicator_identify)
+ZWAVE_TEST(test_indicator_identify, before, harness_stop)
 {
 	CTL_SEND(0x87, 0x04, 0x00);
 	EXPECT(&ctl, 0x87, 0x05, 0x50, 0x00, 0x01, 0x38);
@@ -471,16 +466,16 @@ ZTEST(zwave_app, test_indicator_identify)
 	/* Three 0.2 s On/Off periods. */
 	CTL_SEND(0x87, 0x01, 0x00, 0x03, 0x50, 0x03, 0x02, 0x50, 0x04, 0x03, 0x50, 0x05, 0x00);
 	CTL_SEND(0x87, 0x02, 0x50);
-	zassert_not_null(find(&ctl, (const uint8_t[]){0x87, 0x03}, 2));
+	TEST_ASSERT_NO_MSG(find(&ctl, (const uint8_t[]){0x87, 0x03}, 2) != NULL);
 	k_sleep(K_MSEC(800));
-	zassert_equal(identify_ons, 3);
+	TEST_ASSERT_NO_MSG(identify_ons == 3);
 	CTL_SEND(0x87, 0x02, 0x50);
 	EXPECT(&ctl, 0x87, 0x03, 0x00, 0x03, 0x50, 0x03, 0x00, 0x50, 0x04, 0x00, 0x50, 0x05, 0x00);
 	CTL_SEND(0x87, 0x02, 0x30);
 	EXPECT(&ctl, 0x87, 0x03, 0x00, 0x01, 0x30, 0x00, 0x00);
 }
 
-ZTEST(zwave_app, test_powerlevel)
+ZWAVE_TEST(test_powerlevel, before, harness_stop)
 {
 	int nops = 0;
 
@@ -497,7 +492,7 @@ ZTEST(zwave_app, test_powerlevel)
 	for (size_t i = 0; i < ctl.log_len; i++) {
 		nops += ctl.log[i].len == 1 && ctl.log[i].data[0] == 0x00;
 	}
-	zassert_equal(nops, 3);
+	TEST_ASSERT_NO_MSG(nops == 3);
 	EXPECT(&ctl, 0x73, 0x06, CTL, 0x01, 0x00, 0x03);
 	CTL_SEND(0x73, 0x05);
 	EXPECT(&ctl, 0x73, 0x06, CTL, 0x01, 0x00, 0x03);
@@ -507,7 +502,7 @@ ZTEST(zwave_app, test_powerlevel)
 #define TEST_GETS 10
 
 /** A long power level test keeps nothing else waiting, here or on air, and a reset ends it. */
-ZTEST(zwave_app, test_powerlevel_long)
+ZWAVE_TEST(test_powerlevel_long, before, harness_stop)
 {
 	int64_t start;
 
@@ -524,27 +519,28 @@ ZTEST(zwave_app, test_powerlevel_long)
 	/* Others reach it all the time. */
 	for (int i = 0; i < TEST_GETS; i++) {
 		CTL_SEND(0x73, 0x05);
-		zassert_not_null(find(&ctl, (const uint8_t[]){0x73, 0x06, OTHER, 0x02}, 4));
+		TEST_ASSERT_NO_MSG(find(&ctl, (const uint8_t[]){0x73, 0x06, OTHER, 0x02}, 4) !=
+				   NULL);
 	}
 
 	start = k_uptime_get();
-	zassert_ok(zwave_app_reset_locally());
-	zassert_true(k_uptime_get() - start < MSEC_PER_SEC, "reset took %lld ms",
-		     k_uptime_get() - start);
+	TEST_ASSERT_NO_MSG(zwave_app_reset_locally() == 0);
+	TEST_ASSERT(k_uptime_get() - start < MSEC_PER_SEC, "reset took %lld ms",
+		    k_uptime_get() - start);
 	other.log_len = 0;
 	k_sleep(SETTLE);
 	EXPECT(&ctl, 0x5A, 0x01);
-	zassert_equal(other.log_len, 0, "still testing");
+	TEST_ASSERT(other.log_len == 0, "still testing");
 }
 
-ZTEST(zwave_app, test_device_reset_locally)
+ZWAVE_TEST(test_device_reset_locally, before, harness_stop)
 {
 	CTL_SEND(0x85, 0x01, 0x01, CTL);
 	ctl.log_len = 0;
-	zassert_ok(zwave_app_reset_locally());
+	TEST_ASSERT_NO_MSG(zwave_app_reset_locally() == 0);
 	k_sleep(SETTLE);
 	EXPECT(&ctl, 0x5A, 0x01);
-	zassert_equal(zwave_nwk_node_id(zwave_app_nwk()), 0);
+	TEST_ASSERT_NO_MSG(zwave_nwk_node_id(zwave_app_nwk()) == 0);
 }
 
 /** Transport Service FCS initial value (G.9959 Table 10-1). */
@@ -626,7 +622,7 @@ static int try_segment_to(struct peer *p, uint8_t dst, uint8_t sid, uint16_t off
 static void send_segment_to(struct peer *p, uint8_t dst, uint8_t sid, uint16_t off, bool bad_fcs,
 			    bool ext)
 {
-	zassert_ok(try_segment_to(p, dst, sid, off, bad_fcs, ext));
+	TEST_ASSERT_NO_MSG(try_segment_to(p, dst, sid, off, bad_fcs, ext) == 0);
 }
 
 /** The same to the node under test, without extension. */
@@ -655,35 +651,35 @@ static int count(const struct peer *p, const uint8_t *data, uint8_t len)
 }
 
 /** The FCS test vector of G.9959 Figure 10-4. */
-ZTEST(zwave_app, test_transport_service_fcs)
+ZWAVE_TEST(test_transport_service_fcs, before, harness_stop)
 {
 	static const uint8_t frame[] = {0xC2, 0xA2, 0x15, 0x0D, 0x03, 0x03, 0x02, 0x0B, 0x01};
 
-	zassert_equal(crc16_itu_t(TS_FCS_INIT, frame, sizeof(frame)), 0x2C66);
+	TEST_ASSERT_NO_MSG(crc16_itu_t(TS_FCS_INIT, frame, sizeof(frame)) == 0x2C66);
 }
 
 /** All segments arrive (5046 clause 4.2.11.2.1); a repeat of the last is completed again. */
-ZTEST(zwave_app, test_transport_service_receive)
+ZWAVE_TEST(test_transport_service_receive, before, harness_stop)
 {
 	datagram_init();
 	ctl.log_len = 0;
 	send_segment(3, 0, false);
 	send_segment(3, 39, false);
-	zassert_equal(count(&ctl, (const uint8_t[]){0x55}, 1), 0, "answered early");
+	TEST_ASSERT(count(&ctl, (const uint8_t[]){0x55}, 1) == 0, "answered early");
 	send_segment(3, 78, false);
 	EXPECT(&ctl, 0x55, 0xE8, 0x30);
 	EXPECT(&ctl, 0x6C, 0x02, 0x05, 0xFF, 0x00);
-	zassert_equal(switch_cb_state, 1);
+	TEST_ASSERT_NO_MSG(switch_cb_state == 1);
 
 	/* Segment Complete lost (5046 clause 4.2.11.2.5): no second delivery. */
 	ctl.log_len = 0;
 	send_segment(3, 78, false);
 	EXPECT(&ctl, 0x55, 0xE8, 0x30);
-	zassert_equal(count(&ctl, (const uint8_t[]){0x6C, 0x02}, 2), 0);
+	TEST_ASSERT_NO_MSG(count(&ctl, (const uint8_t[]){0x6C, 0x02}, 2) == 0);
 }
 
 /** Header extensions and reserved bits are ignored (G.9959 clauses 10.1.3.1.3 and 10.1.3.1.4). */
-ZTEST(zwave_app, test_transport_service_extension)
+ZWAVE_TEST(test_transport_service_extension, before, harness_stop)
 {
 	datagram_init();
 	ctl.log_len = 0;
@@ -692,30 +688,30 @@ ZTEST(zwave_app, test_transport_service_extension)
 	}
 	EXPECT(&ctl, 0x55, 0xE8, 0x90);
 	EXPECT(&ctl, 0x6C, 0x02, 0x05, 0xFF, 0x00);
-	zassert_equal(switch_cb_state, 1);
+	TEST_ASSERT_NO_MSG(switch_cb_state == 1);
 }
 
 /** A broadcast datagram is taken, but never answered, also if a segment is missing (G.9959
  * clauses 10.1.3.3 to 10.1.3.6.2).
  */
-ZTEST(zwave_app, test_transport_service_broadcast)
+ZWAVE_TEST(test_transport_service_broadcast, before, harness_stop)
 {
 	datagram_init();
 	ctl.log_len = 0;
 	for (uint16_t off = 0; off < sizeof(datagram); off += TS_SEG) {
 		send_segment_to(&ctl, ZWAVE_NODE_ID_BROADCAST, 10, off, false, false);
 	}
-	zassert_equal(switch_cb_state, 1);
-	zassert_equal(count(&ctl, (const uint8_t[]){0x55}, 1), 0);
+	TEST_ASSERT_NO_MSG(switch_cb_state == 1);
+	TEST_ASSERT_NO_MSG(count(&ctl, (const uint8_t[]){0x55}, 1) == 0);
 
 	send_segment_to(&ctl, ZWAVE_NODE_ID_BROADCAST, 11, 0, false, false);
 	send_segment_to(&ctl, ZWAVE_NODE_ID_BROADCAST, 11, 2 * TS_SEG, false, false);
 	k_sleep(TS_RX_WAIT);
-	zassert_equal(count(&ctl, (const uint8_t[]){0x55}, 1), 0);
+	TEST_ASSERT_NO_MSG(count(&ctl, (const uint8_t[]){0x55}, 1) == 0);
 }
 
 /** A lost or corrupted middle segment is requested (5046 clause 4.2.11.2.3). */
-ZTEST(zwave_app, test_transport_service_lost_segment)
+ZWAVE_TEST(test_transport_service_lost_segment, before, harness_stop)
 {
 	datagram_init();
 	ctl.log_len = 0;
@@ -723,15 +719,15 @@ ZTEST(zwave_app, test_transport_service_lost_segment)
 	send_segment(4, 39, true);
 	send_segment(4, 78, false);
 	EXPECT(&ctl, 0x55, 0xC8, 0x40, 39);
-	zassert_equal(switch_cb_state, -1);
+	TEST_ASSERT_NO_MSG(switch_cb_state == -1);
 	ctl.log_len = 0;
 	send_segment(4, 39, false);
 	EXPECT(&ctl, 0x55, 0xE8, 0x40);
-	zassert_equal(switch_cb_state, 1);
+	TEST_ASSERT_NO_MSG(switch_cb_state == 1);
 }
 
 /** Without the First Segment there is no session: Segment Wait (5046 clause 4.2.11.2.2). */
-ZTEST(zwave_app, test_transport_service_lost_first)
+ZWAVE_TEST(test_transport_service_lost_first, before, harness_stop)
 {
 	datagram_init();
 	ctl.log_len = 0;
@@ -743,7 +739,7 @@ ZTEST(zwave_app, test_transport_service_lost_first)
 /** A lost last segment is requested after the timeout, then the datagram is dropped (5046
  * clause 4.2.11.2.4).
  */
-ZTEST(zwave_app, test_transport_service_lost_last)
+ZWAVE_TEST(test_transport_service_lost_last, before, harness_stop)
 {
 	datagram_init();
 	ctl.log_len = 0;
@@ -755,11 +751,11 @@ ZTEST(zwave_app, test_transport_service_lost_last)
 	ctl.log_len = 0;
 	send_segment(6, 78, false);
 	EXPECT(&ctl, 0x55, 0xF0, 0x00);
-	zassert_equal(switch_cb_state, -1);
+	TEST_ASSERT_NO_MSG(switch_cb_state == -1);
 }
 
 /** A segment from another node during a transfer gets Segment Wait with the pending count. */
-ZTEST(zwave_app, test_transport_service_busy)
+ZWAVE_TEST(test_transport_service_busy, before, harness_stop)
 {
 	static const uint8_t first[] = {0x55, 0xC0, 0x40, 0x10, 0xAA};
 	uint8_t f[sizeof(first) + 2];
@@ -788,48 +784,51 @@ static void check_sent(const uint8_t *data, uint8_t len, uint8_t *sid)
 		if (l->src != DUT || l->data[0] != 0x55 || (l->data[1] & 0xD8) != 0xC0) {
 			continue;
 		}
-		zassert_equal(sys_get_be16(&l->data[l->len - 2]),
-			      crc16_itu_t(TS_FCS_INIT, l->data, l->len - 2), "bad FCS");
-		zassert_equal(l->data[2], len);
-		zassert_true(l->len - hdr - 2 <= TS_SEG);
+		TEST_ASSERT(sys_get_be16(&l->data[l->len - 2]) ==
+				    crc16_itu_t(TS_FCS_INIT, l->data, l->len - 2),
+			    "bad FCS");
+		TEST_ASSERT_NO_MSG(l->data[2] == len);
+		TEST_ASSERT_NO_MSG(l->len - hdr - 2 <= TS_SEG);
 		memcpy(&got[off], &l->data[hdr], l->len - hdr - 2);
 		*sid = l->data[3] >> 4;
 		segments++;
 	}
-	zassert_equal(segments, 3);
-	zassert_mem_equal(got, data, len);
+	TEST_ASSERT_NO_MSG(segments == 3);
+	TEST_ASSERT_NO_MSG(memcmp(got, data, len) == 0);
 }
 
 /** A long command is segmented; requests are answered and the last segment is sent again
  * once without Segment Complete (5046 clauses 4.2.11.2.3 to 4.2.11.2.5).
  */
-ZTEST(zwave_app, test_transport_service_send)
+ZWAVE_TEST(test_transport_service_send, before, harness_stop)
 {
 	uint8_t sid = 0;
 
 	datagram_init();
 	ctl.log_len = 0;
-	zassert_ok(zwave_cc_send(CTL, ZWAVE_SEC_NONE, datagram, sizeof(datagram)));
+	TEST_ASSERT_NO_MSG(zwave_cc_send(CTL, ZWAVE_SEC_NONE, datagram, sizeof(datagram)) == 0);
 	k_sleep(SETTLE);
 	check_sent(datagram, sizeof(datagram), &sid);
-	zassert_equal(zwave_cc_send(CTL, ZWAVE_SEC_NONE, datagram, sizeof(datagram)), -EBUSY);
+	TEST_ASSERT_NO_MSG(zwave_cc_send(CTL, ZWAVE_SEC_NONE, datagram, sizeof(datagram)) ==
+			   -EBUSY);
 
 	CTL_SEND(0x55, 0xC8, sid << 4, 39);
-	zassert_equal(count(&ctl, (const uint8_t[]){0x55, 0xE0, sizeof(datagram), sid << 4, 39}, 5),
-		      1);
+	TEST_ASSERT_NO_MSG(
+		count(&ctl, (const uint8_t[]){0x55, 0xE0, sizeof(datagram), sid << 4, 39}, 5) == 1);
 	CTL_SEND(0x55, 0xE8, sid << 4);
-	zassert_ok(zwave_cc_send(CTL, ZWAVE_SEC_NONE, datagram, sizeof(datagram)));
+	TEST_ASSERT_NO_MSG(zwave_cc_send(CTL, ZWAVE_SEC_NONE, datagram, sizeof(datagram)) == 0);
 	k_sleep(SETTLE);
 	check_sent(datagram, sizeof(datagram), &sid);
 
 	ctl.log_len = 0;
 	k_sleep(TS_TX_WAIT);
-	zassert_equal(count(&ctl, (const uint8_t[]){0x55, 0xE0, sizeof(datagram), sid << 4, 78}, 5),
-		      1);
+	TEST_ASSERT_NO_MSG(
+		count(&ctl, (const uint8_t[]){0x55, 0xE0, sizeof(datagram), sid << 4, 78}, 5) == 1);
 	k_sleep(TS_TX_WAIT);
-	zassert_ok(zwave_cc_send(CTL, ZWAVE_SEC_NONE, datagram, 10), "short ones unsegmented");
-	zassert_ok(zwave_cc_send(CTL, ZWAVE_SEC_NONE, datagram, sizeof(datagram)),
-		   "did not give up after one retry");
+	TEST_ASSERT(zwave_cc_send(CTL, ZWAVE_SEC_NONE, datagram, 10) == 0,
+		    "short ones unsegmented");
+	TEST_ASSERT(zwave_cc_send(CTL, ZWAVE_SEC_NONE, datagram, sizeof(datagram)) == 0,
+		    "did not give up after one retry");
 	k_sleep(SETTLE);
 	CTL_SEND(0x55, 0xE8, (sid + 1) << 4);
 }
@@ -857,7 +856,7 @@ static size_t segments_got(struct peer *p)
 /** Two nodes send to each other: the lower NodeID gives way, and sends its datagram after the
  * other (G.9959 clause 10.1.3.6.4).
  */
-ZTEST(zwave_app, test_transport_service_tie)
+ZWAVE_TEST(test_transport_service_tie, before, harness_stop)
 {
 	struct peer *const peers[] = {&other, &ctl};
 	static const uint8_t nodes[] = {OTHER, CTL};
@@ -881,8 +880,8 @@ ZTEST(zwave_app, test_transport_service_tie)
 				k_sleep(TS_GIVE_UP);
 			}
 			p->log_len = 0;
-			zassert_ok(zwave_cc_send(nodes[i], ZWAVE_SEC_NONE, datagram,
-						 sizeof(datagram)));
+			TEST_ASSERT_NO_MSG(zwave_cc_send(nodes[i], ZWAVE_SEC_NONE, datagram,
+							 sizeof(datagram)) == 0);
 			k_sleep(TS_TIE);
 			ret = try_segment_to(p, DUT, 8, 0, false, false);
 			before = segments_got(p);
@@ -890,17 +889,17 @@ ZTEST(zwave_app, test_transport_service_tie)
 			ret |= try_segment_to(p, DUT, 8, 2 * TS_SEG, false, false);
 			tied = ret == 0 && before != 0 && (yields || segments_got(p) == 3);
 		}
-		zassert_true(tied, "no tie with %u", nodes[i]);
+		TEST_ASSERT(tied, "no tie with %u", nodes[i]);
 		EXPECT(p, 0x55, 0xE8, 0x80);
-		zassert_equal(segments_got(p), yields ? before : 3, "to %u", nodes[i]);
+		TEST_ASSERT(segments_got(p) == (yields ? before : 3), "to %u", nodes[i]);
 		if (yields) {
-			zassert_true(before < 3, "nothing left to abort");
+			TEST_ASSERT(before < 3, "nothing left to abort");
 			p->log_len = 0;
 			k_sleep(TS_RX_WAIT);
-			zassert_equal(segments_got(p), 3, "datagram lost");
+			TEST_ASSERT(segments_got(p) == 3, "datagram lost");
 		}
 		first = find(p, (const uint8_t[]){0x55, 0xC0}, 2);
-		zassert_not_null(first);
+		TEST_ASSERT_NO_MSG(first != NULL);
 		send_from(p, DUT, (const uint8_t[]){0x55, 0xE8, first->data[3]}, 3);
 	}
 }
@@ -908,25 +907,25 @@ ZTEST(zwave_app, test_transport_service_tie)
 /** Pauses between segments (G.9959 clause 10.1.2.2). Segment Wait: a pause of 100 ms for each
  * pending segment, then the datagram from its first segment (clause 10.1.3.5.3).
  */
-ZTEST(zwave_app, test_transport_service_wait)
+ZWAVE_TEST(test_transport_service_wait, before, harness_stop)
 {
 	const struct logged *first;
 
 	datagram_init();
 	ctl.log_len = 0;
-	zassert_ok(zwave_cc_send(CTL, ZWAVE_SEC_NONE, datagram, sizeof(datagram)));
+	TEST_ASSERT_NO_MSG(zwave_cc_send(CTL, ZWAVE_SEC_NONE, datagram, sizeof(datagram)) == 0);
 	/* Three segments take some 60 ms, and the two pauses 35 ms each. */
 	k_sleep(K_MSEC(90));
-	zassert_equal(segments_got(&ctl), 2, "no pause between segments");
+	TEST_ASSERT(segments_got(&ctl) == 2, "no pause between segments");
 	k_sleep(SETTLE);
-	zassert_equal(segments_got(&ctl), 3);
+	TEST_ASSERT_NO_MSG(segments_got(&ctl) == 3);
 	CTL_SEND(0x55, 0xF0, 0x04);
 	k_sleep(K_MSEC(150));
-	zassert_equal(segments_got(&ctl), 0, "no pause");
+	TEST_ASSERT(segments_got(&ctl) == 0, "no pause");
 	k_sleep(K_MSEC(300));
-	zassert_equal(segments_got(&ctl), 3);
+	TEST_ASSERT_NO_MSG(segments_got(&ctl) == 3);
 	first = find(&ctl, (const uint8_t[]){0x55, 0xC0}, 2);
-	zassert_not_null(first);
+	TEST_ASSERT_NO_MSG(first != NULL);
 	CTL_SEND(0x55, 0xE8, first->data[3]);
 }
 
@@ -944,7 +943,7 @@ static int read_stored(const char *key, size_t len, settings_read_cb read_cb, vo
 	struct stored *s = param;
 
 	if (settings_name_steq(key, "id", NULL) && len == sizeof(s->id)) {
-		zassert_equal(read_cb(cb_arg, s->id, len), len);
+		TEST_ASSERT_NO_MSG(read_cb(cb_arg, s->id, len) == len);
 	} else if (settings_name_steq(key, "lifeline", NULL)) {
 		s->lifeline_len = len;
 	}
@@ -957,7 +956,7 @@ static struct stored flash_contents(void)
 {
 	struct stored s = {0};
 
-	zassert_ok(settings_load_subtree_direct("zwave", read_stored, &s));
+	TEST_ASSERT_NO_MSG(settings_load_subtree_direct("zwave", read_stored, &s) == 0);
 
 	return s;
 }
@@ -967,13 +966,13 @@ static void reboot(void)
 {
 	zwave_radio_stop(radio_b);
 	k_sleep(SETTLE);
-	zassert_ok(zwave_app_init(radio_b, &info, &cb));
-	zassert_ok(settings_load());
-	zassert_ok(zwave_app_resume());
+	TEST_ASSERT_NO_MSG(zwave_app_init(radio_b, &info, &cb) == 0);
+	TEST_ASSERT_NO_MSG(settings_load() == 0);
+	TEST_ASSERT_NO_MSG(zwave_app_resume() == 0);
 }
 
 /** HomeID, NodeID, return routes and Lifeline survive a reboot; a reset forgets them. */
-ZTEST(zwave_app, test_storage)
+ZWAVE_TEST(test_storage, before, harness_stop)
 {
 	const struct zwave_nwk_route *r;
 	struct stored s;
@@ -982,28 +981,28 @@ ZTEST(zwave_app, test_storage)
 	/* Assign Return Route to the controller through the other node (5006 4.3.2.12.3). */
 	CTL_SEND(0x01, 0x0C, CTL, 0x01, OTHER, 0, 0, 0, 0x10);
 	s = flash_contents();
-	zassert_equal(sys_get_le32(s.id), HOME_ID);
-	zassert_equal(s.id[4], DUT);
-	zassert_equal(s.lifeline_len, 3, "one destination");
+	TEST_ASSERT_NO_MSG(sys_get_le32(s.id) == HOME_ID);
+	TEST_ASSERT_NO_MSG(s.id[4] == DUT);
+	TEST_ASSERT(s.lifeline_len == 3, "one destination");
 
 	reboot();
-	zassert_equal(zwave_nwk_home_id(zwave_app_nwk()), HOME_ID);
-	zassert_equal(zwave_nwk_node_id(zwave_app_nwk()), DUT);
+	TEST_ASSERT_NO_MSG(zwave_nwk_home_id(zwave_app_nwk()) == HOME_ID);
+	TEST_ASSERT_NO_MSG(zwave_nwk_node_id(zwave_app_nwk()) == DUT);
 	r = zwave_nwk_return_route(zwave_app_nwk(), CTL, 0);
-	zassert_not_null(r);
-	zassert_equal(r->hops, 1);
-	zassert_equal(r->repeaters[0], OTHER);
+	TEST_ASSERT_NO_MSG(r != NULL);
+	TEST_ASSERT_NO_MSG(r->hops == 1);
+	TEST_ASSERT_NO_MSG(r->repeaters[0] == OTHER);
 	CTL_SEND(0x85, 0x02, 0x01);
 	EXPECT(&ctl, 0x85, 0x03, 0x01, CONFIG_ZWAVE_APP_LIFELINE_NODES, 0x00, CTL);
 
-	zassert_ok(zwave_app_reset_locally());
+	TEST_ASSERT_NO_MSG(zwave_app_reset_locally() == 0);
 	s = flash_contents();
-	zassert_equal(s.id[4], 0);
-	zassert_equal(s.lifeline_len, 0);
+	TEST_ASSERT_NO_MSG(s.id[4] == 0);
+	TEST_ASSERT_NO_MSG(s.lifeline_len == 0);
 	reboot();
-	zassert_equal(zwave_nwk_node_id(zwave_app_nwk()), 0);
-	zassert_is_null(zwave_nwk_return_route(zwave_app_nwk(), CTL, 0));
-	zassert_ok(zwave_app_start(HOME_ID, DUT));
+	TEST_ASSERT_NO_MSG(zwave_nwk_node_id(zwave_app_nwk()) == 0);
+	TEST_ASSERT_NO_MSG(zwave_nwk_return_route(zwave_app_nwk(), CTL, 0) == NULL);
+	TEST_ASSERT_NO_MSG(zwave_app_start(HOME_ID, DUT) == 0);
 	CTL_SEND(0x85, 0x02, 0x01);
 	EXPECT(&ctl, 0x85, 0x03, 0x01, CONFIG_ZWAVE_APP_LIFELINE_NODES, 0x00);
 }
@@ -1012,13 +1011,13 @@ ZTEST(zwave_app, test_storage)
 static void s2_bootstrap(void)
 {
 	s2_bootstrap_keys(0x01);
-	zassert_equal(zwave_s2_highest(), ZWAVE_SEC_S2_UNAUTH);
+	TEST_ASSERT_NO_MSG(zwave_s2_highest() == ZWAVE_SEC_S2_UNAUTH);
 }
 
 /** S2 bootstrapping, then commands only at the granted class (5046 clauses 4.2.6.6.4,
  * 4.2.6.1.3 and 4.2.6.8).
  */
-ZTEST(zwave_s2, test_bootstrap)
+ZWAVE_TEST(test_s2_bootstrap, before, harness_stop)
 {
 	const struct logged *l;
 
@@ -1027,15 +1026,16 @@ ZTEST(zwave_s2, test_bootstrap)
 	/* The NIF keeps only the always non-secure command classes. */
 	CTL_SEND(0x01, 0x02);
 	l = find(&ctl, (const uint8_t[]){0x01, 0x01}, 2);
-	zassert_not_null(l);
-	zassert_not_null(memchr(&l->data[7], 0x9F, l->len - 7));
-	zassert_is_null(memchr(&l->data[7], 0x25, l->len - 7), "Binary Switch still non-secure");
+	TEST_ASSERT_NO_MSG(l != NULL);
+	TEST_ASSERT_NO_MSG(memchr(&l->data[7], 0x9F, l->len - 7) != NULL);
+	TEST_ASSERT(memchr(&l->data[7], 0x25, l->len - 7) == NULL,
+		    "Binary Switch still non-secure");
 
 	/* Non-secure Binary Switch Set is ignored, the secure one works and is answered. */
 	CTL_SEND(0x25, 0x01, 0xFF);
-	zassert_equal(switch_cb_state, -1);
+	TEST_ASSERT_NO_MSG(switch_cb_state == -1);
 	CS_SEND(ZWAVE_SEC_S2_UNAUTH, 0x25, 0x01, 0xFF);
-	zassert_equal(switch_cb_state, 1);
+	TEST_ASSERT_NO_MSG(switch_cb_state == 1);
 	CS_SEND(ZWAVE_SEC_S2_UNAUTH, 0x25, 0x02);
 	CS_EXPECT(ZWAVE_SEC_S2_UNAUTH, 0x25, 0x03, 0xFF, 0xFF, 0x00);
 
@@ -1045,25 +1045,25 @@ ZTEST(zwave_s2, test_bootstrap)
 		uint8_t pt[ZWAVE_RADIO_MAX_FRAME_SIZE];
 		size_t n = cs_decrypt(ZWAVE_SEC_S2_UNAUTH, pt);
 
-		zassert_true(n > 2);
-		zassert_equal(pt[1], 0x0E);
-		zassert_not_null(memchr(&pt[2], 0x25, n - 2));
-		zassert_is_null(memchr(&pt[2], 0x9F, n - 2));
-		zassert_is_null(memchr(&pt[2], 0x55, n - 2));
+		TEST_ASSERT_NO_MSG(n > 2);
+		TEST_ASSERT_NO_MSG(pt[1] == 0x0E);
+		TEST_ASSERT_NO_MSG(memchr(&pt[2], 0x25, n - 2) != NULL);
+		TEST_ASSERT_NO_MSG(memchr(&pt[2], 0x9F, n - 2) == NULL);
+		TEST_ASSERT_NO_MSG(memchr(&pt[2], 0x55, n - 2) == NULL);
 	}
 
 	/* A frame that does not authenticate gets a Nonce Report with SOS. */
 	cs.span_sec = ZWAVE_SEC_S2_UNAUTH;
 	memset(&cs.span, 0, sizeof(cs.span));
 	CS_SEND(ZWAVE_SEC_S2_UNAUTH, 0x25, 0x01, 0x00);
-	zassert_not_null(find(&ctl, (const uint8_t[]){0x9F, 0x02}, 2));
-	zassert_equal(switch_cb_state, 1);
+	TEST_ASSERT_NO_MSG(find(&ctl, (const uint8_t[]){0x9F, 0x02}, 2) != NULL);
+	TEST_ASSERT_NO_MSG(switch_cb_state == 1);
 
 	/* The keys survive a reboot; a reset forgets them. */
 	reboot();
-	zassert_equal(zwave_s2_highest(), ZWAVE_SEC_S2_UNAUTH);
-	zassert_ok(zwave_app_reset_locally());
-	zassert_equal(zwave_s2_highest(), ZWAVE_SEC_NONE);
+	TEST_ASSERT_NO_MSG(zwave_s2_highest() == ZWAVE_SEC_S2_UNAUTH);
+	TEST_ASSERT_NO_MSG(zwave_app_reset_locally() == 0);
+	TEST_ASSERT_NO_MSG(zwave_s2_highest() == ZWAVE_SEC_NONE);
 }
 
 /** Reset from another thread, as this one answers the node. */
@@ -1075,35 +1075,35 @@ static void reset_work_fn(struct k_work *work)
 }
 
 /** A repeated frame is dropped, readable or not: no second nonce (5046 clause 4.2.6.5). */
-ZTEST(zwave_s2, test_duplicate)
+ZWAVE_TEST(test_s2_duplicate, before, harness_stop)
 {
 	uint8_t bad[ZWAVE_RADIO_MAX_FRAME_SIZE];
 
 	s2_bootstrap();
 	CS_SEND(ZWAVE_SEC_S2_UNAUTH, 0x25, 0x01, 0xFF);
-	zassert_equal(switch_cb_state, 1);
+	TEST_ASSERT_NO_MSG(switch_cb_state == 1);
 	switch_cb_state = -1;
 	ctl.log_len = 0;
 	send_from(&ctl, DUT, cs.last, cs.last_len);
 	EXPECT_NONE(&ctl, 0x9F, 0x02);
-	zassert_equal(switch_cb_state, -1);
+	TEST_ASSERT_NO_MSG(switch_cb_state == -1);
 	/* The SPAN is still in step. */
 	CS_SEND(ZWAVE_SEC_S2_UNAUTH, 0x25, 0x01, 0x00);
-	zassert_equal(switch_cb_state, 0);
+	TEST_ASSERT_NO_MSG(switch_cb_state == 0);
 
 	/* A new one that cannot be read gets one nonce. */
 	memcpy(bad, cs.last, cs.last_len);
 	bad[2] = ++cs.seq;
 	ctl.log_len = 0;
 	send_from(&ctl, DUT, bad, cs.last_len);
-	zassert_not_null(find(&ctl, (const uint8_t[]){0x9F, 0x02}, 2), "no Nonce Report");
+	TEST_ASSERT(find(&ctl, (const uint8_t[]){0x9F, 0x02}, 2) != NULL, "no Nonce Report");
 	ctl.log_len = 0;
 	send_from(&ctl, DUT, bad, cs.last_len);
 	EXPECT_NONE(&ctl, 0x9F, 0x02);
 }
 
 /** The reset notification asks for a nonce first: the controller may have restarted. */
-ZTEST(zwave_s2, test_reset_locally)
+ZWAVE_TEST(test_s2_reset_locally, before, harness_stop)
 {
 	static K_WORK_DEFINE(reset_work, reset_work_fn);
 
@@ -1112,18 +1112,18 @@ ZTEST(zwave_s2, test_reset_locally)
 	ctl.log_len = 0;
 	k_work_submit(&reset_work);
 	k_sleep(SETTLE);
-	zassert_not_null(find(&ctl, (const uint8_t[]){0x9F, 0x01}, 2), "no Nonce Get");
+	TEST_ASSERT(find(&ctl, (const uint8_t[]){0x9F, 0x01}, 2) != NULL, "no Nonce Get");
 	cs_nonce_report();
 	k_sleep(SETTLE);
 	CS_EXPECT(ZWAVE_SEC_S2_UNAUTH, 0x5A, 0x01);
-	zassert_equal(zwave_nwk_node_id(zwave_app_nwk()), 0);
+	TEST_ASSERT_NO_MSG(zwave_nwk_node_id(zwave_app_nwk()) == 0);
 }
 
 /** Time between two repetitions of a supervised report, or more. */
 #define REPEATED K_MSEC(1100)
 
 /** With S2, a Lifeline report is repeated until a Supervision Report confirms it. */
-ZTEST(zwave_s2, test_lifeline_supervised)
+ZWAVE_TEST(test_s2_lifeline_supervised, before, harness_stop)
 {
 	uint8_t sid, next;
 
@@ -1139,7 +1139,7 @@ ZTEST(zwave_s2, test_lifeline_supervised)
 	CTL_SEND(0x6C, 0x02, sid, 0xFF, 0x00);
 	k_sleep(REPEATED);
 	next = CS_EXPECT_SUPERVISED(ZWAVE_SEC_S2_UNAUTH, 0x25, 0x03, 0xFF, 0xFF, 0x00);
-	zassert_equal(next, (sid + 1) & 0x3F, "a repetition is a new session");
+	TEST_ASSERT(next == ((sid + 1) & 0x3F), "a repetition is a new session");
 
 	/* Confirmed: not sent again. */
 	CS_SEND(ZWAVE_SEC_S2_UNAUTH, 0x6C, 0x02, next, 0xFF, 0x00);
@@ -1148,7 +1148,7 @@ ZTEST(zwave_s2, test_lifeline_supervised)
 }
 
 /** A controller that restarted has no SPAN: the repetition reaches it. */
-ZTEST(zwave_s2, test_lifeline_controller_restart)
+ZWAVE_TEST(test_s2_lifeline_controller_restart, before, harness_stop)
 {
 	uint8_t sid;
 
@@ -1157,7 +1157,7 @@ ZTEST(zwave_s2, test_lifeline_controller_restart)
 	ctl.log_len = 0;
 	zwave_app_switch_update(true);
 	k_sleep(SETTLE);
-	zassert_not_null(find(&ctl, (const uint8_t[]){0x9F, 0x03}, 2));
+	TEST_ASSERT_NO_MSG(find(&ctl, (const uint8_t[]){0x9F, 0x03}, 2) != NULL);
 	cs_nonce_report();
 	k_sleep(REPEATED);
 	sid = CS_EXPECT_SUPERVISED(ZWAVE_SEC_S2_UNAUTH, 0x25, 0x03, 0xFF, 0xFF, 0x00);
@@ -1167,7 +1167,7 @@ ZTEST(zwave_s2, test_lifeline_controller_restart)
 }
 
 /** A newer report replaces the unconfirmed one, which is given up after three repetitions. */
-ZTEST(zwave_s2, test_lifeline_unconfirmed)
+ZWAVE_TEST(test_s2_lifeline_unconfirmed, before, harness_stop)
 {
 	s2_bootstrap();
 	CS_SEND(ZWAVE_SEC_S2_UNAUTH, 0x85, 0x01, 0x01, CTL);
@@ -1181,16 +1181,16 @@ ZTEST(zwave_s2, test_lifeline_unconfirmed)
 	k_sleep(SETTLE);
 	for (int i = 0; i < 4; i++) {
 		(void)CS_EXPECT_SUPERVISED(ZWAVE_SEC_S2_UNAUTH, 0x25, 0x03, 0x00, 0x00, 0x00);
-		zassert_equal(ctl.log_len, 1);
+		TEST_ASSERT_NO_MSG(ctl.log_len == 1);
 		ctl.log_len = 0;
 		k_sleep(K_MSEC(1000 << i));
 	}
 	k_sleep(K_SECONDS(20));
-	zassert_equal(ctl.log_len, 0, "not given up");
+	TEST_ASSERT(ctl.log_len == 0, "not given up");
 }
 
 /** Bad KEX Sets are refused; an authenticated grant obfuscates the DSK (5046 4.2.6.6.5). */
-ZTEST(zwave_s2, test_kex_checks)
+ZWAVE_TEST(test_s2_kex_checks, before, harness_stop)
 {
 	const struct logged *l;
 
@@ -1208,11 +1208,11 @@ ZTEST(zwave_s2, test_kex_checks)
 	CTL_SEND(0x9F, 0x04);
 	CTL_SEND(0x9F, 0x06, 0x00, 0x02, 0x01, 0x02); /* S2 Authenticated */
 	l = find(&ctl, (const uint8_t[]){0x9F, 0x08, 0x00}, 3);
-	zassert_not_null(l);
-	zassert_equal(l->data[3], 0);
-	zassert_equal(l->data[4], 0);
+	TEST_ASSERT_NO_MSG(l != NULL);
+	TEST_ASSERT_NO_MSG(l->data[3] == 0);
+	TEST_ASSERT_NO_MSG(l->data[4] == 0);
 	CTL_SEND(0x9F, 0x07, 0x06); /* KEX Fail: cancel */
-	zassert_equal(zwave_s2_highest(), ZWAVE_SEC_NONE);
+	TEST_ASSERT_NO_MSG(zwave_s2_highest() == ZWAVE_SEC_NONE);
 
 	/* Outside bootstrapping KEX commands get no answer. */
 	CTL_SEND(0x9F, 0x04);
@@ -1220,26 +1220,26 @@ ZTEST(zwave_s2, test_kex_checks)
 }
 
 /** Two keys: the command classes answer at the highest only (5046 4.2.6.1.3, 4.2.6.8.1). */
-ZTEST(zwave_s2, test_two_keys)
+ZWAVE_TEST(test_s2_two_keys, before, harness_stop)
 {
 	uint8_t pt[ZWAVE_RADIO_MAX_FRAME_SIZE];
 
 	s2_bootstrap_keys(0x03);
-	zassert_equal(zwave_s2_highest(), ZWAVE_SEC_S2_AUTH);
+	TEST_ASSERT_NO_MSG(zwave_s2_highest() == ZWAVE_SEC_S2_AUTH);
 
 	CS_SEND(ZWAVE_SEC_S2_AUTH, 0x9F, 0x0D); /* Commands Supported Get */
-	zassert_true(cs_decrypt(ZWAVE_SEC_S2_AUTH, pt) > 2);
+	TEST_ASSERT_NO_MSG(cs_decrypt(ZWAVE_SEC_S2_AUTH, pt) > 2);
 	CS_SEND(ZWAVE_SEC_S2_AUTH, 0x25, 0x01, 0xFF);
-	zassert_equal(switch_cb_state, 1);
+	TEST_ASSERT_NO_MSG(switch_cb_state == 1);
 
 	/* At the lower class: an empty list, no Binary Switch, but Z-Wave Plus Info. */
 	CS_SEND(ZWAVE_SEC_S2_UNAUTH, 0x9F, 0x0D);
 	CS_EXPECT(ZWAVE_SEC_S2_UNAUTH, 0x9F, 0x0E);
 	CS_SEND(ZWAVE_SEC_S2_UNAUTH, 0x25, 0x01, 0x00);
-	zassert_equal(switch_cb_state, 1);
+	TEST_ASSERT_NO_MSG(switch_cb_state == 1);
 	CS_SEND(ZWAVE_SEC_S2_UNAUTH, 0x5E, 0x01);
-	zassert_true(cs_decrypt(ZWAVE_SEC_S2_UNAUTH, pt) > 2);
-	zassert_equal(pt[1], 0x02);
+	TEST_ASSERT_NO_MSG(cs_decrypt(ZWAVE_SEC_S2_UNAUTH, pt) > 2);
+	TEST_ASSERT_NO_MSG(pt[1] == 0x02);
 	/* Nor NLS. */
 	CS_SEND(ZWAVE_SEC_S2_UNAUTH, 0x6C, 0x01, 0x01, 0x03, 0x9F, 0x13, 0x01);
 	CS_EXPECT(ZWAVE_SEC_S2_UNAUTH, 0x6C, 0x02, 0x01, 0x00, 0x00);
@@ -1248,16 +1248,16 @@ ZTEST(zwave_s2, test_two_keys)
 }
 
 /** No key granted: the node ends the bootstrapping and works non-securely (step 19). */
-ZTEST(zwave_s2, test_no_keys)
+ZWAVE_TEST(test_s2_no_keys, before, harness_stop)
 {
 	s2_bootstrap_keys(0x00);
-	zassert_equal(zwave_s2_highest(), ZWAVE_SEC_NONE);
+	TEST_ASSERT_NO_MSG(zwave_s2_highest() == ZWAVE_SEC_NONE);
 	CTL_SEND(0x25, 0x01, 0xFF);
-	zassert_equal(switch_cb_state, 1);
+	TEST_ASSERT_NO_MSG(switch_cb_state == 1);
 }
 
 /** The echo flag in the first KEX Set ends the bootstrapping (5046 clause 4.2.6.7.3). */
-ZTEST(zwave_s2, test_kex_set_echo)
+ZWAVE_TEST(test_s2_kex_set_echo, before, harness_stop)
 {
 	zwave_s2_included();
 	CTL_SEND(0x9F, 0x04);
@@ -1267,13 +1267,13 @@ ZTEST(zwave_s2, test_kex_set_echo)
 }
 
 /** Reserved bits of the granted keys are ignored, and echoed (5046 Table 4.19). */
-ZTEST(zwave_s2, test_kex_set_reserved)
+ZWAVE_TEST(test_s2_kex_set_reserved, before, harness_stop)
 {
 	s2_temp_channel(0x09);
 }
 
 /** The interrupt points B1, B3 and B4 (5046 Table 4.15), and a key not verified. */
-ZTEST(zwave_s2, test_interrupts)
+ZWAVE_TEST(test_s2_interrupts, before, harness_stop)
 {
 	uint8_t report[3 + S2_KEY_LEN] = {0x9F, 0x0A, 0x02};
 
@@ -1298,19 +1298,19 @@ ZTEST(zwave_s2, test_interrupts)
 	s2_send_key(ZWAVE_SEC_S2_UNAUTH);
 	CS_SEND(ZWAVE_SEC_TEMP, 0x9F, 0x0C, 0x00);
 	EXPECT_NONE(&ctl, 0x9F, 0x03);
-	zassert_equal(zwave_s2_highest(), ZWAVE_SEC_NONE);
+	TEST_ASSERT_NO_MSG(zwave_s2_highest() == ZWAVE_SEC_NONE);
 }
 
 /* The time-outs of the joining node, with their tolerance (5046 Table 4.16). */
 
 /** TB2, for KEX Set: 230 to 250 s. */
-ZTEST(zwave_s2_timers, test_kex_set)
+ZWAVE_TEST(test_s2_timers_kex_set, before, harness_stop)
 {
 	zwave_s2_included();
 	CTL_SEND(0x9F, 0x04);
 	k_sleep(K_SECONDS(229));
 	CTL_SEND(0x9F, 0x06, 0x00, 0x02, 0x01, 0x01);
-	zassert_not_null(find(&ctl, (const uint8_t[]){0x9F, 0x08}, 2), "too short");
+	TEST_ASSERT(find(&ctl, (const uint8_t[]){0x9F, 0x08}, 2) != NULL, "too short");
 	CTL_SEND(0x9F, 0x07, 0x06);
 
 	zwave_s2_included();
@@ -1321,7 +1321,7 @@ ZTEST(zwave_s2_timers, test_kex_set)
 }
 
 /** KEX Set (Echo): every 10 s for 240 s (5046 clause 4.2.6.6.4 step 16). */
-ZTEST(zwave_s2_timers, test_echo)
+ZWAVE_TEST(test_s2_timers_echo, before, harness_stop)
 {
 	s2_temp_channel(0x01);
 	for (int i = 1; i < 24; i++) {
@@ -1337,7 +1337,7 @@ ZTEST(zwave_s2_timers, test_echo)
 }
 
 /** TB1, for KEX Get: 25 to 35 s. TB3 to TB5: 8 to 12 s. */
-ZTEST(zwave_s2_timers, test_short)
+ZWAVE_TEST(test_s2_timers_short, before, harness_stop)
 {
 	uint8_t pub_b[S2_X25519_LEN];
 
@@ -1355,7 +1355,7 @@ ZTEST(zwave_s2_timers, test_short)
 	s2_grant(0x01, pub_b);
 	k_sleep(K_MSEC(7500));
 	s2_public_key(pub_b);
-	zassert_not_null(find(&ctl, (const uint8_t[]){0x9F, 0x01}, 2), "TB3 too short");
+	TEST_ASSERT(find(&ctl, (const uint8_t[]){0x9F, 0x01}, 2) != NULL, "TB3 too short");
 	CTL_SEND(0x9F, 0x07, 0x06);
 	s2_grant(0x01, pub_b);
 	k_sleep(K_SECONDS(12));
@@ -1372,7 +1372,7 @@ ZTEST(zwave_s2_timers, test_short)
 	k_sleep(K_SECONDS(12));
 	CS_SEND(ZWAVE_SEC_TEMP, 0x9F, 0x0C, 0x02);
 	EXPECT_NONE(&ctl, 0x9F, 0x03);
-	zassert_equal(zwave_s2_highest(), ZWAVE_SEC_NONE);
+	TEST_ASSERT_NO_MSG(zwave_s2_highest() == ZWAVE_SEC_NONE);
 }
 
 /** The controller's inner MPAN state of its S2 Multicast group. */
@@ -1393,15 +1393,16 @@ static void cs_multicast(uint8_t group, const uint8_t *cmd, uint8_t len)
 	const uint8_t n = 7;
 
 	memcpy(&f[n], cmd, len);
-	zassert_ok(s2_aes(cs.keys[ZWAVE_SEC_S2_UNAUTH].mpan, mpan_state, nonce));
+	TEST_ASSERT_NO_MSG(s2_aes(cs.keys[ZWAVE_SEC_S2_UNAUTH].mpan, mpan_state, nonce) == 0);
 	mpan_next(mpan_state);
-	zassert_ok(s2_ccm_encrypt(cs.keys[ZWAVE_SEC_S2_UNAUTH].ccm, nonce, aad,
-				  cs_aad(aad, CTL, group, f, n + len + S2_TAG_LEN, n), &f[n], len));
+	TEST_ASSERT_NO_MSG(s2_ccm_encrypt(cs.keys[ZWAVE_SEC_S2_UNAUTH].ccm, nonce, aad,
+					  cs_aad(aad, CTL, group, f, n + len + S2_TAG_LEN, n),
+					  &f[n], len) == 0);
 	send_from(&ctl, ZWAVE_NODE_ID_BROADCAST, f, n + len + S2_TAG_LEN);
 }
 
 /** S2 Multicast: MPAN delivery, multicast frames, follow-ups and MOS (5046 4.2.6.5.3). */
-ZTEST(zwave_s2, test_multicast)
+ZWAVE_TEST(test_s2_multicast, before, harness_stop)
 {
 	static const uint8_t on[] = {0x25, 0x01, 0xFF};
 	static const uint8_t off[] = {0x25, 0x01, 0x00};
@@ -1412,7 +1413,7 @@ ZTEST(zwave_s2, test_multicast)
 
 	/* A group the node does not know: ignored. */
 	cs_multicast(7, on, sizeof(on));
-	zassert_equal(switch_cb_state, -1);
+	TEST_ASSERT_NO_MSG(switch_cb_state == -1);
 
 	/* The MPAN comes in a singlecast frame; then multicast works. */
 	for (size_t i = 0; i < S2_KEY_LEN; i++) {
@@ -1421,19 +1422,19 @@ ZTEST(zwave_s2, test_multicast)
 	memcpy(&mpan_ext[3], mpan_state, S2_KEY_LEN);
 	cs_send_ext(ZWAVE_SEC_S2_UNAUTH, NULL, 0, mpan_ext, sizeof(mpan_ext), NULL, 0);
 	cs_multicast(7, on, sizeof(on));
-	zassert_equal(switch_cb_state, 1);
+	TEST_ASSERT_NO_MSG(switch_cb_state == 1);
 
 	/* A singlecast follow-up advances the MPAN by one (5046 Table 4.10). */
 	cs_send_ext(ZWAVE_SEC_S2_UNAUTH, mgrp, sizeof(mgrp), NULL, 0, on, sizeof(on));
 	EXPECT_NONE(&ctl, 0x9F, 0x02);
 	mpan_next(mpan_state);
 	cs_multicast(7, off, sizeof(off));
-	zassert_equal(switch_cb_state, 0);
+	TEST_ASSERT_NO_MSG(switch_cb_state == 0);
 
 	/* A lost multicast frame is skipped by trying ahead. */
 	mpan_next(mpan_state);
 	cs_multicast(7, on, sizeof(on));
-	zassert_equal(switch_cb_state, 1);
+	TEST_ASSERT_NO_MSG(switch_cb_state == 1);
 
 	/* A follow-up for an unknown group gets one Nonce Report with MOS and no REI. */
 	{
@@ -1444,9 +1445,9 @@ ZTEST(zwave_s2, test_multicast)
 		cs_send_ext(ZWAVE_SEC_S2_UNAUTH, other_grp, sizeof(other_grp), NULL, 0, off,
 			    sizeof(off));
 		l = find(&ctl, (const uint8_t[]){0x9F, 0x02}, 2);
-		zassert_not_null(l, "no Nonce Report");
-		zassert_equal(l->len, 4, "REI sent");
-		zassert_equal(l->data[3], 0x02, "not MOS only");
+		TEST_ASSERT(l != NULL, "no Nonce Report");
+		TEST_ASSERT(l->len == 4, "REI sent");
+		TEST_ASSERT(l->data[3] == 0x02, "not MOS only");
 		cs_send_ext(ZWAVE_SEC_S2_UNAUTH, other_grp, sizeof(other_grp), NULL, 0, off,
 			    sizeof(off));
 		EXPECT_NONE(&ctl, 0x9F, 0x02);
@@ -1464,7 +1465,7 @@ static void cs_mpan(uint8_t group)
 }
 
 /** Five groups at a time, whatever other groups are heard (5046 clause 4.2.6.5.3). */
-ZTEST(zwave_s2, test_multicast_groups)
+ZWAVE_TEST(test_s2_multicast_groups, before, harness_stop)
 {
 	static const uint8_t on[] = {0x25, 0x01, 0xFF};
 
@@ -1475,33 +1476,33 @@ ZTEST(zwave_s2, test_multicast_groups)
 	for (uint8_t group = 11; group <= 15; group++) {
 		cs_multicast(group, on, sizeof(on));
 	}
-	zassert_equal(switch_cb_state, -1);
+	TEST_ASSERT_NO_MSG(switch_cb_state == -1);
 	for (uint8_t group = 1; group <= 5; group++) {
 		switch_cb_state = -1;
 		zwave_app_switch_update(false);
 		memset(mpan_state, group, sizeof(mpan_state));
 		cs_multicast(group, on, sizeof(on));
-		zassert_equal(switch_cb_state, 1, "group %u lost", group);
+		TEST_ASSERT(switch_cb_state == 1, "group %u lost", group);
 	}
 }
 
 /** A group reported MOS and given no MPAN is forgotten: it can be joined again (4.2.6.5.6). */
-ZTEST(zwave_s2, test_multicast_forget)
+ZWAVE_TEST(test_s2_multicast_forget, before, harness_stop)
 {
 	static const uint8_t on[] = {0x25, 0x01, 0xFF};
 	const uint8_t grp[] = {3, 0x43, 9};
 
 	s2_bootstrap();
 	cs_send_ext(ZWAVE_SEC_S2_UNAUTH, grp, sizeof(grp), NULL, 0, on, sizeof(on));
-	zassert_not_null(find(&ctl, (const uint8_t[]){0x9F, 0x02}, 2), "no Nonce Report");
+	TEST_ASSERT(find(&ctl, (const uint8_t[]){0x9F, 0x02}, 2) != NULL, "no Nonce Report");
 	CS_SEND(ZWAVE_SEC_S2_UNAUTH, 0x25, 0x01, 0x00);
 	EXPECT_NONE(&ctl, 0x9F, 0x02);
 	cs_send_ext(ZWAVE_SEC_S2_UNAUTH, grp, sizeof(grp), NULL, 0, on, sizeof(on));
-	zassert_not_null(find(&ctl, (const uint8_t[]){0x9F, 0x02}, 2), "group not forgotten");
+	TEST_ASSERT(find(&ctl, (const uint8_t[]){0x9F, 0x02}, 2) != NULL, "group not forgotten");
 }
 
 /** Supervised follow-up for an unknown group: the Supervision Report carries MOS. */
-ZTEST(zwave_s2, test_multicast_supervised_mos)
+ZWAVE_TEST(test_s2_multicast_supervised_mos, before, harness_stop)
 {
 	const uint8_t grp[] = {3, 0x43, 11};
 	static const uint8_t sup[] = {0x6C, 0x01, 0x03, 0x03, 0x25, 0x01, 0xFF};
@@ -1511,13 +1512,13 @@ ZTEST(zwave_s2, test_multicast_supervised_mos)
 	s2_bootstrap();
 	cs_send_ext(ZWAVE_SEC_S2_UNAUTH, grp, sizeof(grp), NULL, 0, sup, sizeof(sup));
 	l = find(&ctl, (const uint8_t[]){0x9F, 0x03}, 2);
-	zassert_not_null(l);
-	zassert_equal(l->data[3] & 0x01, 0x01, "no extension");
-	zassert_equal(l->data[4], 2, "not a MOS Extension");
-	zassert_equal(l->data[5] & 0x3F, 0x04, "not a MOS Extension");
-	zassert_equal(cs_decrypt(ZWAVE_SEC_S2_UNAUTH, pt), 5);
-	zassert_equal(pt[0], 0x6C);
-	zassert_equal(pt[3], 0xFF);
+	TEST_ASSERT_NO_MSG(l != NULL);
+	TEST_ASSERT((l->data[3] & 0x01) == 0x01, "no extension");
+	TEST_ASSERT(l->data[4] == 2, "not a MOS Extension");
+	TEST_ASSERT((l->data[5] & 0x3F) == 0x04, "not a MOS Extension");
+	TEST_ASSERT_NO_MSG(cs_decrypt(ZWAVE_SEC_S2_UNAUTH, pt) == 5);
+	TEST_ASSERT_NO_MSG(pt[0] == 0x6C);
+	TEST_ASSERT_NO_MSG(pt[3] == 0xFF);
 	EXPECT_NONE(&ctl, 0x9F, 0x02);
 }
 
@@ -1537,7 +1538,7 @@ static const struct logged *find_explore(uint8_t cmd)
 		if (l->src == 0 && l->len > 14 && l->data[0] == 0x21 && l->data[12] == 0x01 &&
 		    l->data[13] == cmd) {
 			/* TTL 4 and no repeater yet: the controller ignores other counts. */
-			zassert_equal(l->data[3], 0x40, "TTL or Repeater Count");
+			TEST_ASSERT(l->data[3] == 0x40, "TTL or Repeater Count");
 			return l;
 		}
 	}
@@ -1551,19 +1552,19 @@ static uint32_t smart_start_begin(void)
 	uint8_t dsk[ZWAVE_DSK_LEN];
 	const struct logged *l;
 
-	zassert_ok(zwave_app_reset_locally());
-	zassert_ok(zwave_app_dsk(dsk));
+	TEST_ASSERT_NO_MSG(zwave_app_reset_locally() == 0);
+	TEST_ASSERT_NO_MSG(zwave_app_dsk(dsk) == 0);
 	zwave_mac_set_promiscuous(&ctl.mac, true);
 	ctl.log_len = 0;
-	zassert_ok(zwave_app_smart_start());
+	TEST_ASSERT_NO_MSG(zwave_app_smart_start() == 0);
 	/* The requests of Long Range come first. */
 	k_sleep(K_SECONDS(2));
 	k_sleep(SETTLE);
 	l = find_explore(0x27);
-	zassert_not_null(l, "no SmartStart Prime");
-	zassert_equal(l->data[17], GENERIC_SWITCH, "not the NIF fields");
+	TEST_ASSERT(l != NULL, "no SmartStart Prime");
+	TEST_ASSERT(l->data[17] == GENERIC_SWITCH, "not the NIF fields");
 	k_sleep(K_SECONDS(4));
-	zassert_not_null(find_explore(0x28), "no SmartStart Inclusion Request");
+	TEST_ASSERT(find_explore(0x28) != NULL, "no SmartStart Inclusion Request");
 	zwave_mac_set_promiscuous(&ctl.mac, false);
 
 	return ss_home_id(&dsk[12]);
@@ -1584,9 +1585,9 @@ static void assign_ids(uint32_t home_id)
 	};
 
 	sys_put_be32(HOME_ID, &assign[3]);
-	zassert_ok(zwave_mac_send(&ctl.mac, &tx));
+	TEST_ASSERT_NO_MSG(zwave_mac_send(&ctl.mac, &tx) == 0);
 	k_sleep(SETTLE);
-	zassert_equal(zwave_nwk_node_id(zwave_app_nwk()), DUT);
+	TEST_ASSERT_NO_MSG(zwave_nwk_node_id(zwave_app_nwk()) == DUT);
 }
 
 /** Assign IDs on the Auth HomeID, then the neighbour discovery that ends inclusion. */
@@ -1599,25 +1600,25 @@ static void smart_start_include(uint32_t auth)
 }
 
 /** SmartStart inclusion with S2 bootstrapping (5006 clause 4.5.4.3.5). */
-ZTEST(zwave_app, test_smart_start)
+ZWAVE_TEST(test_smart_start, before, harness_stop)
 {
 	smart_start_include(smart_start_begin());
 	s2_bootstrap();
-	zassert_equal(zwave_nwk_node_id(zwave_app_nwk()), DUT);
-	zassert_equal(zwave_s2_highest(), ZWAVE_SEC_S2_UNAUTH);
+	TEST_ASSERT_NO_MSG(zwave_nwk_node_id(zwave_app_nwk()) == DUT);
+	TEST_ASSERT_NO_MSG(zwave_s2_highest() == ZWAVE_SEC_S2_UNAUTH);
 
 	/* In a network, SmartStart sends one Included Node Information instead. */
 	zwave_mac_set_promiscuous(&ctl.mac, true);
 	ctl.log_len = 0;
-	zassert_ok(zwave_app_smart_start());
+	TEST_ASSERT_NO_MSG(zwave_app_smart_start() == 0);
 	k_sleep(SETTLE);
 	zwave_mac_set_promiscuous(&ctl.mac, false);
-	zassert_not_null(find(&ctl, (const uint8_t[]){0x21}, 1), "no Explore Frame");
-	zassert_is_null(find_explore(0x27), "Prime while included");
+	TEST_ASSERT(find(&ctl, (const uint8_t[]){0x21}, 1) != NULL, "no Explore Frame");
+	TEST_ASSERT(find_explore(0x27) == NULL, "Prime while included");
 }
 
 /** A failed S2 bootstrapping after SmartStart: leave and return to SmartStart (4.5.4.3.6). */
-ZTEST(zwave_app, test_smart_start_failed)
+ZWAVE_TEST(test_smart_start_failed, before, harness_stop)
 {
 	smart_start_include(smart_start_begin());
 	CTL_SEND(0x9F, 0x04);
@@ -1625,13 +1626,13 @@ ZTEST(zwave_app, test_smart_start_failed)
 	CTL_SEND(0x9F, 0x06, 0x00, 0x02, 0x01, 0x04); /* not requested: KEX Fail */
 	k_sleep(K_SECONDS(2));
 	zwave_mac_set_promiscuous(&ctl.mac, false);
-	zassert_equal(zwave_nwk_node_id(zwave_app_nwk()), 0, "still included");
-	zassert_not_null(find_explore(0x27), "not back in SmartStart");
+	TEST_ASSERT(zwave_nwk_node_id(zwave_app_nwk()) == 0, "still included");
+	TEST_ASSERT(find_explore(0x27) != NULL, "not back in SmartStart");
 	zwave_nwk_smart_start_stop(zwave_app_nwk());
 }
 
 /** A SmartStart inclusion that stops after Assign IDs: leave and return to it (4.5.4.3.6). */
-ZTEST(zwave_app, test_smart_start_interrupted)
+ZWAVE_TEST(test_smart_start_interrupted, before, harness_stop)
 {
 	assign_ids(smart_start_begin());
 	zwave_mac_set_promiscuous(&ctl.mac, true);
@@ -1641,28 +1642,28 @@ ZTEST(zwave_app, test_smart_start_interrupted)
 	k_sleep(K_SECONDS(2));
 	k_sleep(SETTLE);
 	zwave_mac_set_promiscuous(&ctl.mac, false);
-	zassert_equal(zwave_nwk_node_id(zwave_app_nwk()), 0, "still included");
-	zassert_not_null(find_explore(0x27), "not back in SmartStart");
+	TEST_ASSERT(zwave_nwk_node_id(zwave_app_nwk()) == 0, "still included");
+	TEST_ASSERT(find_explore(0x27) != NULL, "not back in SmartStart");
 	zwave_nwk_smart_start_stop(zwave_app_nwk());
 }
 
 /** A classic one that stops there: in the network after a reboot too, and S2 may start. */
-ZTEST(zwave_app, test_inclusion_interrupted)
+ZWAVE_TEST(test_inclusion_interrupted, before, harness_stop)
 {
-	zassert_ok(zwave_app_reset_locally());
-	zassert_ok(zwave_app_learn_mode(true));
+	TEST_ASSERT_NO_MSG(zwave_app_reset_locally() == 0);
+	TEST_ASSERT_NO_MSG(zwave_app_learn_mode(true) == 0);
 	k_sleep(SETTLE);
 	assign_ids(zwave_nwk_home_id(zwave_app_nwk()));
 	k_sleep(K_MSEC(CONFIG_ZWAVE_NWK_LEARN_TIMEOUT_MS));
 	CTL_SEND(0x9F, 0x04);
-	zassert_not_null(find(&ctl, (const uint8_t[]){0x9F, 0x05}, 2), "S2 not started");
+	TEST_ASSERT(find(&ctl, (const uint8_t[]){0x9F, 0x05}, 2) != NULL, "S2 not started");
 	reboot();
-	zassert_equal(zwave_nwk_node_id(zwave_app_nwk()), DUT, "network forgotten");
-	zassert_equal(zwave_nwk_home_id(zwave_app_nwk()), HOME_ID);
+	TEST_ASSERT(zwave_nwk_node_id(zwave_app_nwk()) == DUT, "network forgotten");
+	TEST_ASSERT_NO_MSG(zwave_nwk_home_id(zwave_app_nwk()) == HOME_ID);
 }
 
 /** A bootstrapping command at the wrong Security Class gets KEX Fail AUTH (5046 4.2.6.6.5). */
-ZTEST(zwave_s2, test_kex_wrong_class)
+ZWAVE_TEST(test_s2_kex_wrong_class, before, harness_stop)
 {
 	zwave_s2_included();
 	CTL_SEND(0x9F, 0x04);
@@ -1670,11 +1671,11 @@ ZTEST(zwave_s2, test_kex_wrong_class)
 	/* Network Key Report sent non-securely instead of with the temporary key. */
 	CTL_SEND(0x9F, 0x0A, 0x01, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16);
 	EXPECT(&ctl, 0x9F, 0x07, 0x07);
-	zassert_equal(zwave_s2_highest(), ZWAVE_SEC_NONE);
+	TEST_ASSERT_NO_MSG(zwave_s2_highest() == ZWAVE_SEC_NONE);
 }
 
 /** Network Layer Security: state, then network commands only S2 encrypted (5046 4.2.7). */
-ZTEST(zwave_s2, test_nls)
+ZWAVE_TEST(test_s2_nls, before, harness_stop)
 {
 	const struct zwave_nwk_route *r;
 
@@ -1684,7 +1685,7 @@ ZTEST(zwave_s2, test_nls)
 
 	/* Before NLS, an Assign Return Route works non-securely. */
 	CTL_SEND(0x01, 0x0C, CTL, 0x01, OTHER, 0, 0, 0, 0x10);
-	zassert_not_null(zwave_nwk_return_route(zwave_app_nwk(), CTL, 0));
+	TEST_ASSERT_NO_MSG(zwave_nwk_return_route(zwave_app_nwk(), CTL, 0) != NULL);
 
 	CS_SEND(ZWAVE_SEC_S2_UNAUTH, 0x9F, 0x13, 0x01); /* NLS State Set: enable */
 	CS_SEND(ZWAVE_SEC_S2_UNAUTH, 0x9F, 0x11);
@@ -1692,27 +1693,27 @@ ZTEST(zwave_s2, test_nls)
 
 	/* Now non-securely it is ignored, S2 encrypted it works. */
 	CTL_SEND(0x01, 0x0C, OTHER, 0x01, CTL, 0, 0, 0, 0x10);
-	zassert_is_null(zwave_nwk_return_route(zwave_app_nwk(), OTHER, 0));
+	TEST_ASSERT_NO_MSG(zwave_nwk_return_route(zwave_app_nwk(), OTHER, 0) == NULL);
 	CS_SEND(ZWAVE_SEC_S2_UNAUTH, 0x01, 0x0C, OTHER, 0x01, CTL, 0, 0, 0, 0x10);
 	r = zwave_nwk_return_route(zwave_app_nwk(), OTHER, 0);
-	zassert_not_null(r);
-	zassert_equal(r->repeaters[0], CTL);
+	TEST_ASSERT_NO_MSG(r != NULL);
+	TEST_ASSERT_NO_MSG(r->repeaters[0] == CTL);
 
 	/* Answers to encrypted network commands are encrypted. */
 	CS_SEND(ZWAVE_SEC_S2_UNAUTH, 0x01, 0x05); /* Get Nodes In Range */
 	{
 		uint8_t pt[ZWAVE_RADIO_MAX_FRAME_SIZE];
 
-		zassert_equal(cs_decrypt(ZWAVE_SEC_S2_UNAUTH, pt), 3 + 29 + 1);
-		zassert_equal(pt[0], 0x01);
-		zassert_equal(pt[1], 0x06);
+		TEST_ASSERT_NO_MSG(cs_decrypt(ZWAVE_SEC_S2_UNAUTH, pt) == 3 + 29 + 1);
+		TEST_ASSERT_NO_MSG(pt[0] == 0x01);
+		TEST_ASSERT_NO_MSG(pt[1] == 0x06);
 	}
 	CTL_SEND(0x01, 0x05);
 	EXPECT_NONE(&ctl, 0x01, 0x06);
 
 	/* Node Information stays non-secure. */
 	CTL_SEND(0x01, 0x02);
-	zassert_not_null(find(&ctl, (const uint8_t[]){0x01, 0x01}, 2));
+	TEST_ASSERT_NO_MSG(find(&ctl, (const uint8_t[]){0x01, 0x01}, 2) != NULL);
 
 	/* NLS stays enabled across a reboot and cannot be disabled. */
 	reboot();
@@ -1721,7 +1722,7 @@ ZTEST(zwave_s2, test_nls)
 }
 
 /** NLS State Set in a Supervision Get: its status (5046 clause 4.2.7.11). */
-ZTEST(zwave_s2, test_nls_supervised)
+ZWAVE_TEST(test_s2_nls_supervised, before, harness_stop)
 {
 	s2_bootstrap();
 	CS_SEND(ZWAVE_SEC_S2_UNAUTH, 0x6C, 0x01, 0x01, 0x03, 0x9F, 0x13, 0x01);
@@ -1736,7 +1737,7 @@ ZTEST(zwave_s2, test_nls_supervised)
 	CS_SEND(ZWAVE_SEC_S2_UNAUTH, 0x6C, 0x01, 0x03, 0x09, 0x01, 0x0C, OTHER, 0x01, CTL, 0, 0, 0,
 		0x10);
 	CS_EXPECT(ZWAVE_SEC_S2_UNAUTH, 0x6C, 0x02, 0x03, 0xFF, 0x00);
-	zassert_not_null(zwave_nwk_return_route(zwave_app_nwk(), OTHER, 0));
+	TEST_ASSERT_NO_MSG(zwave_nwk_return_route(zwave_app_nwk(), OTHER, 0) != NULL);
 }
 
 /** Firmware Update Meta Data. */
@@ -1795,7 +1796,7 @@ static void expect_reboot(void)
 {
 	reboots = 0;
 	k_sleep(FW_REBOOT);
-	zassert_equal(reboots, 1, "no reboot");
+	TEST_ASSERT(reboots == 1, "no reboot");
 	memset(&zwave_app_workq, 0, sizeof(zwave_app_workq));
 	k_work_queue_start(&zwave_app_workq, workq_stack, K_THREAD_STACK_SIZEOF(workq_stack),
 			   CONFIG_ZWAVE_APP_THREAD_PRIORITY, NULL);
@@ -1825,8 +1826,8 @@ static void fw_img_init(void)
 	sys_put_be16(info.firmware_id, &fw_img.id_data[2]);
 	fw_img.tlvs.it_magic = IMAGE_TLV_INFO_MAGIC;
 
-	zassert_ok(flash_area_open(FW_SLOT, &fa));
-	zassert_ok(flash_area_erase(fa, 0, fa->fa_size));
+	TEST_ASSERT_NO_MSG(flash_area_open(FW_SLOT, &fa) == 0);
+	TEST_ASSERT_NO_MSG(flash_area_erase(fa, 0, fa->fa_size) == 0);
 	flash_area_close(fa);
 }
 
@@ -1873,14 +1874,15 @@ static void fw_check_stored(void)
 	static uint8_t buf[sizeof(fw_img)];
 	const struct flash_area *fa;
 
-	zassert_ok(flash_area_open(FW_SLOT, &fa));
-	zassert_ok(flash_area_read(fa, boot_get_image_start_offset(FW_SLOT), buf, sizeof(buf)));
-	zassert_mem_equal(buf, &fw_img, sizeof(buf));
+	TEST_ASSERT_NO_MSG(flash_area_open(FW_SLOT, &fa) == 0);
+	TEST_ASSERT_NO_MSG(
+		flash_area_read(fa, boot_get_image_start_offset(FW_SLOT), buf, sizeof(buf)) == 0);
+	TEST_ASSERT_NO_MSG(memcmp(buf, &fw_img, sizeof(buf)) == 0);
 	flash_area_close(fa);
 }
 
 /** Meta data (5046 clause 3.2.22), and nothing by broadcast. */
-ZTEST(zwave_app, test_fw_meta_data)
+ZWAVE_TEST(test_fw_meta_data, before, harness_stop)
 {
 	static const uint8_t get[] = {FW_CC, 0x01};
 
@@ -1893,7 +1895,7 @@ ZTEST(zwave_app, test_fw_meta_data)
 }
 
 /** A good image is stored and boots next; a corrupted and a lost report are requested again. */
-ZTEST(zwave_app, test_fw_update)
+ZWAVE_TEST(test_fw_update, before, harness_stop)
 {
 	fw_img_init();
 	fw_request(13, false, 0xFF);
@@ -1906,12 +1908,12 @@ ZTEST(zwave_app, test_fw_update)
 	k_sleep(FW_RETRY);
 	fw_transfer(0xFF);
 	fw_check_stored();
-	zassert_equal(mcuboot_swap_type(), BOOT_SWAP_TYPE_TEST);
+	TEST_ASSERT_NO_MSG(mcuboot_swap_type() == BOOT_SWAP_TYPE_TEST);
 	expect_reboot();
 }
 
 /** Version 1 controllers send neither target nor fragment size, and know two error codes. */
-ZTEST(zwave_app, test_fw_update_v1)
+ZWAVE_TEST(test_fw_update_v1, before, harness_stop)
 {
 	fw_img_init();
 	fw_img.hdr.ih_magic = 0;
@@ -1934,17 +1936,17 @@ static void fw_activate(uint16_t crc_error, uint8_t status)
 }
 
 /** Delayed activation: only the right Activation Set boots the image. */
-ZTEST(zwave_app, test_fw_activation)
+ZWAVE_TEST(test_fw_activation, before, harness_stop)
 {
 	fw_img_init();
 	fw_request(13, true, 0xFF);
 	fw_transfer(0xFD);
-	zassert_equal(mcuboot_swap_type(), BOOT_SWAP_TYPE_NONE);
+	TEST_ASSERT_NO_MSG(mcuboot_swap_type() == BOOT_SWAP_TYPE_NONE);
 
 	fw_activate(1, 0x00);
-	zassert_equal(mcuboot_swap_type(), BOOT_SWAP_TYPE_NONE);
+	TEST_ASSERT_NO_MSG(mcuboot_swap_type() == BOOT_SWAP_TYPE_NONE);
 	fw_activate(0, 0xFF);
-	zassert_equal(mcuboot_swap_type(), BOOT_SWAP_TYPE_TEST);
+	TEST_ASSERT_NO_MSG(mcuboot_swap_type() == BOOT_SWAP_TYPE_TEST);
 	expect_reboot();
 }
 
@@ -1952,11 +1954,11 @@ ZTEST(zwave_app, test_fw_activation)
 static void fw_reboot(void)
 {
 	reboot();
-	zassert_ok(zwave_app_start(HOME_ID, DUT));
+	TEST_ASSERT_NO_MSG(zwave_app_start(HOME_ID, DUT) == 0);
 }
 
 /** An image waits for its activation over a reboot, but only while it may be activated. */
-ZTEST(zwave_app, test_fw_activation_after_reboot)
+ZWAVE_TEST(test_fw_activation_after_reboot, before, harness_stop)
 {
 	fw_img_init();
 	fw_request(13, true, 0xFF);
@@ -1964,7 +1966,7 @@ ZTEST(zwave_app, test_fw_activation_after_reboot)
 	fw_reboot();
 	fw_activate(1, 0x00);
 	fw_activate(0, 0xFF);
-	zassert_equal(mcuboot_swap_type(), BOOT_SWAP_TYPE_TEST);
+	TEST_ASSERT_NO_MSG(mcuboot_swap_type() == BOOT_SWAP_TYPE_TEST);
 	expect_reboot();
 	/* Activated once, it is not offered again. */
 	fw_reboot();
@@ -1982,14 +1984,14 @@ ZTEST(zwave_app, test_fw_activation_after_reboot)
 	fw_img_init();
 	fw_request(13, true, 0xFF);
 	fw_transfer(0xFD);
-	zassert_ok(zwave_app_reset_locally());
+	TEST_ASSERT_NO_MSG(zwave_app_reset_locally() == 0);
 	fw_reboot();
 	fw_activate(0, 0x00);
-	zassert_equal(mcuboot_swap_type(), BOOT_SWAP_TYPE_NONE);
+	TEST_ASSERT_NO_MSG(mcuboot_swap_type() == BOOT_SWAP_TYPE_NONE);
 }
 
 /** Requests the node must reject. */
-ZTEST(zwave_app, test_fw_request_rejected)
+ZWAVE_TEST(test_fw_request_rejected, before, harness_stop)
 {
 	static const uint8_t busy[] = {FW_CC, 0x03, 0x12, 0x34,        0x56, 0x78, 0,
 				       0,     0,    0,    FW_FRAGMENT, 0,    3};
@@ -2018,21 +2020,23 @@ ZTEST(zwave_app, test_fw_request_rejected)
 	expect_reboot();
 
 	/* While the running image is unconfirmed, the upload slot holds the one to revert to. */
-	zassert_ok(flash_area_open(FW_SLOT, &fa));
-	zassert_ok(flash_area_read(fa, fa->fa_size - FW_MAGIC_LEN, magic, FW_MAGIC_LEN));
-	zassert_true(memcmp(magic, erased, FW_MAGIC_LEN) != 0);
+	TEST_ASSERT_NO_MSG(flash_area_open(FW_SLOT, &fa) == 0);
+	TEST_ASSERT_NO_MSG(flash_area_read(fa, fa->fa_size - FW_MAGIC_LEN, magic, FW_MAGIC_LEN) ==
+			   0);
+	TEST_ASSERT_NO_MSG(memcmp(magic, erased, FW_MAGIC_LEN) != 0);
 	flash_area_close(fa);
-	zassert_ok(flash_area_open(FW_RUN_SLOT, &fa));
-	zassert_ok(flash_area_write(fa, fa->fa_size - FW_MAGIC_LEN, magic, FW_MAGIC_LEN));
+	TEST_ASSERT_NO_MSG(flash_area_open(FW_RUN_SLOT, &fa) == 0);
+	TEST_ASSERT_NO_MSG(flash_area_write(fa, fa->fa_size - FW_MAGIC_LEN, magic, FW_MAGIC_LEN) ==
+			   0);
 	fw_request(13, false, 0x03);
-	zassert_ok(boot_write_img_confirmed());
+	TEST_ASSERT_NO_MSG(boot_write_img_confirmed() == 0);
 	fw_request(13, false, 0xFF);
-	zassert_ok(flash_area_erase(fa, 0, fa->fa_size));
+	TEST_ASSERT_NO_MSG(flash_area_erase(fa, 0, fa->fa_size) == 0);
 	flash_area_close(fa);
 }
 
 /** Images the node must not boot. */
-ZTEST(zwave_app, test_fw_bad_image)
+ZWAVE_TEST(test_fw_bad_image, before, harness_stop)
 {
 	/* The controller aborts by corrupting the last report's data. */
 	fw_img_init();
@@ -2067,12 +2071,12 @@ ZTEST(zwave_app, test_fw_bad_image)
 
 	reboots = 0;
 	k_sleep(FW_REBOOT);
-	zassert_equal(reboots, 0);
-	zassert_equal(mcuboot_swap_type(), BOOT_SWAP_TYPE_NONE);
+	TEST_ASSERT_NO_MSG(reboots == 0);
+	TEST_ASSERT_NO_MSG(mcuboot_swap_type() == BOOT_SWAP_TYPE_NONE);
 }
 
 /** A transfer that stops is given up, and leaving the network ends one. */
-ZTEST(zwave_app, test_fw_timeout)
+ZWAVE_TEST(test_fw_timeout, before, harness_stop)
 {
 	fw_img_init();
 	fw_request(13, false, 0xFF);
@@ -2083,8 +2087,86 @@ ZTEST(zwave_app, test_fw_timeout)
 	EXPECT(&ctl, FW_CC, 0x07, 0x01, 0x00, 0x00);
 
 	fw_request(13, false, 0xFF);
-	zassert_ok(zwave_app_reset_locally());
+	TEST_ASSERT_NO_MSG(zwave_app_reset_locally() == 0);
 	ctl.log_len = 0;
 	k_sleep(FW_RETRY);
 	EXPECT_NONE(&ctl, FW_CC);
+}
+
+static const struct bst_test_instance app_tests[] = {
+	{.test_id = "nif", .test_main_f = test_nif},
+	{.test_id = "zwave_plus_info", .test_main_f = test_zwave_plus_info},
+	{.test_id = "version", .test_main_f = test_version},
+	{.test_id = "manufacturer_specific", .test_main_f = test_manufacturer_specific},
+	{.test_id = "binary_switch_and_basic", .test_main_f = test_binary_switch_and_basic},
+	{.test_id = "lifeline_reports", .test_main_f = test_lifeline_reports},
+	{.test_id = "battery", .test_main_f = test_battery},
+	{.test_id = "listening_sleeping", .test_main_f = test_listening_sleeping},
+	{.test_id = "multi_channel_association", .test_main_f = test_multi_channel_association},
+	{.test_id = "association_set_status", .test_main_f = test_association_set_status},
+	{.test_id = "association_group_info", .test_main_f = test_association_group_info},
+	{.test_id = "supervision", .test_main_f = test_supervision},
+	{.test_id = "supervision_nested", .test_main_f = test_supervision_nested},
+	{.test_id = "indicator_status", .test_main_f = test_indicator_status},
+	{.test_id = "indicator_end", .test_main_f = test_indicator_end},
+	{.test_id = "indicator_reset", .test_main_f = test_indicator_reset},
+	{.test_id = "indicator_identify", .test_main_f = test_indicator_identify},
+	{.test_id = "powerlevel", .test_main_f = test_powerlevel},
+	{.test_id = "powerlevel_long", .test_main_f = test_powerlevel_long},
+	{.test_id = "device_reset_locally", .test_main_f = test_device_reset_locally},
+	{.test_id = "transport_service_fcs", .test_main_f = test_transport_service_fcs},
+	{.test_id = "transport_service_receive", .test_main_f = test_transport_service_receive},
+	{.test_id = "transport_service_extension", .test_main_f = test_transport_service_extension},
+	{.test_id = "transport_service_broadcast", .test_main_f = test_transport_service_broadcast},
+	{.test_id = "transport_service_lost_segment",
+	 .test_main_f = test_transport_service_lost_segment},
+	{.test_id = "transport_service_lost_first",
+	 .test_main_f = test_transport_service_lost_first},
+	{.test_id = "transport_service_lost_last", .test_main_f = test_transport_service_lost_last},
+	{.test_id = "transport_service_busy", .test_main_f = test_transport_service_busy},
+	{.test_id = "transport_service_send", .test_main_f = test_transport_service_send},
+	{.test_id = "transport_service_tie", .test_main_f = test_transport_service_tie},
+	{.test_id = "transport_service_wait", .test_main_f = test_transport_service_wait},
+	{.test_id = "storage", .test_main_f = test_storage},
+	{.test_id = "s2_bootstrap", .test_main_f = test_s2_bootstrap},
+	{.test_id = "s2_duplicate", .test_main_f = test_s2_duplicate},
+	{.test_id = "s2_reset_locally", .test_main_f = test_s2_reset_locally},
+	{.test_id = "s2_lifeline_supervised", .test_main_f = test_s2_lifeline_supervised},
+	{.test_id = "s2_lifeline_controller_restart",
+	 .test_main_f = test_s2_lifeline_controller_restart},
+	{.test_id = "s2_lifeline_unconfirmed", .test_main_f = test_s2_lifeline_unconfirmed},
+	{.test_id = "s2_kex_checks", .test_main_f = test_s2_kex_checks},
+	{.test_id = "s2_two_keys", .test_main_f = test_s2_two_keys},
+	{.test_id = "s2_no_keys", .test_main_f = test_s2_no_keys},
+	{.test_id = "s2_kex_set_echo", .test_main_f = test_s2_kex_set_echo},
+	{.test_id = "s2_kex_set_reserved", .test_main_f = test_s2_kex_set_reserved},
+	{.test_id = "s2_interrupts", .test_main_f = test_s2_interrupts},
+	{.test_id = "s2_timers_kex_set", .test_main_f = test_s2_timers_kex_set},
+	{.test_id = "s2_timers_echo", .test_main_f = test_s2_timers_echo},
+	{.test_id = "s2_timers_short", .test_main_f = test_s2_timers_short},
+	{.test_id = "s2_multicast", .test_main_f = test_s2_multicast},
+	{.test_id = "s2_multicast_groups", .test_main_f = test_s2_multicast_groups},
+	{.test_id = "s2_multicast_forget", .test_main_f = test_s2_multicast_forget},
+	{.test_id = "s2_multicast_supervised_mos", .test_main_f = test_s2_multicast_supervised_mos},
+	{.test_id = "smart_start", .test_main_f = test_smart_start},
+	{.test_id = "smart_start_failed", .test_main_f = test_smart_start_failed},
+	{.test_id = "smart_start_interrupted", .test_main_f = test_smart_start_interrupted},
+	{.test_id = "inclusion_interrupted", .test_main_f = test_inclusion_interrupted},
+	{.test_id = "s2_kex_wrong_class", .test_main_f = test_s2_kex_wrong_class},
+	{.test_id = "s2_nls", .test_main_f = test_s2_nls},
+	{.test_id = "s2_nls_supervised", .test_main_f = test_s2_nls_supervised},
+	{.test_id = "fw_meta_data", .test_main_f = test_fw_meta_data},
+	{.test_id = "fw_update", .test_main_f = test_fw_update},
+	{.test_id = "fw_update_v1", .test_main_f = test_fw_update_v1},
+	{.test_id = "fw_activation", .test_main_f = test_fw_activation},
+	{.test_id = "fw_activation_after_reboot", .test_main_f = test_fw_activation_after_reboot},
+	{.test_id = "fw_request_rejected", .test_main_f = test_fw_request_rejected},
+	{.test_id = "fw_bad_image", .test_main_f = test_fw_bad_image},
+	{.test_id = "fw_timeout", .test_main_f = test_fw_timeout},
+	BSTEST_END_MARKER,
+};
+
+struct bst_test_list *app_tests_install(struct bst_test_list *tests)
+{
+	return bst_add_tests(tests, app_tests);
 }

@@ -13,4 +13,4 @@ printf '%s : "%s"\n' "0 2" ${channel}_cut.txt "2 0" ${channel}_cut.txt > ${chann
 # With these the controller once sent while the FL node, out of its range, acknowledged a reply
 SEED=${SEED:-11}
 CHANNEL_ARGS="-file=${channel}.txt"
-run_zwave_test ${exe} 3 -flash_in_ram
+run_zwave_test ${exe} 3 fl_node_behind_repeater node -flash_in_ram

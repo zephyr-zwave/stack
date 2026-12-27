@@ -3,4 +3,4 @@
 
 source $(dirname "${BASH_SOURCE[0]}")/../../../common/run.source
 
-run_zwave_case tests_bsim_zwave_app_prj_conf 3 zwave_lr::test_smart_start_eu -flash_in_ram
+run_zwave_case tests_bsim_zwave_app_prj_conf 3 lr_smart_start_eu -flash_in_ram

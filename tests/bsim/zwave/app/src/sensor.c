@@ -39,8 +39,8 @@ static void grant(void)
 
 	s->granted = BIT(AUTH - 1);
 	memcpy(s->keys[AUTH - 1], net_key, S2_KEY_LEN);
-	zassert_ok(s2_network_key_expand(net_key, &cs.keys[AUTH]));
-	zassert_ok(zwave_app_start(HOME_ID, DUT));
+	TEST_ASSERT_NO_MSG(s2_network_key_expand(net_key, &cs.keys[AUTH]) == 0);
+	TEST_ASSERT_NO_MSG(zwave_app_start(HOME_ID, DUT) == 0);
 }
 
 /** Wake the node by hand, and take its Wake Up Notification. */
@@ -72,35 +72,31 @@ static void set_up(void)
 	CS_SEND(AUTH, 0x85, 0x01, 0x01, CTL);
 	CS_SEND(AUTH, SET_60_S);
 	k_sleep(ASLEEP);
-	zassert_true(asleep(), "awake without a Wake Up period");
+	TEST_ASSERT(asleep(), "awake without a Wake Up period");
 	ctl.log_len = 0;
 }
 
-static void before(void *fixture)
+static void before(void)
 {
-	ARG_UNUSED(fixture);
-
 	memset(&cs, 0, sizeof(cs));
 	harness_start(&info, &cb);
 }
 
-ZTEST_SUITE(zwave_sensor, NULL, NULL, before, harness_stop, NULL);
-
 /** 5046 8.4.7.1: not listening, and no FL node. */
-ZTEST(zwave_sensor, test_nif)
+ZWAVE_TEST(test_nif, before, harness_stop)
 {
 	const struct logged *l;
 
 	CTL_SEND(0x01, 0x02);
 	l = find(&ctl, (const uint8_t[]){0x01, 0x01}, 2);
-	zassert_not_null(l, "no Node Information Frame");
-	zassert_equal(l->data[2] & 0x80, 0, "listening: %02x", l->data[2]);
-	zassert_equal(l->data[3] & 0x60, 0, "frequently listening: %02x", l->data[3]);
-	zassert_equal(l->data[5], 0x07);
+	TEST_ASSERT(l != NULL, "no Node Information Frame");
+	TEST_ASSERT((l->data[2] & 0x80) == 0, "listening: %02x", l->data[2]);
+	TEST_ASSERT((l->data[3] & 0x60) == 0, "frequently listening: %02x", l->data[3]);
+	TEST_ASSERT_NO_MSG(l->data[5] == 0x07);
 }
 
 /** 5046 3.2.48: it sleeps, and only after a Wake Up Notification it listens for a while. */
-ZTEST(zwave_sensor, test_wake_up_period)
+ZWAVE_TEST(test_wake_up_period, before, harness_stop)
 {
 	const uint8_t get[] = {0x01, 0x00};
 	const struct zwave_mac_tx tx = {
@@ -114,7 +110,7 @@ ZTEST(zwave_sensor, test_wake_up_period)
 	};
 
 	set_up();
-	zassert_equal(zwave_mac_send(&ctl.mac, &tx), -ETIMEDOUT, "heard while asleep");
+	TEST_ASSERT(zwave_mac_send(&ctl.mac, &tx) == -ETIMEDOUT, "heard while asleep");
 
 	press();
 	/* Each command starts the 10 s anew (5046 8.2.8.2). */
@@ -122,18 +118,18 @@ ZTEST(zwave_sensor, test_wake_up_period)
 	CS_SEND(AUTH, 0x84, 0x05);
 	CS_EXPECT(AUTH, 0x84, 0x06, 0x00, 0x00, 60, CTL);
 	k_sleep(K_SECONDS(9));
-	zassert_false(asleep(), "asleep within 10 s of a command");
+	TEST_ASSERT(!asleep(), "asleep within 10 s of a command");
 	k_sleep(K_SECONDS(2));
-	zassert_true(asleep(), "awake 10 s after the last command");
+	TEST_ASSERT(asleep(), "awake 10 s after the last command");
 
 	/* No More Information ends it at once. */
 	press();
 	CS_SEND(AUTH, 0x84, 0x08);
-	zassert_true(asleep(), "awake after No More Information");
+	TEST_ASSERT(asleep(), "awake after No More Information");
 }
 
 /** 5046 3.2.49: the interval wakes it, and is one of those it supports. */
-ZTEST(zwave_sensor, test_interval)
+ZWAVE_TEST(test_interval, before, harness_stop)
 {
 	set_up();
 	k_sleep(K_SECONDS(60));
@@ -157,27 +153,27 @@ ZTEST(zwave_sensor, test_interval)
 	ctl.log_len = 0;
 	/* Longer than the shortest interval, which 0 must not be taken for. */
 	k_sleep(K_SECONDS(70));
-	zassert_is_null(find(&ctl, (const uint8_t[]){0x9F, 0x03}, 2), "woke without a timer");
+	TEST_ASSERT(find(&ctl, (const uint8_t[]){0x9F, 0x03}, 2) == NULL, "woke without a timer");
 }
 
 /** The interval and destination survive a restart. */
-ZTEST(zwave_sensor, test_stored)
+ZWAVE_TEST(test_stored, before, harness_stop)
 {
 	set_up();
 	/* The key, which a bootstrapping would have stored. */
 	zwave_store_s2();
 
-	zassert_ok(zwave_mac_stop(&zwave_app_nwk()->mac));
-	zassert_ok(zwave_app_init(radio_b, &info, &cb));
-	zassert_ok(settings_load());
-	zassert_ok(zwave_app_start(HOME_ID, DUT));
+	TEST_ASSERT_NO_MSG(zwave_mac_stop(&zwave_app_nwk()->mac) == 0);
+	TEST_ASSERT_NO_MSG(zwave_app_init(radio_b, &info, &cb) == 0);
+	TEST_ASSERT_NO_MSG(settings_load() == 0);
+	TEST_ASSERT_NO_MSG(zwave_app_start(HOME_ID, DUT) == 0);
 	ctl.log_len = 0;
 	k_sleep(K_SECONDS(61));
-	zassert_not_null(find(&ctl, (const uint8_t[]){0x9F}, 1), "no Wake Up after a restart");
+	TEST_ASSERT(find(&ctl, (const uint8_t[]){0x9F}, 1) != NULL, "no Wake Up after a restart");
 }
 
 /** 5046 2.2.76: the door's events, sent while asleep, and what the node supports. */
-ZTEST(zwave_sensor, test_notification)
+ZWAVE_TEST(test_notification, before, harness_stop)
 {
 	uint8_t session;
 
@@ -232,19 +228,34 @@ ZTEST(zwave_sensor, test_notification)
 	ctl.log_len = 0;
 	zwave_app_door_update(true);
 	k_sleep(SETTLE);
-	zassert_equal(ctl.log_len, 0, "reported though turned off");
+	TEST_ASSERT(ctl.log_len == 0, "reported though turned off");
 }
 
 /** Out of a network it sleeps, also between SmartStart requests. */
-ZTEST(zwave_sensor, test_smart_start_sleeps)
+ZWAVE_TEST(test_smart_start_sleeps, before, harness_stop)
 {
-	zassert_ok(zwave_app_start(0, 0));
+	TEST_ASSERT_NO_MSG(zwave_app_start(0, 0) == 0);
 	k_sleep(ASLEEP);
-	zassert_true(asleep(), "awake in no network");
+	TEST_ASSERT(asleep(), "awake in no network");
 
-	zassert_ok(zwave_app_smart_start());
+	TEST_ASSERT_NO_MSG(zwave_app_smart_start() == 0);
 	/* A Prime, and 4 s later an Inclusion Request, each with time to answer. */
 	k_sleep(K_SECONDS(8));
 	k_sleep(ASLEEP);
-	zassert_true(asleep(), "awake between SmartStart requests");
+	TEST_ASSERT(asleep(), "awake between SmartStart requests");
+}
+
+static const struct bst_test_instance sensor_tests[] = {
+	{.test_id = "nif", .test_main_f = test_nif},
+	{.test_id = "wake_up_period", .test_main_f = test_wake_up_period},
+	{.test_id = "interval", .test_main_f = test_interval},
+	{.test_id = "stored", .test_main_f = test_stored},
+	{.test_id = "notification", .test_main_f = test_notification},
+	{.test_id = "smart_start_sleeps", .test_main_f = test_smart_start_sleeps},
+	BSTEST_END_MARKER,
+};
+
+struct bst_test_list *sensor_tests_install(struct bst_test_list *tests)
+{
+	return bst_add_tests(tests, sensor_tests);
 }

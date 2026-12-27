@@ -12,4 +12,4 @@ printf '0 200\n' > ${channel}_apart.txt
 printf '%s : "%s"\n' "0 2" ${channel}_apart.txt "2 0" ${channel}_apart.txt > ${channel}.txt
 
 CHANNEL_ARGS="-file=${channel}.txt"
-run_zwave_test ${exe} 3 -flash_in_ram
+run_zwave_test ${exe} 3 over_repeater node -flash_in_ram

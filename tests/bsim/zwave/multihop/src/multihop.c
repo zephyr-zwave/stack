@@ -17,7 +17,7 @@
 #include <zephyr/drivers/zwave_radio.h>
 #include <zephyr/kernel.h>
 #include <zephyr/zwave/nwk.h>
-#include <zephyr/ztest.h>
+#include "zwave_test.h"
 
 /** Device numbers of the two ends; NodeIDs are one higher. */
 #define DEV_SOURCE            0
@@ -86,7 +86,7 @@ static void node_start(void)
 /** Wait for a stage of multihop.sh; the previous one must be over. */
 static void stage(int64_t start_ms)
 {
-	zassert_true(k_uptime_get() < start_ms, "the test takes too long");
+	TEST_ASSERT(k_uptime_get() < start_ms, "the test takes too long");
 	k_sleep(K_TIMEOUT_ABS_MS(start_ms + STAGE_MARGIN_MS));
 }
 
@@ -118,9 +118,9 @@ static void request(uint8_t len)
 	const uint8_t before = requests;
 	int64_t took;
 
-	zassert_true(try_request(len, &took), "not answered");
-	zassert_true(took < ROUTED_MAX_MS, "took %lld ms", took);
-	zassert_equal(requests, before + 1, "arrived %u times", requests - before);
+	TEST_ASSERT(try_request(len, &took), "not answered");
+	TEST_ASSERT(took < ROUTED_MAX_MS, "took %lld ms", took);
+	TEST_ASSERT(requests == before + 1, "arrived %u times", requests - before);
 }
 
 /** The last route that worked to the destination, or NULL. */
@@ -142,13 +142,13 @@ static void explore_and_use(uint8_t len)
 
 	memset(nwk.last_route_dst, ZWAVE_NODE_ID_UNINIT, sizeof(nwk.last_route_dst));
 	if (try_request(len, NULL)) {
-		zassert_equal(requests, before + 1, "arrived %u times", requests - before);
+		TEST_ASSERT(requests == before + 1, "arrived %u times", requests - before);
 	} else {
 		/* Nobody sends a lost Explore Frame or Search Result again: the user does. */
 		explores_lost++;
-		zassert_true(try_request(len, NULL), "lost twice");
+		TEST_ASSERT(try_request(len, NULL), "lost twice");
 	}
-	zassert_not_null(last_route(), "no route found");
+	TEST_ASSERT(last_route() != NULL, "no route found");
 	request(len);
 }
 
@@ -157,13 +157,13 @@ static void check_route(const uint8_t *repeaters, uint8_t hops)
 {
 	const struct zwave_nwk_route *r = last_route();
 
-	zassert_not_null(r, "no route");
-	zassert_equal(r->hops, hops, "%u repeaters", r->hops);
-	zassert_mem_equal(r->repeaters, repeaters, hops);
+	TEST_ASSERT(r != NULL, "no route");
+	TEST_ASSERT(r->hops == hops, "%u repeaters", r->hops);
+	TEST_ASSERT_NO_MSG(memcmp(r->repeaters, repeaters, hops) == 0);
 }
 
 /** Routes, Routed Errors and Explore Frames over several hops (5006 clauses 4.2.3, 4.5.1). */
-ZTEST(zwave_multihop, test_four_repeaters)
+ZWAVE_TEST(test_four_repeaters, node_start, zwave_no_fixture)
 {
 	static const uint8_t line[] = {2, 3, 4, 5};
 	static const uint8_t detour[] = {2, 3, 5};
@@ -177,7 +177,7 @@ ZTEST(zwave_multihop, test_four_repeaters)
 	};
 	memcpy(assigned.route[0][0].repeaters, line, sizeof(line));
 	zwave_nwk_set_routes(&nwk, &assigned);
-	zassert_true(try_request(REQUEST_LEN, NULL), "not answered");
+	TEST_ASSERT(try_request(REQUEST_LEN, NULL), "not answered");
 	request(REQUEST_LONG_LEN);
 	check_route(line, sizeof(line));
 
@@ -189,8 +189,8 @@ ZTEST(zwave_multihop, test_four_repeaters)
 
 	/* The third repeater loses the fourth: its Routed Error comes back over two others. */
 	stage(LINE_CUT_MS);
-	zassert_equal(zwave_nwk_send(&nwk, DESTINATION, req, sizeof(req)), -ETIMEDOUT);
-	zassert_true(nwk.routed_error, "no Routed Error");
+	TEST_ASSERT_NO_MSG(zwave_nwk_send(&nwk, DESTINATION, req, sizeof(req)) == -ETIMEDOUT);
+	TEST_ASSERT(nwk.routed_error, "no Routed Error");
 
 	/* The second one hears the fourth now. */
 	stage(DETOUR_MS);
@@ -202,18 +202,36 @@ ZTEST(zwave_multihop, test_four_repeaters)
 	for (int i = 0; i < EXPLORES; i++) {
 		explore_and_use(i % 2 == 0 ? REQUEST_LEN : REQUEST_LONG_LEN);
 	}
-	zassert_true(explores_lost <= EXPLORES_LOST_MAX, "%u Explore Frames lost", explores_lost);
+	TEST_ASSERT(explores_lost <= EXPLORES_LOST_MAX, "%u Explore Frames lost", explores_lost);
 }
 
-ZTEST_SUITE(zwave_multihop, NULL, NULL, NULL, NULL, NULL);
-
-/** Run the test on the source; the other devices are its network. */
-void test_main(void)
+/** Be a repeater or the destination, until the simulation ends. */
+static void node_main(void)
 {
+	TEST_PASS("node");
 	node_start();
-	if (get_device_nbr() != DEV_SOURCE) {
-		k_sleep(K_FOREVER);
-	}
-	ztest_run_all(NULL, false, 1, 1);
-	ztest_verify_all_test_suites_ran();
+	k_sleep(K_FOREVER);
+}
+
+static const struct bst_test_instance multihop_tests[] = {
+	{.test_id = "four_repeaters", .test_main_f = test_four_repeaters},
+	{.test_id = "node", .test_main_f = node_main},
+	BSTEST_END_MARKER,
+};
+
+struct bst_test_list *multihop_tests_install(struct bst_test_list *tests)
+{
+	return bst_add_tests(tests, multihop_tests);
+}
+
+bst_test_install_t test_installers[] = {
+	multihop_tests_install,
+	NULL,
+};
+
+int main(void)
+{
+	bst_main();
+
+	return 0;
 }

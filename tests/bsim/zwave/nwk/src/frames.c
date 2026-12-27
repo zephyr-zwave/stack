@@ -8,29 +8,30 @@
  */
 
 #include <string.h>
-#include <zephyr/ztest.h>
+#include "zwave_test.h"
 
 #include "nwk_internal.h"
 
 /** 5006 Figure 4.13: the routed frame from NodeID 1 over repeaters 2 and 3, Hops 0. */
-ZTEST(zwave_nwk_frames, test_rhdr_figure_4_13)
+ZWAVE_TEST(test_frames_rhdr_figure_4_13, zwave_no_fixture, zwave_no_fixture)
 {
 	static const uint8_t expected[] = {0x00, 0x20, 0x02, 0x03};
 	struct zwave_nwk_rhdr h = {.repeaters = 2, .repeater = {2, 3}};
 	struct zwave_nwk_rhdr d;
 	uint8_t buf[16];
 
-	zassert_equal(zwave_nwk_rhdr_encode(&h, buf, sizeof(buf)), sizeof(expected));
-	zassert_mem_equal(buf, expected, sizeof(expected));
-	zassert_equal(zwave_nwk_rhdr_decode(buf, sizeof(expected), false, &d), sizeof(expected));
-	zassert_equal(d.repeaters, 2);
-	zassert_equal(d.hops, 0);
-	zassert_false(d.reply || d.r_ack || d.r_err);
-	zassert_mem_equal(d.repeater, h.repeater, 2);
+	TEST_ASSERT_NO_MSG(zwave_nwk_rhdr_encode(&h, buf, sizeof(buf)) == sizeof(expected));
+	TEST_ASSERT_NO_MSG(memcmp(buf, expected, sizeof(expected)) == 0);
+	TEST_ASSERT_NO_MSG(zwave_nwk_rhdr_decode(buf, sizeof(expected), false, &d) ==
+			   sizeof(expected));
+	TEST_ASSERT_NO_MSG(d.repeaters == 2);
+	TEST_ASSERT_NO_MSG(d.hops == 0);
+	TEST_ASSERT_NO_MSG(!(d.reply || d.r_ack || d.r_err));
+	TEST_ASSERT_NO_MSG(memcmp(d.repeater, h.repeater, 2) == 0);
 }
 
 /** 5006 Table 4.6: channel configuration 3 has Destination Wake Up after the repeaters. */
-ZTEST(zwave_nwk_frames, test_rhdr_ch3)
+ZWAVE_TEST(test_frames_rhdr_ch3, zwave_no_fixture, zwave_no_fixture)
 {
 	static const uint8_t expected[] = {0x00, 0x20, 0x02, 0x03, 0x02};
 	const struct zwave_nwk_rhdr h = {.ch3 = true,
@@ -41,19 +42,20 @@ ZTEST(zwave_nwk_frames, test_rhdr_ch3)
 	struct zwave_nwk_rhdr d;
 	uint8_t buf[16];
 
-	zassert_equal(zwave_nwk_rhdr_encode(&h, buf, sizeof(buf)), sizeof(expected));
-	zassert_mem_equal(buf, expected, sizeof(expected));
-	zassert_equal(zwave_nwk_rhdr_encode(&h, buf, sizeof(expected) - 1), -ENOMEM);
-	zassert_equal(zwave_nwk_rhdr_decode(expected, sizeof(expected), true, &d),
-		      sizeof(expected));
-	zassert_true(d.ch3);
-	zassert_equal(d.dst_wake_up, ZWAVE_NWK_DST_WAKE_UP_FRAGMENTED);
-	zassert_mem_equal(d.repeater, h.repeater, 2);
-	zassert_equal(zwave_nwk_rhdr_decode(expected, sizeof(expected) - 1, true, &d), -EBADMSG);
+	TEST_ASSERT_NO_MSG(zwave_nwk_rhdr_encode(&h, buf, sizeof(buf)) == sizeof(expected));
+	TEST_ASSERT_NO_MSG(memcmp(buf, expected, sizeof(expected)) == 0);
+	TEST_ASSERT_NO_MSG(zwave_nwk_rhdr_encode(&h, buf, sizeof(expected) - 1) == -ENOMEM);
+	TEST_ASSERT_NO_MSG(zwave_nwk_rhdr_decode(expected, sizeof(expected), true, &d) ==
+			   sizeof(expected));
+	TEST_ASSERT_NO_MSG(d.ch3);
+	TEST_ASSERT_NO_MSG(d.dst_wake_up == ZWAVE_NWK_DST_WAKE_UP_FRAGMENTED);
+	TEST_ASSERT_NO_MSG(memcmp(d.repeater, h.repeater, 2) == 0);
+	TEST_ASSERT_NO_MSG(zwave_nwk_rhdr_decode(expected, sizeof(expected) - 1, true, &d) ==
+			   -EBADMSG);
 }
 
 /** Routed Acknowledgement and Routed Error subfields (5006 Tables 4.12, 4.13). */
-ZTEST(zwave_nwk_frames, test_rhdr_reply)
+ZWAVE_TEST(test_frames_rhdr_reply, zwave_no_fixture, zwave_no_fixture)
 {
 	struct zwave_nwk_rhdr ack = {.r_ack = true,
 				     .reply = true,
@@ -69,22 +71,22 @@ ZTEST(zwave_nwk_frames, test_rhdr_reply)
 	struct zwave_nwk_rhdr d;
 	uint8_t buf[16];
 
-	zassert_equal(zwave_nwk_rhdr_encode(&ack, buf, sizeof(buf)), 3);
-	zassert_equal(buf[0], 0x03);
-	zassert_equal(buf[1], 0x1f);
+	TEST_ASSERT_NO_MSG(zwave_nwk_rhdr_encode(&ack, buf, sizeof(buf)) == 3);
+	TEST_ASSERT_NO_MSG(buf[0] == 0x03);
+	TEST_ASSERT_NO_MSG(buf[1] == 0x1f);
 	zwave_nwk_rhdr_decode(buf, 3, false, &d);
-	zassert_true(d.r_ack && d.reply);
-	zassert_equal(d.hops, ZWAVE_NWK_HOPS_AT_SOURCE);
+	TEST_ASSERT_NO_MSG(d.r_ack && d.reply);
+	TEST_ASSERT_NO_MSG(d.hops == ZWAVE_NWK_HOPS_AT_SOURCE);
 
-	zassert_equal(zwave_nwk_rhdr_encode(&err, buf, sizeof(buf)), 4);
-	zassert_equal(buf[0], 0x15, "Failed Hop 1, R-Err, Direction: %02x", buf[0]);
+	TEST_ASSERT_NO_MSG(zwave_nwk_rhdr_encode(&err, buf, sizeof(buf)) == 4);
+	TEST_ASSERT(buf[0] == 0x15, "Failed Hop 1, R-Err, Direction: %02x", buf[0]);
 	zwave_nwk_rhdr_decode(buf, 4, false, &d);
-	zassert_true(d.r_err);
-	zassert_equal(d.failed_hop, 1);
+	TEST_ASSERT_NO_MSG(d.r_err);
+	TEST_ASSERT_NO_MSG(d.failed_hop == 1);
 }
 
 /** An extended header (5006 clause 4.2.2.2.2) and malformed headers. */
-ZTEST(zwave_nwk_frames, test_rhdr_ext_and_bad)
+ZWAVE_TEST(test_frames_rhdr_ext_and_bad, zwave_no_fixture, zwave_no_fixture)
 {
 	static const uint8_t rssi[] = {0x7f, 0x7f, 0x7f, 0x7f};
 	struct zwave_nwk_rhdr h = {.r_ack = true,
@@ -98,24 +100,24 @@ ZTEST(zwave_nwk_frames, test_rhdr_ext_and_bad)
 	uint8_t buf[16];
 	int len = zwave_nwk_rhdr_encode(&h, buf, sizeof(buf));
 
-	zassert_equal(len, 8);
-	zassert_equal(buf[3], 0x41);
-	zassert_equal(zwave_nwk_rhdr_decode(buf, len, false, &d), len);
-	zassert_equal(d.ext_type, 1);
-	zassert_mem_equal(d.ext_body, rssi, sizeof(rssi));
-	zassert_equal(zwave_nwk_rhdr_decode(buf, len - 1, false, &d), -EBADMSG,
-		      "truncated extension");
+	TEST_ASSERT_NO_MSG(len == 8);
+	TEST_ASSERT_NO_MSG(buf[3] == 0x41);
+	TEST_ASSERT_NO_MSG(zwave_nwk_rhdr_decode(buf, len, false, &d) == len);
+	TEST_ASSERT_NO_MSG(d.ext_type == 1);
+	TEST_ASSERT_NO_MSG(memcmp(d.ext_body, rssi, sizeof(rssi)) == 0);
+	TEST_ASSERT(zwave_nwk_rhdr_decode(buf, len - 1, false, &d) == -EBADMSG,
+		    "truncated extension");
 
 	buf[1] = 0x00;
-	zassert_equal(zwave_nwk_rhdr_decode(buf, len, false, &d), -EBADMSG, "no repeaters");
+	TEST_ASSERT(zwave_nwk_rhdr_decode(buf, len, false, &d) == -EBADMSG, "no repeaters");
 	buf[1] = 0x50;
-	zassert_equal(zwave_nwk_rhdr_decode(buf, len, false, &d), -EBADMSG, "five repeaters");
+	TEST_ASSERT(zwave_nwk_rhdr_decode(buf, len, false, &d) == -EBADMSG, "five repeaters");
 	h.repeaters = 0;
-	zassert_equal(zwave_nwk_rhdr_encode(&h, buf, sizeof(buf)), -EINVAL);
+	TEST_ASSERT_NO_MSG(zwave_nwk_rhdr_encode(&h, buf, sizeof(buf)) == -EINVAL);
 }
 
 /** The Node Information Frame of an AL routing end node (5006 Table 4.25). */
-ZTEST(zwave_nwk_frames, test_nif)
+ZWAVE_TEST(test_frames_nif, zwave_no_fixture, zwave_no_fixture)
 {
 	static const uint8_t ccs[] = {0x5e, 0x25, 0x86};
 	static const struct zwave_nwk_node_info info = {
@@ -128,28 +130,29 @@ ZTEST(zwave_nwk_frames, test_nif)
 	struct zwave_nwk_node_info fl = info;
 	uint8_t buf[64];
 
-	zassert_equal(zwave_nwk_nif_encode(&info, false, buf, sizeof(buf)), sizeof(expected));
-	zassert_mem_equal(buf, expected, sizeof(expected));
+	TEST_ASSERT_NO_MSG(zwave_nwk_nif_encode(&info, false, buf, sizeof(buf)) ==
+			   sizeof(expected));
+	TEST_ASSERT_NO_MSG(memcmp(buf, expected, sizeof(expected)) == 0);
 
 	/* Channel configuration 3 has 100 kbit/s only. */
 	expected[2] = 0xc3;
-	zassert_equal(zwave_nwk_nif_encode(&info, true, buf, sizeof(buf)), sizeof(expected));
-	zassert_mem_equal(buf, expected, sizeof(expected));
+	TEST_ASSERT_NO_MSG(zwave_nwk_nif_encode(&info, true, buf, sizeof(buf)) == sizeof(expected));
+	TEST_ASSERT_NO_MSG(memcmp(buf, expected, sizeof(expected)) == 0);
 
 	/* An FL node neither listens nor repeats, and says how often it wakes up. */
 	fl.fl_interval_ms = ZWAVE_MAC_FL_1000MS;
 	expected[2] = 0x1b;
 	expected[3] = 0xdc;
-	zassert_equal(zwave_nwk_nif_encode(&fl, false, buf, sizeof(buf)), sizeof(expected));
-	zassert_mem_equal(buf, expected, sizeof(expected));
+	TEST_ASSERT_NO_MSG(zwave_nwk_nif_encode(&fl, false, buf, sizeof(buf)) == sizeof(expected));
+	TEST_ASSERT_NO_MSG(memcmp(buf, expected, sizeof(expected)) == 0);
 	fl.fl_interval_ms = ZWAVE_MAC_FL_250MS;
 	expected[3] = 0xbc;
-	zassert_equal(zwave_nwk_nif_encode(&fl, false, buf, sizeof(buf)), sizeof(expected));
-	zassert_mem_equal(buf, expected, sizeof(expected));
+	TEST_ASSERT_NO_MSG(zwave_nwk_nif_encode(&fl, false, buf, sizeof(buf)) == sizeof(expected));
+	TEST_ASSERT_NO_MSG(memcmp(buf, expected, sizeof(expected)) == 0);
 }
 
 /** A controller's NIF has a Basic Device Type; every NIF decodes to what it was made of. */
-ZTEST(zwave_nwk_frames, test_nif_decode)
+ZWAVE_TEST(test_frames_nif_decode, zwave_no_fixture, zwave_no_fixture)
 {
 	static const uint8_t ccs[] = {0x5e, 0x25};
 	const uint8_t expected[] = {0x01, 0x01, 0xdb, 0x96, 0x01, 0x02, 0x02, 0x07, 0x5e, 0x25};
@@ -166,29 +169,42 @@ ZTEST(zwave_nwk_frames, test_nif_decode)
 	uint8_t buf[64];
 	int len = zwave_nwk_nif_encode(&info, false, buf, sizeof(buf));
 
-	zassert_equal(len, sizeof(expected));
-	zassert_mem_equal(buf, expected, sizeof(expected));
-	zassert_ok(zwave_nwk_nif_decode(buf, len, &nif));
-	zassert_equal(nif.node.basic, ZWAVE_NWK_BASIC_STATIC_CONTROLLER);
-	zassert_equal(nif.node.generic, info.generic);
-	zassert_equal(nif.node.specific, info.specific);
-	zassert_true(zwave_ctl_node_listening(&nif.node));
-	zassert_equal(nif.cmd_classes_len, sizeof(ccs));
-	zassert_mem_equal(nif.cmd_classes, ccs, sizeof(ccs));
+	TEST_ASSERT_NO_MSG(len == sizeof(expected));
+	TEST_ASSERT_NO_MSG(memcmp(buf, expected, sizeof(expected)) == 0);
+	TEST_ASSERT_NO_MSG(zwave_nwk_nif_decode(buf, len, &nif) == 0);
+	TEST_ASSERT_NO_MSG(nif.node.basic == ZWAVE_NWK_BASIC_STATIC_CONTROLLER);
+	TEST_ASSERT_NO_MSG(nif.node.generic == info.generic);
+	TEST_ASSERT_NO_MSG(nif.node.specific == info.specific);
+	TEST_ASSERT_NO_MSG(zwave_ctl_node_listening(&nif.node));
+	TEST_ASSERT_NO_MSG(nif.cmd_classes_len == sizeof(ccs));
+	TEST_ASSERT_NO_MSG(memcmp(nif.cmd_classes, ccs, sizeof(ccs)) == 0);
 
-	zassert_ok(zwave_nwk_nif_decode(shortest, sizeof(shortest), &nif));
-	zassert_equal(nif.node.basic, ZWAVE_NWK_BASIC_END_NODE);
-	zassert_equal(nif.node.generic, 0x10);
-	zassert_equal(nif.node.specific, 0);
-	zassert_equal(nif.cmd_classes_len, 0);
-	zassert_false(zwave_ctl_node_listening(&nif.node));
-	zassert_equal(zwave_ctl_node_fl_interval_ms(&nif.node), ZWAVE_MAC_FL_250MS);
+	TEST_ASSERT_NO_MSG(zwave_nwk_nif_decode(shortest, sizeof(shortest), &nif) == 0);
+	TEST_ASSERT_NO_MSG(nif.node.basic == ZWAVE_NWK_BASIC_END_NODE);
+	TEST_ASSERT_NO_MSG(nif.node.generic == 0x10);
+	TEST_ASSERT_NO_MSG(nif.node.specific == 0);
+	TEST_ASSERT_NO_MSG(nif.cmd_classes_len == 0);
+	TEST_ASSERT_NO_MSG(!zwave_ctl_node_listening(&nif.node));
+	TEST_ASSERT_NO_MSG(zwave_ctl_node_fl_interval_ms(&nif.node) == ZWAVE_MAC_FL_250MS);
 
 	for (int n = 0; n < sizeof(shortest); n++) {
-		zassert_equal(zwave_nwk_nif_decode(shortest, n, &nif), -EBADMSG);
+		TEST_ASSERT_NO_MSG(zwave_nwk_nif_decode(shortest, n, &nif) == -EBADMSG);
 	}
 	/* Cut before the Specific Device Class. */
-	zassert_equal(zwave_nwk_nif_decode(expected, 7, &nif), -EBADMSG);
+	TEST_ASSERT_NO_MSG(zwave_nwk_nif_decode(expected, 7, &nif) == -EBADMSG);
 }
 
-ZTEST_SUITE(zwave_nwk_frames, NULL, NULL, NULL, NULL, NULL);
+static const struct bst_test_instance frames_tests[] = {
+	{.test_id = "frames_rhdr_figure_4_13", .test_main_f = test_frames_rhdr_figure_4_13},
+	{.test_id = "frames_rhdr_ch3", .test_main_f = test_frames_rhdr_ch3},
+	{.test_id = "frames_rhdr_reply", .test_main_f = test_frames_rhdr_reply},
+	{.test_id = "frames_rhdr_ext_and_bad", .test_main_f = test_frames_rhdr_ext_and_bad},
+	{.test_id = "frames_nif", .test_main_f = test_frames_nif},
+	{.test_id = "frames_nif_decode", .test_main_f = test_frames_nif_decode},
+	BSTEST_END_MARKER,
+};
+
+struct bst_test_list *frames_tests_install(struct bst_test_list *tests)
+{
+	return bst_add_tests(tests, frames_tests);
+}

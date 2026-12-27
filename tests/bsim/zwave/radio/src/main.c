@@ -10,7 +10,8 @@
 #include <string.h>
 #include <zephyr/drivers/zwave_radio.h>
 #include <zephyr/kernel.h>
-#include <zephyr/ztest.h>
+#include "zwave_bridge.h"
+#include "zwave_test.h"
 #include <zephyr/zwave/mac.h>
 
 /** The transmitter. */
@@ -102,82 +103,85 @@ static void rx_cb(const struct device *dev, const struct zwave_radio_rx_frame *f
 }
 
 /** Both radios stopped, on the EU plan, nothing pending. */
-static void before(void *fixture)
+static void before(void)
 {
-	ARG_UNUSED(fixture);
-
 	zwave_radio_stop(a);
 	zwave_radio_stop(b);
-	zassert_ok(zwave_radio_set_region(a, ZWAVE_RADIO_REGION_EU));
-	zassert_ok(zwave_radio_set_region(b, ZWAVE_RADIO_REGION_EU));
+	TEST_ASSERT_NO_MSG(zwave_radio_set_region(a, ZWAVE_RADIO_REGION_EU) == 0);
+	TEST_ASSERT_NO_MSG(zwave_radio_set_region(b, ZWAVE_RADIO_REGION_EU) == 0);
 	k_sem_reset(&rx_sem);
 	memset(&last, 0, sizeof(last));
 }
 
 /** A frame from A reaches B unchanged, with its channel and rate, and not A itself. */
-ZTEST(zwave_radio, test_tx_rx)
+ZWAVE_TEST(test_tx_rx, before, zwave_no_fixture)
 {
 	static const uint8_t psdu[] = {0xc0, 0xff, 0xee, 0x01, 0x41, 0x01, 0x0d, 0x02};
 
-	zassert_ok(zwave_radio_start(a, rx_cb, NULL));
-	zassert_ok(zwave_radio_start(b, rx_cb, NULL));
-	zassert_ok(zwave_radio_tx(a, EU_CH_R1_R2, ZWAVE_RADIO_RATE_R2, psdu, sizeof(psdu), 0));
+	TEST_ASSERT_NO_MSG(zwave_radio_start(a, rx_cb, NULL) == 0);
+	TEST_ASSERT_NO_MSG(zwave_radio_start(b, rx_cb, NULL) == 0);
+	TEST_ASSERT_NO_MSG(
+		zwave_radio_tx(a, EU_CH_R1_R2, ZWAVE_RADIO_RATE_R2, psdu, sizeof(psdu), 0) == 0);
 
-	zassert_ok(k_sem_take(&rx_sem, RX_WAIT));
-	zassert_equal_ptr(last.dev, b);
-	zassert_equal(last.len, sizeof(psdu));
-	zassert_mem_equal(last.psdu, psdu, sizeof(psdu));
-	zassert_equal(last.channel, EU_CH_R1_R2);
-	zassert_equal(last.rate, ZWAVE_RADIO_RATE_R2);
-	zassert_equal(k_sem_take(&rx_sem, RX_WAIT), -EAGAIN, "A heard its own frame");
+	TEST_ASSERT_NO_MSG(k_sem_take(&rx_sem, RX_WAIT) == 0);
+	TEST_ASSERT_NO_MSG(last.dev == b);
+	TEST_ASSERT_NO_MSG(last.len == sizeof(psdu));
+	TEST_ASSERT_NO_MSG(memcmp(last.psdu, psdu, sizeof(psdu)) == 0);
+	TEST_ASSERT_NO_MSG(last.channel == EU_CH_R1_R2);
+	TEST_ASSERT_NO_MSG(last.rate == ZWAVE_RADIO_RATE_R2);
+	TEST_ASSERT(k_sem_take(&rx_sem, RX_WAIT) == -EAGAIN, "A heard its own frame");
 }
 
 /** The plan decides which channel and rate pairs are valid, and Table 7-27 the length. */
-ZTEST(zwave_radio, test_tx_checks)
+ZWAVE_TEST(test_tx_checks, before, zwave_no_fixture)
 {
 	static uint8_t psdu[ZWAVE_RADIO_MAX_FRAME_SIZE];
 
-	zassert_ok(zwave_radio_start(a, rx_cb, NULL));
-	zassert_equal(zwave_radio_tx(a, EU_CH_R3, ZWAVE_RADIO_RATE_R1, psdu, 1, 0), -EINVAL);
-	zassert_equal(zwave_radio_tx(a, EU_CH_R1_R2, ZWAVE_RADIO_RATE_R3, psdu, 1, 0), -EINVAL);
-	zassert_equal(
-		zwave_radio_tx(a, ZWAVE_RADIO_MAX_CHANNELS - 1, ZWAVE_RADIO_RATE_R3, psdu, 1, 0),
-		-EINVAL, "EU has no F3");
-	zassert_equal(zwave_radio_tx(a, EU_CH_R3, ZWAVE_RADIO_RATE_R3, psdu, 0, 0), -EINVAL);
-	zassert_ok(zwave_radio_tx(a, EU_CH_R3, ZWAVE_RADIO_RATE_R3, psdu, MAX_PSDU_R3, 0));
-	zassert_equal(zwave_radio_tx(a, EU_CH_R3, ZWAVE_RADIO_RATE_R3, psdu, MAX_PSDU_R3 + 1, 0),
-		      -EINVAL);
-	zassert_ok(zwave_radio_tx(a, EU_CH_R1_R2, ZWAVE_RADIO_RATE_R1, psdu, MAX_PSDU_R1_R2, 0));
-	zassert_equal(
-		zwave_radio_tx(a, EU_CH_R1_R2, ZWAVE_RADIO_RATE_R1, psdu, MAX_PSDU_R1_R2 + 1, 0),
-		-EINVAL);
+	TEST_ASSERT_NO_MSG(zwave_radio_start(a, rx_cb, NULL) == 0);
+	TEST_ASSERT_NO_MSG(zwave_radio_tx(a, EU_CH_R3, ZWAVE_RADIO_RATE_R1, psdu, 1, 0) == -EINVAL);
+	TEST_ASSERT_NO_MSG(zwave_radio_tx(a, EU_CH_R1_R2, ZWAVE_RADIO_RATE_R3, psdu, 1, 0) ==
+			   -EINVAL);
+	TEST_ASSERT(zwave_radio_tx(a, ZWAVE_RADIO_MAX_CHANNELS - 1, ZWAVE_RADIO_RATE_R3, psdu, 1,
+				   0) == -EINVAL,
+		    "EU has no F3");
+	TEST_ASSERT_NO_MSG(zwave_radio_tx(a, EU_CH_R3, ZWAVE_RADIO_RATE_R3, psdu, 0, 0) == -EINVAL);
+	TEST_ASSERT_NO_MSG(zwave_radio_tx(a, EU_CH_R3, ZWAVE_RADIO_RATE_R3, psdu, MAX_PSDU_R3, 0) ==
+			   0);
+	TEST_ASSERT_NO_MSG(zwave_radio_tx(a, EU_CH_R3, ZWAVE_RADIO_RATE_R3, psdu, MAX_PSDU_R3 + 1,
+					  0) == -EINVAL);
+	TEST_ASSERT_NO_MSG(
+		zwave_radio_tx(a, EU_CH_R1_R2, ZWAVE_RADIO_RATE_R1, psdu, MAX_PSDU_R1_R2, 0) == 0);
+	TEST_ASSERT_NO_MSG(zwave_radio_tx(a, EU_CH_R1_R2, ZWAVE_RADIO_RATE_R1, psdu,
+					  MAX_PSDU_R1_R2 + 1, 0) == -EINVAL);
 }
 
 /** A stopped radio neither sends nor receives, and keeps its plan while started. */
-ZTEST(zwave_radio, test_stopped)
+ZWAVE_TEST(test_stopped, before, zwave_no_fixture)
 {
 	static const uint8_t psdu[MIN_PSDU] = {0x01};
 
-	zassert_equal(zwave_radio_tx(a, EU_CH_R3, ZWAVE_RADIO_RATE_R3, psdu, sizeof(psdu), 0),
-		      -ENETDOWN);
+	TEST_ASSERT_NO_MSG(zwave_radio_tx(a, EU_CH_R3, ZWAVE_RADIO_RATE_R3, psdu, sizeof(psdu),
+					  0) == -ENETDOWN);
 
-	zassert_ok(zwave_radio_start(a, rx_cb, NULL));
-	zassert_equal(zwave_radio_start(a, rx_cb, NULL), -EALREADY);
-	zassert_equal(zwave_radio_set_region(a, ZWAVE_RADIO_REGION_US), -EBUSY);
-	zassert_ok(zwave_radio_tx(a, EU_CH_R3, ZWAVE_RADIO_RATE_R3, psdu, sizeof(psdu), 0));
-	zassert_equal(k_sem_take(&rx_sem, RX_WAIT), -EAGAIN, "stopped B received");
+	TEST_ASSERT_NO_MSG(zwave_radio_start(a, rx_cb, NULL) == 0);
+	TEST_ASSERT_NO_MSG(zwave_radio_start(a, rx_cb, NULL) == -EALREADY);
+	TEST_ASSERT_NO_MSG(zwave_radio_set_region(a, ZWAVE_RADIO_REGION_US) == -EBUSY);
+	TEST_ASSERT_NO_MSG(
+		zwave_radio_tx(a, EU_CH_R3, ZWAVE_RADIO_RATE_R3, psdu, sizeof(psdu), 0) == 0);
+	TEST_ASSERT(k_sem_take(&rx_sem, RX_WAIT) == -EAGAIN, "stopped B received");
 }
 
 /** Radios on different plans do not hear each other. */
-ZTEST(zwave_radio, test_other_region)
+ZWAVE_TEST(test_other_region, before, zwave_no_fixture)
 {
 	static const uint8_t psdu[MIN_PSDU] = {0x01};
 
-	zassert_ok(zwave_radio_set_region(b, ZWAVE_RADIO_REGION_US));
-	zassert_ok(zwave_radio_start(a, rx_cb, NULL));
-	zassert_ok(zwave_radio_start(b, rx_cb, NULL));
-	zassert_ok(zwave_radio_tx(a, EU_CH_R3, ZWAVE_RADIO_RATE_R3, psdu, sizeof(psdu), 0));
-	zassert_equal(k_sem_take(&rx_sem, RX_WAIT), -EAGAIN, "US radio heard EU");
+	TEST_ASSERT_NO_MSG(zwave_radio_set_region(b, ZWAVE_RADIO_REGION_US) == 0);
+	TEST_ASSERT_NO_MSG(zwave_radio_start(a, rx_cb, NULL) == 0);
+	TEST_ASSERT_NO_MSG(zwave_radio_start(b, rx_cb, NULL) == 0);
+	TEST_ASSERT_NO_MSG(
+		zwave_radio_tx(a, EU_CH_R3, ZWAVE_RADIO_RATE_R3, psdu, sizeof(psdu), 0) == 0);
+	TEST_ASSERT(k_sem_take(&rx_sem, RX_WAIT) == -EAGAIN, "US radio heard EU");
 }
 
 /** How long A took to answer, from the end of the frame to that of the answer, in µs. */
@@ -191,13 +195,14 @@ static void answer_cb(const struct device *dev, const struct zwave_radio_rx_fram
 
 	ARG_UNUSED(user_data);
 
-	zassert_ok(zwave_radio_tx(dev, frame->channel, frame->rate, frame->psdu, frame->len, 0));
+	TEST_ASSERT_NO_MSG(
+		zwave_radio_tx(dev, frame->channel, frame->rate, frame->psdu, frame->len, 0) == 0);
 	answer_us = k_ticks_to_us_near32(k_uptime_ticks() - start);
 	k_sem_give(&rx_sem);
 }
 
 /** An answer starts aPhyTurnaroundTimeRXTX after the frame, not earlier (G.9959 7.1.2.5.9). */
-ZTEST(zwave_radio, test_turnaround)
+ZWAVE_TEST(test_turnaround, before, zwave_no_fixture)
 {
 	static const struct {
 		enum zwave_radio_region region;
@@ -221,31 +226,33 @@ ZTEST(zwave_radio, test_turnaround)
 	ARRAY_FOR_EACH_PTR(cases, c) {
 		uint32_t air_us = c->bytes * BITS_PER_BYTE * USEC_PER_SEC / c->bit_rate;
 
-		zassert_ok(zwave_radio_set_region(a, c->region));
-		zassert_ok(zwave_radio_set_region(b, c->region));
-		zassert_ok(zwave_radio_start(a, answer_cb, NULL));
-		zassert_ok(zwave_radio_start(b, NULL, NULL));
-		zassert_ok(zwave_radio_tx(b, c->channel, c->rate, psdu, sizeof(psdu), 0));
-		zassert_ok(k_sem_take(&rx_sem, RX_WAIT));
-		TC_PRINT("R%d: %u us after the frame\n", c->rate + 1, answer_us - air_us);
-		zassert_within(answer_us, air_us + TURNAROUND_US, TURNAROUND_SLACK_US);
-		zassert_ok(zwave_radio_stop(a));
-		zassert_ok(zwave_radio_stop(b));
+		TEST_ASSERT_NO_MSG(zwave_radio_set_region(a, c->region) == 0);
+		TEST_ASSERT_NO_MSG(zwave_radio_set_region(b, c->region) == 0);
+		TEST_ASSERT_NO_MSG(zwave_radio_start(a, answer_cb, NULL) == 0);
+		TEST_ASSERT_NO_MSG(zwave_radio_start(b, NULL, NULL) == 0);
+		TEST_ASSERT_NO_MSG(zwave_radio_tx(b, c->channel, c->rate, psdu, sizeof(psdu), 0) ==
+				   0);
+		TEST_ASSERT_NO_MSG(k_sem_take(&rx_sem, RX_WAIT) == 0);
+		TEST_PRINT("R%d: %u us after the frame", c->rate + 1, answer_us - air_us);
+		TEST_ASSERT_NO_MSG(IN_RANGE(answer_us, air_us + TURNAROUND_US - TURNAROUND_SLACK_US,
+					    air_us + TURNAROUND_US + TURNAROUND_SLACK_US));
+		TEST_ASSERT_NO_MSG(zwave_radio_stop(a) == 0);
+		TEST_ASSERT_NO_MSG(zwave_radio_stop(b) == 0);
 	}
 }
 
 /** Every channel of every plan carries each of its data rates. */
-ZTEST(zwave_radio, test_all_regions)
+ZWAVE_TEST(test_all_regions, before, zwave_no_fixture)
 {
 	static const uint8_t psdu[MIN_PSDU] = {0x01};
 	const struct zwave_radio_channel *plan;
 
 	for (int region = 0; region < ZWAVE_RADIO_REGION_COUNT; region++) {
-		zassert_ok(zwave_radio_set_region(a, region));
-		zassert_ok(zwave_radio_set_region(b, region));
-		zassert_ok(zwave_radio_start(a, rx_cb, NULL));
-		zassert_ok(zwave_radio_start(b, rx_cb, NULL));
-		zassert_not_null(zwave_radio_region_channel(region, 0));
+		TEST_ASSERT_NO_MSG(zwave_radio_set_region(a, region) == 0);
+		TEST_ASSERT_NO_MSG(zwave_radio_set_region(b, region) == 0);
+		TEST_ASSERT_NO_MSG(zwave_radio_start(a, rx_cb, NULL) == 0);
+		TEST_ASSERT_NO_MSG(zwave_radio_start(b, rx_cb, NULL) == 0);
+		TEST_ASSERT_NO_MSG(zwave_radio_region_channel(region, 0) != NULL);
 		for (uint8_t ch = 0; (plan = zwave_radio_region_channel(region, ch)) != NULL;
 		     ch++) {
 			for (int rate = 0; rate < ZWAVE_RADIO_RATE_COUNT; rate++) {
@@ -253,37 +260,37 @@ ZTEST(zwave_radio, test_all_regions)
 					continue;
 				}
 				/* With a CCA, to wait for the pauses of JP and KR. */
-				zassert_ok(zwave_radio_tx(a, ch, rate, psdu, sizeof(psdu),
-							  ZWAVE_RADIO_TX_CCA));
-				zassert_ok(k_sem_take(&rx_sem, RX_WAIT),
-					   "region %d channel %u rate %d", region, ch, rate);
-				zassert_equal_ptr(last.dev, b);
-				zassert_equal(last.channel, ch);
-				zassert_equal(last.rate, rate);
+				TEST_ASSERT_NO_MSG(zwave_radio_tx(a, ch, rate, psdu, sizeof(psdu),
+								  ZWAVE_RADIO_TX_CCA) == 0);
+				TEST_ASSERT(k_sem_take(&rx_sem, RX_WAIT) == 0,
+					    "region %d channel %u rate %d", region, ch, rate);
+				TEST_ASSERT_NO_MSG(last.dev == b);
+				TEST_ASSERT_NO_MSG(last.channel == ch);
+				TEST_ASSERT_NO_MSG(last.rate == rate);
 			}
 		}
-		zassert_ok(zwave_radio_stop(a));
-		zassert_ok(zwave_radio_stop(b));
+		TEST_ASSERT_NO_MSG(zwave_radio_stop(a) == 0);
+		TEST_ASSERT_NO_MSG(zwave_radio_stop(b) == 0);
 	}
 }
 
 /** The EU plan of 5005 Table 3.1. */
-ZTEST(zwave_radio, test_eu_plan)
+ZWAVE_TEST(test_eu_plan, before, zwave_no_fixture)
 {
 	const struct zwave_radio_channel *f1 =
 		zwave_radio_region_channel(ZWAVE_RADIO_REGION_EU, EU_CH_R3);
 	const struct zwave_radio_channel *f2 =
 		zwave_radio_region_channel(ZWAVE_RADIO_REGION_EU, EU_CH_R1_R2);
 
-	zassert_equal(f1->freq_hz, MHZ(869) + KHZ(850));
-	zassert_equal(f1->rates, BIT(ZWAVE_RADIO_RATE_R3));
-	zassert_equal(f2->freq_hz, MHZ(868) + KHZ(400));
-	zassert_equal(f2->rates, BIT(ZWAVE_RADIO_RATE_R1) | BIT(ZWAVE_RADIO_RATE_R2));
-	zassert_is_null(zwave_radio_region_channel(ZWAVE_RADIO_REGION_COUNT, 0));
+	TEST_ASSERT_NO_MSG(f1->freq_hz == MHZ(869) + KHZ(850));
+	TEST_ASSERT_NO_MSG(f1->rates == BIT(ZWAVE_RADIO_RATE_R3));
+	TEST_ASSERT_NO_MSG(f2->freq_hz == MHZ(868) + KHZ(400));
+	TEST_ASSERT_NO_MSG(f2->rates == (BIT(ZWAVE_RADIO_RATE_R1) | BIT(ZWAVE_RADIO_RATE_R2)));
+	TEST_ASSERT_NO_MSG(zwave_radio_region_channel(ZWAVE_RADIO_REGION_COUNT, 0) == NULL);
 }
 
 /** JP and KR: a pause after each transmission, and a CCA before it, asked for or not. */
-ZTEST(zwave_radio, test_access)
+ZWAVE_TEST(test_access, before, zwave_no_fixture)
 {
 	static const struct {
 		enum zwave_radio_region region;
@@ -301,36 +308,37 @@ ZTEST(zwave_radio, test_access)
 		int64_t start;
 		int64_t ms;
 
-		zassert_ok(zwave_radio_set_region(a, c->region));
-		zassert_ok(zwave_radio_start(a, rx_cb, NULL));
-		zassert_ok(zwave_radio_tx(a, 0, ZWAVE_RADIO_RATE_R3, psdu, sizeof(psdu),
-					  ZWAVE_RADIO_TX_CCA));
+		TEST_ASSERT_NO_MSG(zwave_radio_set_region(a, c->region) == 0);
+		TEST_ASSERT_NO_MSG(zwave_radio_start(a, rx_cb, NULL) == 0);
+		TEST_ASSERT_NO_MSG(zwave_radio_tx(a, 0, ZWAVE_RADIO_RATE_R3, psdu, sizeof(psdu),
+						  ZWAVE_RADIO_TX_CCA) == 0);
 		start = k_uptime_get();
-		zassert_ok(zwave_radio_tx(a, 0, ZWAVE_RADIO_RATE_R3, psdu, sizeof(psdu),
-					  ZWAVE_RADIO_TX_CCA));
+		TEST_ASSERT_NO_MSG(zwave_radio_tx(a, 0, ZWAVE_RADIO_RATE_R3, psdu, sizeof(psdu),
+						  ZWAVE_RADIO_TX_CCA) == 0);
 		ms = k_uptime_delta(&start);
-		zassert_true(IN_RANGE(ms, c->min_ms, c->min_ms + TX_MS), "region %d: %lld ms",
-			     c->region, ms);
-		zassert_ok(zwave_radio_tx_beam(a, 0, &beam, LONG_TX_MS));
+		TEST_ASSERT(IN_RANGE(ms, c->min_ms, c->min_ms + TX_MS), "region %d: %lld ms",
+			    c->region, ms);
+		TEST_ASSERT_NO_MSG(zwave_radio_tx_beam(a, 0, &beam, LONG_TX_MS) == 0);
 		ms = k_uptime_delta(&start);
-		zassert_true(ms >= c->min_ms + LONG_TX_MS - TX_MS, "region %d: beam %lld ms",
-			     c->region, ms);
+		TEST_ASSERT(ms >= c->min_ms + LONG_TX_MS - TX_MS, "region %d: beam %lld ms",
+			    c->region, ms);
 
 		/*
 		 * Too late to be an answer: refused in the pause, and later done after a CCA. The
 		 * pause of JP is over before the bridge gets here.
 		 */
 		if (c->region != ZWAVE_RADIO_REGION_JP) {
-			zassert_equal(
-				zwave_radio_tx(a, 0, ZWAVE_RADIO_RATE_R3, psdu, sizeof(psdu), 0),
-				c->min_ms != 0 ? -EBUSY : 0);
+			TEST_ASSERT_NO_MSG(zwave_radio_tx(a, 0, ZWAVE_RADIO_RATE_R3, psdu,
+							  sizeof(psdu),
+							  0) == (c->min_ms != 0 ? -EBUSY : 0));
 		}
 		k_msleep(c->min_ms);
 		start = k_uptime_get();
-		zassert_ok(zwave_radio_tx(a, 0, ZWAVE_RADIO_RATE_R3, psdu, sizeof(psdu), 0));
-		TC_PRINT("region %d: %lld ms without asking for a CCA\n", c->region,
-			 k_uptime_delta(&start));
-		zassert_ok(zwave_radio_stop(a));
+		TEST_ASSERT_NO_MSG(
+			zwave_radio_tx(a, 0, ZWAVE_RADIO_RATE_R3, psdu, sizeof(psdu), 0) == 0);
+		TEST_PRINT("region %d: %lld ms without asking for a CCA", c->region,
+			   k_uptime_delta(&start));
+		TEST_ASSERT_NO_MSG(zwave_radio_stop(a) == 0);
 	}
 }
 
@@ -341,14 +349,14 @@ static void noise_fn(struct k_work *work)
 
 	ARG_UNUSED(work);
 
-	zassert_ok(zwave_radio_tx_beam(b, 0, &beam, LONG_TX_MS));
+	TEST_ASSERT_NO_MSG(zwave_radio_tx_beam(b, 0, &beam, LONG_TX_MS) == 0);
 }
 
 /** Runs @ref noise_fn. */
 static K_WORK_DEFINE(noise_work, noise_fn);
 
 /** JP and KR: what is not an answer is not sent into a busy channel, whatever the caller asks. */
-ZTEST(zwave_radio, test_access_busy)
+ZWAVE_TEST(test_access_busy, before, zwave_no_fixture)
 {
 	static const enum zwave_radio_region regions[] = {ZWAVE_RADIO_REGION_JP,
 							  ZWAVE_RADIO_REGION_KR};
@@ -357,18 +365,19 @@ ZTEST(zwave_radio, test_access_busy)
 	ARRAY_FOR_EACH(regions, i) {
 		struct k_work_sync sync;
 
-		zassert_ok(zwave_radio_set_region(a, regions[i]));
-		zassert_ok(zwave_radio_set_region(b, regions[i]));
-		zassert_ok(zwave_radio_start(a, rx_cb, NULL));
-		zassert_ok(zwave_radio_start(b, rx_cb, NULL));
+		TEST_ASSERT_NO_MSG(zwave_radio_set_region(a, regions[i]) == 0);
+		TEST_ASSERT_NO_MSG(zwave_radio_set_region(b, regions[i]) == 0);
+		TEST_ASSERT_NO_MSG(zwave_radio_start(a, rx_cb, NULL) == 0);
+		TEST_ASSERT_NO_MSG(zwave_radio_start(b, rx_cb, NULL) == 0);
 		k_work_submit(&noise_work);
 		k_msleep(LONG_TX_MS / 2);
-		zassert_equal(zwave_radio_tx(a, 0, ZWAVE_RADIO_RATE_R3, psdu, sizeof(psdu), 0),
-			      -EBUSY);
-		zassert_ok(zwave_radio_tx(a, 1, ZWAVE_RADIO_RATE_R3, psdu, sizeof(psdu), 0));
+		TEST_ASSERT_NO_MSG(
+			zwave_radio_tx(a, 0, ZWAVE_RADIO_RATE_R3, psdu, sizeof(psdu), 0) == -EBUSY);
+		TEST_ASSERT_NO_MSG(
+			zwave_radio_tx(a, 1, ZWAVE_RADIO_RATE_R3, psdu, sizeof(psdu), 0) == 0);
 		k_work_flush(&noise_work, &sync);
-		zassert_ok(zwave_radio_stop(a));
-		zassert_ok(zwave_radio_stop(b));
+		TEST_ASSERT_NO_MSG(zwave_radio_stop(a) == 0);
+		TEST_ASSERT_NO_MSG(zwave_radio_stop(b) == 0);
 	}
 }
 
@@ -382,34 +391,35 @@ static int64_t use_airtime(void)
 	while ((ret = zwave_radio_tx(a, 0, ZWAVE_RADIO_RATE_R3, psdu, sizeof(psdu),
 				     ZWAVE_RADIO_TX_CCA)) == 0) {
 		ms += LONG_FRAME_MS;
-		zassert_true(ms < AIRTIME_MS, "no limit");
+		TEST_ASSERT(ms < AIRTIME_MS, "no limit");
 	}
-	zassert_equal(ret, -EBUSY);
+	TEST_ASSERT_NO_MSG(ret == -EBUSY);
 
 	return ms;
 }
 
 /** JP: the time on the air in an hour is limited, on each channel. */
-ZTEST(zwave_radio, test_airtime)
+ZWAVE_TEST(test_airtime, before, zwave_no_fixture)
 {
 	const struct zwave_radio_beam beam = {.node_id = 1};
 	int64_t ms;
 
-	zassert_ok(zwave_radio_set_region(a, ZWAVE_RADIO_REGION_JP));
-	zassert_ok(zwave_radio_start(a, rx_cb, NULL));
+	TEST_ASSERT_NO_MSG(zwave_radio_set_region(a, ZWAVE_RADIO_REGION_JP) == 0);
+	TEST_ASSERT_NO_MSG(zwave_radio_start(a, rx_cb, NULL) == 0);
 	/* Half of it at once, and the little that comes back meanwhile... */
 	ms = use_airtime();
-	TC_PRINT("%lld ms at once\n", ms);
-	zassert_true(IN_RANGE(ms, AIRTIME_MS * 9 / 20, AIRTIME_MS * 11 / 20), "%lld ms", ms);
-	zassert_ok(zwave_radio_tx_beam(a, 1, &beam, LONG_TX_MS), "the other channels are free");
+	TEST_PRINT("%lld ms at once", ms);
+	TEST_ASSERT(IN_RANGE(ms, AIRTIME_MS * 9 / 20, AIRTIME_MS * 11 / 20), "%lld ms", ms);
+	TEST_ASSERT(zwave_radio_tx_beam(a, 1, &beam, LONG_TX_MS) == 0,
+		    "the other channels are free");
 	/* ...then as much as comes back: the other half in an hour. */
 	k_msleep(AIRTIME_WAIT_MS);
 	ms = use_airtime();
-	TC_PRINT("%lld ms after a while\n", ms);
-	zassert_true(IN_RANGE(ms, LONG_FRAME_MS,
-			      AIRTIME_MS / 2 / SEC_PER_HOUR * AIRTIME_WAIT_MS / MSEC_PER_SEC +
-				      2 * LONG_FRAME_MS),
-		     "%lld ms", ms);
+	TEST_PRINT("%lld ms after a while", ms);
+	TEST_ASSERT(IN_RANGE(ms, LONG_FRAME_MS,
+			     AIRTIME_MS / 2 / SEC_PER_HOUR * AIRTIME_WAIT_MS / MSEC_PER_SEC +
+				     2 * LONG_FRAME_MS),
+		    "%lld ms", ms);
 }
 
 /** The signal strength B measures of a frame A sends at 20 dBm on a plan. */
@@ -417,36 +427,37 @@ static int8_t rssi_on(enum zwave_radio_region region)
 {
 	static const uint8_t psdu[8];
 
-	zassert_ok(zwave_radio_set_region(a, region));
-	zassert_ok(zwave_radio_set_region(b, region));
-	zassert_ok(zwave_radio_start(a, rx_cb, NULL));
-	zassert_ok(zwave_radio_start(b, rx_cb, NULL));
-	zassert_ok(zwave_radio_tx(a, 1, ZWAVE_RADIO_RATE_R2, psdu, sizeof(psdu), 0));
-	zassert_ok(k_sem_take(&rx_sem, RX_WAIT));
-	zassert_ok(zwave_radio_stop(a));
-	zassert_ok(zwave_radio_stop(b));
+	TEST_ASSERT_NO_MSG(zwave_radio_set_region(a, region) == 0);
+	TEST_ASSERT_NO_MSG(zwave_radio_set_region(b, region) == 0);
+	TEST_ASSERT_NO_MSG(zwave_radio_start(a, rx_cb, NULL) == 0);
+	TEST_ASSERT_NO_MSG(zwave_radio_start(b, rx_cb, NULL) == 0);
+	TEST_ASSERT_NO_MSG(zwave_radio_tx(a, 1, ZWAVE_RADIO_RATE_R2, psdu, sizeof(psdu), 0) == 0);
+	TEST_ASSERT_NO_MSG(k_sem_take(&rx_sem, RX_WAIT) == 0);
+	TEST_ASSERT_NO_MSG(zwave_radio_stop(a) == 0);
+	TEST_ASSERT_NO_MSG(zwave_radio_stop(b) == 0);
 
 	return last.rssi_dbm;
 }
 
 /** Europe: at most 14 dBm, whatever is asked for (EN 300 220-2 Table 4). */
-ZTEST(zwave_radio, test_eu_power)
+ZWAVE_TEST(test_eu_power, before, zwave_no_fixture)
 {
 	int8_t us;
 
-	zassert_ok(zwave_radio_set_tx_power(a, 20));
+	TEST_ASSERT_NO_MSG(zwave_radio_set_tx_power(a, 20) == 0);
 	us = rssi_on(ZWAVE_RADIO_REGION_US);
-	zassert_within(us - rssi_on(ZWAVE_RADIO_REGION_EU), 20 - 14, 1);
+	TEST_ASSERT_NO_MSG(IN_RANGE(us - rssi_on(ZWAVE_RADIO_REGION_EU), 20 - 14 - 1, 20 - 14 + 1));
 	/* What was asked for comes back with the plan. */
-	zassert_within(rssi_on(ZWAVE_RADIO_REGION_US), us, 1);
-	zassert_ok(zwave_radio_set_tx_power(a, CONFIG_ZWAVE_RADIO_SILABS_EFR32_TX_POWER_DBM));
+	TEST_ASSERT_NO_MSG(IN_RANGE(rssi_on(ZWAVE_RADIO_REGION_US), us - 1, us + 1));
+	TEST_ASSERT_NO_MSG(
+		zwave_radio_set_tx_power(a, CONFIG_ZWAVE_RADIO_SILABS_EFR32_TX_POWER_DBM) == 0);
 }
 
 /**
  * Europe: the duty cycle of each band, 0.1 % on 864 MHz and 1 % on the other channels, with the
  * ACKs, which go without a CCA.
  */
-ZTEST(zwave_radio, test_eu_duty_cycle)
+ZWAVE_TEST(test_eu_duty_cycle, before, zwave_no_fixture)
 {
 	static const uint8_t psdu[MAX_PSDU_LR1];
 	/* Half of 3.6 s can be used at once. */
@@ -455,41 +466,41 @@ ZTEST(zwave_radio, test_eu_duty_cycle)
 	int64_t start, ms = 0;
 	int ret;
 
-	zassert_ok(zwave_radio_set_region(a, ZWAVE_RADIO_REGION_EU_LR_A));
-	zassert_ok(zwave_radio_start(a, rx_cb, NULL));
-	zassert_ok(zwave_radio_tx_beam(a, LR_CH, &beam, ZWAVE_MAC_FL_1000MS + 100));
-	zassert_equal(zwave_radio_tx_beam(a, LR_CH, &beam, ZWAVE_MAC_FL_1000MS + 100), -EBUSY,
-		      "a second beam");
+	TEST_ASSERT_NO_MSG(zwave_radio_set_region(a, ZWAVE_RADIO_REGION_EU_LR_A) == 0);
+	TEST_ASSERT_NO_MSG(zwave_radio_start(a, rx_cb, NULL) == 0);
+	TEST_ASSERT_NO_MSG(zwave_radio_tx_beam(a, LR_CH, &beam, ZWAVE_MAC_FL_1000MS + 100) == 0);
+	TEST_ASSERT(zwave_radio_tx_beam(a, LR_CH, &beam, ZWAVE_MAC_FL_1000MS + 100) == -EBUSY,
+		    "a second beam");
 	/* What the first one left goes on frames. */
 	start = k_uptime_get();
 	while ((ret = zwave_radio_tx(a, LR_CH, ZWAVE_RADIO_RATE_LR1, psdu, sizeof(psdu), 0)) == 0) {
-		zassert_true(k_uptime_get() - start < at_once_ms, "no limit");
+		TEST_ASSERT(k_uptime_get() - start < at_once_ms, "no limit");
 	}
-	zassert_equal(ret, -EBUSY);
+	TEST_ASSERT_NO_MSG(ret == -EBUSY);
 	ms = k_uptime_get() - start;
-	zassert_true(IN_RANGE(ms, 100, at_once_ms - ZWAVE_MAC_FL_1000MS), "%lld ms", ms);
-	zassert_ok(zwave_radio_tx(a, EU_CH_R1_R2, ZWAVE_RADIO_RATE_R2, psdu, 8, 0),
-		   "another band is free");
+	TEST_ASSERT(IN_RANGE(ms, 100, at_once_ms - ZWAVE_MAC_FL_1000MS), "%lld ms", ms);
+	TEST_ASSERT(zwave_radio_tx(a, EU_CH_R1_R2, ZWAVE_RADIO_RATE_R2, psdu, 8, 0) == 0,
+		    "another band is free");
 }
 
 /** Europe: the time used on a frequency counts on it in every plan that has it. */
-ZTEST(zwave_radio, test_eu_duty_cycle_plans)
+ZWAVE_TEST(test_eu_duty_cycle_plans, before, zwave_no_fixture)
 {
 	const struct zwave_radio_beam beam = {.node_id = LR_NODE};
 
 	/* 864 MHz is LR_CH of the controller's plan and channel 0 of that of both channels. */
-	zassert_ok(zwave_radio_set_region(a, ZWAVE_RADIO_REGION_EU_LR_A));
-	zassert_ok(zwave_radio_start(a, rx_cb, NULL));
-	zassert_ok(zwave_radio_tx_beam(a, LR_CH, &beam, ZWAVE_MAC_FL_1000MS + 100));
-	zassert_ok(zwave_radio_stop(a));
-	zassert_ok(zwave_radio_set_region(a, ZWAVE_RADIO_REGION_EU_LR));
-	zassert_ok(zwave_radio_start(a, rx_cb, NULL));
-	zassert_equal(zwave_radio_tx_beam(a, 0, &beam, ZWAVE_MAC_FL_1000MS + 100), -EBUSY);
-	zassert_ok(zwave_radio_tx_beam(a, 1, &beam, ZWAVE_MAC_FL_1000MS + 100), "866 MHz");
+	TEST_ASSERT_NO_MSG(zwave_radio_set_region(a, ZWAVE_RADIO_REGION_EU_LR_A) == 0);
+	TEST_ASSERT_NO_MSG(zwave_radio_start(a, rx_cb, NULL) == 0);
+	TEST_ASSERT_NO_MSG(zwave_radio_tx_beam(a, LR_CH, &beam, ZWAVE_MAC_FL_1000MS + 100) == 0);
+	TEST_ASSERT_NO_MSG(zwave_radio_stop(a) == 0);
+	TEST_ASSERT_NO_MSG(zwave_radio_set_region(a, ZWAVE_RADIO_REGION_EU_LR) == 0);
+	TEST_ASSERT_NO_MSG(zwave_radio_start(a, rx_cb, NULL) == 0);
+	TEST_ASSERT_NO_MSG(zwave_radio_tx_beam(a, 0, &beam, ZWAVE_MAC_FL_1000MS + 100) == -EBUSY);
+	TEST_ASSERT(zwave_radio_tx_beam(a, 1, &beam, ZWAVE_MAC_FL_1000MS + 100) == 0, "866 MHz");
 }
 
 /** Long Range: the channels of 5009 Table 5.1 and 5005 clause 4, and the length of a frame. */
-ZTEST(zwave_radio, test_lr_plan)
+ZWAVE_TEST(test_lr_plan, before, zwave_no_fixture)
 {
 	static const struct {
 		enum zwave_radio_region region;
@@ -511,20 +522,22 @@ ZTEST(zwave_radio, test_lr_plan)
 		const struct zwave_radio_channel *plan =
 			zwave_radio_region_channel(c->region, c->channel);
 
-		zassert_equal(plan->freq_hz, c->freq_hz);
-		zassert_equal(plan->rates, BIT(ZWAVE_RADIO_RATE_LR1));
+		TEST_ASSERT_NO_MSG(plan->freq_hz == c->freq_hz);
+		TEST_ASSERT_NO_MSG(plan->rates == BIT(ZWAVE_RADIO_RATE_LR1));
 	}
-	zassert_ok(zwave_radio_set_region(a, ZWAVE_RADIO_REGION_US_LR_A));
-	zassert_ok(zwave_radio_set_region(b, ZWAVE_RADIO_REGION_US_LR));
-	zassert_ok(zwave_radio_start(a, rx_cb, NULL));
-	zassert_ok(zwave_radio_start(b, rx_cb, NULL));
-	zassert_equal(zwave_radio_tx(a, 0, ZWAVE_RADIO_RATE_LR1, psdu, sizeof(psdu), 0), -EINVAL);
-	zassert_equal(zwave_radio_tx(a, LR_CH, ZWAVE_RADIO_RATE_LR1, psdu, MAX_PSDU_LR1 + 1, 0),
-		      -EINVAL);
-	zassert_ok(zwave_radio_tx(a, LR_CH, ZWAVE_RADIO_RATE_LR1, psdu, MAX_PSDU_LR1, 0));
-	zassert_ok(k_sem_take(&rx_sem, RX_WAIT));
-	zassert_equal(last.len, MAX_PSDU_LR1);
-	zassert_equal(last.channel, 0);
+	TEST_ASSERT_NO_MSG(zwave_radio_set_region(a, ZWAVE_RADIO_REGION_US_LR_A) == 0);
+	TEST_ASSERT_NO_MSG(zwave_radio_set_region(b, ZWAVE_RADIO_REGION_US_LR) == 0);
+	TEST_ASSERT_NO_MSG(zwave_radio_start(a, rx_cb, NULL) == 0);
+	TEST_ASSERT_NO_MSG(zwave_radio_start(b, rx_cb, NULL) == 0);
+	TEST_ASSERT_NO_MSG(zwave_radio_tx(a, 0, ZWAVE_RADIO_RATE_LR1, psdu, sizeof(psdu), 0) ==
+			   -EINVAL);
+	TEST_ASSERT_NO_MSG(zwave_radio_tx(a, LR_CH, ZWAVE_RADIO_RATE_LR1, psdu, MAX_PSDU_LR1 + 1,
+					  0) == -EINVAL);
+	TEST_ASSERT_NO_MSG(zwave_radio_tx(a, LR_CH, ZWAVE_RADIO_RATE_LR1, psdu, MAX_PSDU_LR1, 0) ==
+			   0);
+	TEST_ASSERT_NO_MSG(k_sem_take(&rx_sem, RX_WAIT) == 0);
+	TEST_ASSERT_NO_MSG(last.len == MAX_PSDU_LR1);
+	TEST_ASSERT_NO_MSG(last.channel == 0);
 }
 
 /** The beam @ref lr_beam_fn sends. */
@@ -538,36 +551,74 @@ static void lr_beam_fn(struct k_work *work)
 {
 	ARG_UNUSED(work);
 
-	zassert_ok(zwave_radio_tx_beam(b, lr_beam_channel, &lr_beam, LONG_TX_MS));
+	TEST_ASSERT_NO_MSG(zwave_radio_tx_beam(b, lr_beam_channel, &lr_beam, LONG_TX_MS) == 0);
 }
 
 /** Runs @ref lr_beam_fn. */
 static K_WORK_DEFINE(lr_beam_work, lr_beam_fn);
 
 /** Long Range: a beam is found on either channel, with all its fields (5009 clause 6.3.6). */
-ZTEST(zwave_radio, test_lr_beam)
+ZWAVE_TEST(test_lr_beam, before, zwave_no_fixture)
 {
-	zassert_ok(zwave_radio_set_region(a, ZWAVE_RADIO_REGION_US_LR));
-	zassert_ok(zwave_radio_set_region(b, ZWAVE_RADIO_REGION_US_LR));
-	zassert_ok(zwave_radio_start(b, rx_cb, NULL));
+	TEST_ASSERT_NO_MSG(zwave_radio_set_region(a, ZWAVE_RADIO_REGION_US_LR) == 0);
+	TEST_ASSERT_NO_MSG(zwave_radio_set_region(b, ZWAVE_RADIO_REGION_US_LR) == 0);
+	TEST_ASSERT_NO_MSG(zwave_radio_start(b, rx_cb, NULL) == 0);
 	/* A radio checks for beams once it was on, as that of a node was. */
-	zassert_ok(zwave_radio_start(a, rx_cb, NULL));
-	zassert_ok(zwave_radio_stop(a));
+	TEST_ASSERT_NO_MSG(zwave_radio_start(a, rx_cb, NULL) == 0);
+	TEST_ASSERT_NO_MSG(zwave_radio_stop(a) == 0);
 	for (lr_beam_channel = 0; lr_beam_channel < 2; lr_beam_channel++) {
 		struct zwave_radio_beam beam;
 		struct k_work_sync sync;
 
-		zassert_equal(zwave_radio_receive_beam(a, LR_NODE, &beam), -ENOMSG);
+		TEST_ASSERT_NO_MSG(zwave_radio_receive_beam(a, LR_NODE, &beam) == -ENOMSG);
 		k_work_submit(&lr_beam_work);
 		k_msleep(LONG_TX_MS / 4);
-		zassert_equal(zwave_radio_receive_beam(a, LR_NODE + 1, &beam), -ENOMSG);
-		zassert_ok(zwave_radio_receive_beam(a, LR_NODE, &beam));
-		zassert_equal(beam.node_id, lr_beam.node_id);
-		zassert_equal(beam.home_id_hash, lr_beam.home_id_hash);
-		zassert_equal(beam.tx_power, lr_beam.tx_power);
-		zassert_equal(beam.channel, lr_beam_channel);
+		TEST_ASSERT_NO_MSG(zwave_radio_receive_beam(a, LR_NODE + 1, &beam) == -ENOMSG);
+		TEST_ASSERT_NO_MSG(zwave_radio_receive_beam(a, LR_NODE, &beam) == 0);
+		TEST_ASSERT_NO_MSG(beam.node_id == lr_beam.node_id);
+		TEST_ASSERT_NO_MSG(beam.home_id_hash == lr_beam.home_id_hash);
+		TEST_ASSERT_NO_MSG(beam.tx_power == lr_beam.tx_power);
+		TEST_ASSERT_NO_MSG(beam.channel == lr_beam_channel);
 		k_work_flush(&lr_beam_work, &sync);
 	}
 }
 
-ZTEST_SUITE(zwave_radio, NULL, NULL, before, NULL, NULL);
+static const struct bst_test_instance main_tests[] = {
+	{.test_id = "tx_rx", .test_main_f = test_tx_rx},
+	{.test_id = "tx_checks", .test_main_f = test_tx_checks},
+	{.test_id = "stopped", .test_main_f = test_stopped},
+	{.test_id = "other_region", .test_main_f = test_other_region},
+	{.test_id = "turnaround", .test_main_f = test_turnaround},
+	{.test_id = "all_regions", .test_main_f = test_all_regions},
+	{.test_id = "eu_plan", .test_main_f = test_eu_plan},
+	{.test_id = "access", .test_main_f = test_access},
+	{.test_id = "access_busy", .test_main_f = test_access_busy},
+	{.test_id = "airtime", .test_main_f = test_airtime},
+	{.test_id = "eu_power", .test_main_f = test_eu_power},
+	{.test_id = "eu_duty_cycle", .test_main_f = test_eu_duty_cycle},
+	{.test_id = "eu_duty_cycle_plans", .test_main_f = test_eu_duty_cycle_plans},
+	{.test_id = "lr_plan", .test_main_f = test_lr_plan},
+	{.test_id = "lr_beam", .test_main_f = test_lr_beam},
+	BSTEST_END_MARKER,
+};
+
+struct bst_test_list *main_tests_install(struct bst_test_list *tests)
+{
+	return bst_add_tests(tests, main_tests);
+}
+
+struct bst_test_list *shell_tests_install(struct bst_test_list *tests);
+
+bst_test_install_t test_installers[] = {
+	zwave_bridge_install,
+	shell_tests_install,
+	main_tests_install,
+	NULL,
+};
+
+int main(void)
+{
+	bst_main();
+
+	return 0;
+}

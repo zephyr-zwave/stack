@@ -3,4 +3,4 @@
 
 source $(dirname "${BASH_SOURCE[0]}")/../../common/run.source
 
-run_zwave_case tests_bsim_zwave_nwk_prj_conf 3 zwave_nwk::test_learn_restart
+run_zwave_case tests_bsim_zwave_nwk_prj_conf 3 learn_restart

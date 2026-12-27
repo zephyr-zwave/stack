@@ -17,7 +17,7 @@
 #include <zephyr/settings/settings.h>
 #include <zephyr/zwave/app.h>
 #include <zephyr/zwave/controller.h>
-#include <zephyr/ztest.h>
+#include "zwave_test.h"
 
 /** Device number of the controller. */
 #define DEV_CONTROLLER            0
@@ -157,8 +157,8 @@ static void restart(void)
 {
 	(void)zwave_radio_stop(radio);
 	k_sleep(SETTLE);
-	zassert_ok(zwave_ctl_init(&ctl, &nwk, radio, &ctl_info, &nwk_cb, &ctl_cb));
-	zassert_ok(zwave_ctl_start(&ctl));
+	TEST_ASSERT_NO_MSG(zwave_ctl_init(&ctl, &nwk, radio, &ctl_info, &nwk_cb, &ctl_cb) == 0);
+	TEST_ASSERT_NO_MSG(zwave_ctl_start(&ctl) == 0);
 }
 
 /** Expect one event before the light's next step, and none after it. */
@@ -166,10 +166,10 @@ static void expect(enum light_step step, enum zwave_ctl_event event, uint8_t nod
 {
 	wait_step(step);
 	k_sleep(K_SECONDS(STEP_S - STEP_MARGIN_S));
-	zassert_ok(k_sem_take(&event_sem, K_NO_WAIT), "no event in step %d", step);
-	zassert_equal(k_sem_count_get(&event_sem), 0, "more than one event");
-	zassert_equal(last_event, event, "event %d", last_event);
-	zassert_equal(last_event_id, node_id, "NodeID %u", last_event_id);
+	TEST_ASSERT(k_sem_take(&event_sem, K_NO_WAIT) == 0, "no event in step %d", step);
+	TEST_ASSERT(k_sem_count_get(&event_sem) == 0, "more than one event");
+	TEST_ASSERT(last_event == event, "event %d", last_event);
+	TEST_ASSERT(last_event_id == node_id, "NodeID %u", last_event_id);
 }
 
 /** Switch the light and read it back. */
@@ -179,15 +179,15 @@ static void check_switch(uint8_t id, uint8_t value)
 	const uint8_t get[] = {CC_SWITCH_BINARY, SWITCH_BINARY_GET};
 
 	report = -1;
-	zassert_ok(zwave_nwk_send(&nwk, id, set, sizeof(set)));
+	TEST_ASSERT_NO_MSG(zwave_nwk_send(&nwk, id, set, sizeof(set)) == 0);
 	k_sleep(SETTLE);
-	zassert_ok(zwave_nwk_send(&nwk, id, get, sizeof(get)));
+	TEST_ASSERT_NO_MSG(zwave_nwk_send(&nwk, id, get, sizeof(get)) == 0);
 	k_sleep(SETTLE);
-	zassert_equal(report, value, "report %d", report);
+	TEST_ASSERT(report == value, "report %d", report);
 }
 
 /** The life of a network with one light in it (5006 clauses 4.5.3 to 4.5.6). */
-ZTEST(zwave_controller, test_light)
+ZWAVE_TEST(test_light, zwave_no_fixture, zwave_no_fixture)
 {
 	const uint8_t request_nif[] = {0x01, 0x02};
 	struct zwave_ctl_node node;
@@ -196,89 +196,107 @@ ZTEST(zwave_controller, test_light)
 	/* A new network, with the controller alone in it. */
 	restart();
 	home_id = zwave_nwk_home_id(&nwk);
-	zassert_true(home_id >= 0xC0000000, "HomeID %08x", home_id);
-	zassert_equal(zwave_nwk_node_id(&nwk), ZWAVE_CTL_NODE_ID);
-	zassert_ok(zwave_ctl_node(&ctl, ZWAVE_CTL_NODE_ID, &node));
-	zassert_equal(node.basic, ZWAVE_NWK_BASIC_STATIC_CONTROLLER);
-	zassert_equal(zwave_ctl_node(&ctl, FIRST_ID, NULL), -ENOENT);
+	TEST_ASSERT(home_id >= 0xC0000000, "HomeID %08x", home_id);
+	TEST_ASSERT_NO_MSG(zwave_nwk_node_id(&nwk) == ZWAVE_CTL_NODE_ID);
+	TEST_ASSERT_NO_MSG(zwave_ctl_node(&ctl, ZWAVE_CTL_NODE_ID, &node) == 0);
+	TEST_ASSERT_NO_MSG(node.basic == ZWAVE_NWK_BASIC_STATIC_CONTROLLER);
+	TEST_ASSERT_NO_MSG(zwave_ctl_node(&ctl, FIRST_ID, NULL) == -ENOENT);
 
 	/* Neither mode takes a node that does not ask; one can be left and changed. */
-	zassert_ok(zwave_ctl_remove_node(&ctl, ZWAVE_CTL_DIRECT));
-	zassert_ok(zwave_ctl_remove_node(&ctl, ZWAVE_CTL_OFF));
-	zassert_ok(zwave_ctl_add_node(&ctl, ZWAVE_CTL_DIRECT));
+	TEST_ASSERT_NO_MSG(zwave_ctl_remove_node(&ctl, ZWAVE_CTL_DIRECT) == 0);
+	TEST_ASSERT_NO_MSG(zwave_ctl_remove_node(&ctl, ZWAVE_CTL_OFF) == 0);
+	TEST_ASSERT_NO_MSG(zwave_ctl_add_node(&ctl, ZWAVE_CTL_DIRECT) == 0);
 	expect(LIGHT_ADDED, ZWAVE_CTL_EVT_NODE_ADDED, FIRST_ID);
-	zassert_equal(nif_id, FIRST_ID);
-	zassert_true(nif_switch, "no Binary Switch in the NIF");
-	zassert_ok(zwave_ctl_node(&ctl, FIRST_ID, &node));
-	zassert_equal(node.basic, ZWAVE_NWK_BASIC_END_NODE);
-	zassert_equal(node.generic, GENERIC_SWITCH_BINARY);
-	zassert_true(zwave_ctl_node_listening(&node));
-	zassert_equal(node.neighbours[0], BIT(ZWAVE_CTL_NODE_ID - 1), "neighbours %02x",
-		      node.neighbours[0]);
+	TEST_ASSERT_NO_MSG(nif_id == FIRST_ID);
+	TEST_ASSERT(nif_switch, "no Binary Switch in the NIF");
+	TEST_ASSERT_NO_MSG(zwave_ctl_node(&ctl, FIRST_ID, &node) == 0);
+	TEST_ASSERT_NO_MSG(node.basic == ZWAVE_NWK_BASIC_END_NODE);
+	TEST_ASSERT_NO_MSG(node.generic == GENERIC_SWITCH_BINARY);
+	TEST_ASSERT_NO_MSG(zwave_ctl_node_listening(&node));
+	TEST_ASSERT(node.neighbours[0] == BIT(ZWAVE_CTL_NODE_ID - 1), "neighbours %02x",
+		    node.neighbours[0]);
 	check_switch(FIRST_ID, 0xFF);
 
 	/* The network outlives a reset. */
 	restart();
-	zassert_equal(zwave_nwk_home_id(&nwk), home_id);
-	zassert_ok(zwave_ctl_node(&ctl, FIRST_ID, &node));
-	zassert_equal(node.generic, GENERIC_SWITCH_BINARY);
-	zassert_equal(node.neighbours[0], BIT(ZWAVE_CTL_NODE_ID - 1));
+	TEST_ASSERT_NO_MSG(zwave_nwk_home_id(&nwk) == home_id);
+	TEST_ASSERT_NO_MSG(zwave_ctl_node(&ctl, FIRST_ID, &node) == 0);
+	TEST_ASSERT_NO_MSG(node.generic == GENERIC_SWITCH_BINARY);
+	TEST_ASSERT_NO_MSG(node.neighbours[0] == BIT(ZWAVE_CTL_NODE_ID - 1));
 	check_switch(FIRST_ID, 0x00);
 
 	/* A listed node's NIF goes to the application. */
 	nif_id = 0;
-	zassert_ok(zwave_nwk_send(&nwk, FIRST_ID, request_nif, sizeof(request_nif)));
+	TEST_ASSERT_NO_MSG(zwave_nwk_send(&nwk, FIRST_ID, request_nif, sizeof(request_nif)) == 0);
 	k_sleep(SETTLE);
-	zassert_equal(nif_id, FIRST_ID);
+	TEST_ASSERT_NO_MSG(nif_id == FIRST_ID);
 
-	zassert_ok(zwave_ctl_remove_node(&ctl, ZWAVE_CTL_DIRECT));
+	TEST_ASSERT_NO_MSG(zwave_ctl_remove_node(&ctl, ZWAVE_CTL_DIRECT) == 0);
 	expect(LIGHT_REMOVED, ZWAVE_CTL_EVT_NODE_REMOVED, FIRST_ID);
-	zassert_equal(zwave_ctl_node(&ctl, FIRST_ID, NULL), -ENOENT);
+	TEST_ASSERT_NO_MSG(zwave_ctl_node(&ctl, FIRST_ID, NULL) == -ENOENT);
 	restart();
-	zassert_equal(zwave_ctl_node(&ctl, FIRST_ID, NULL), -ENOENT, "still stored");
+	TEST_ASSERT(zwave_ctl_node(&ctl, FIRST_ID, NULL) == -ENOENT, "still stored");
 
 	/* The next one gets another NodeID. */
-	zassert_ok(zwave_ctl_add_node(&ctl, ZWAVE_CTL_DIRECT));
+	TEST_ASSERT_NO_MSG(zwave_ctl_add_node(&ctl, ZWAVE_CTL_DIRECT) == 0);
 	expect(LIGHT_ADDED_AGAIN, ZWAVE_CTL_EVT_NODE_ADDED, SECOND_ID);
 	check_switch(SECOND_ID, 0xFF);
 
 	/* A controller reset to defaults forms another network and frees the light of its own. */
-	zassert_ok(zwave_ctl_reset(&ctl));
-	zassert_not_equal(zwave_nwk_home_id(&nwk), home_id);
+	TEST_ASSERT_NO_MSG(zwave_ctl_reset(&ctl) == 0);
+	TEST_ASSERT_NO_MSG(zwave_nwk_home_id(&nwk) != home_id);
 	home_id = zwave_nwk_home_id(&nwk);
 	restart();
-	zassert_equal(zwave_nwk_home_id(&nwk), home_id);
-	zassert_equal(zwave_ctl_node(&ctl, SECOND_ID, NULL), -ENOENT, "still stored");
-	zassert_ok(zwave_ctl_remove_node(&ctl, ZWAVE_CTL_DIRECT));
+	TEST_ASSERT_NO_MSG(zwave_nwk_home_id(&nwk) == home_id);
+	TEST_ASSERT(zwave_ctl_node(&ctl, SECOND_ID, NULL) == -ENOENT, "still stored");
+	TEST_ASSERT_NO_MSG(zwave_ctl_remove_node(&ctl, ZWAVE_CTL_DIRECT) == 0);
 	expect(LIGHT_REMOVED_FOREIGN, ZWAVE_CTL_EVT_NODE_REMOVED, 0);
 
-	zassert_ok(zwave_ctl_add_node(&ctl, ZWAVE_CTL_DIRECT));
+	TEST_ASSERT_NO_MSG(zwave_ctl_add_node(&ctl, ZWAVE_CTL_DIRECT) == 0);
 	expect(LIGHT_ADDED_FOREIGN, ZWAVE_CTL_EVT_NODE_ADDED, FIRST_ID);
 
 	/* Only a node that does not answer can be dropped. */
-	zassert_equal(zwave_ctl_remove_failed(&ctl, FIRST_ID), -EADDRINUSE);
-	zassert_equal(zwave_ctl_remove_failed(&ctl, SECOND_ID), -ENOENT);
-	zassert_equal(zwave_ctl_remove_failed(&ctl, ZWAVE_CTL_NODE_ID), -ENOENT);
+	TEST_ASSERT_NO_MSG(zwave_ctl_remove_failed(&ctl, FIRST_ID) == -EADDRINUSE);
+	TEST_ASSERT_NO_MSG(zwave_ctl_remove_failed(&ctl, SECOND_ID) == -ENOENT);
+	TEST_ASSERT_NO_MSG(zwave_ctl_remove_failed(&ctl, ZWAVE_CTL_NODE_ID) == -ENOENT);
 	wait_step(LIGHT_DEAD);
 	k_sleep(SETTLE);
-	zassert_ok(zwave_ctl_remove_failed(&ctl, FIRST_ID));
-	zassert_equal(zwave_ctl_node(&ctl, FIRST_ID, NULL), -ENOENT);
+	TEST_ASSERT_NO_MSG(zwave_ctl_remove_failed(&ctl, FIRST_ID) == 0);
+	TEST_ASSERT_NO_MSG(zwave_ctl_node(&ctl, FIRST_ID, NULL) == -ENOENT);
 
 	/* A stored network that cannot be read is not replaced. */
-	zassert_ok(settings_save_one("zwave_ctl/n/7", "x", 1));
+	TEST_ASSERT_NO_MSG(settings_save_one("zwave_ctl/n/7", "x", 1) == 0);
 	(void)zwave_radio_stop(radio);
-	zassert_ok(zwave_ctl_init(&ctl, &nwk, radio, &ctl_info, &nwk_cb, &ctl_cb));
-	zassert_equal(zwave_ctl_start(&ctl), -EIO);
+	TEST_ASSERT_NO_MSG(zwave_ctl_init(&ctl, &nwk, radio, &ctl_info, &nwk_cb, &ctl_cb) == 0);
+	TEST_ASSERT_NO_MSG(zwave_ctl_start(&ctl) == -EIO);
 }
 
-ZTEST_SUITE(zwave_controller, NULL, NULL, NULL, NULL, NULL);
-
-/** Run the test on the controller; the other device is the light. */
-void test_main(void)
+/** Be the light until the simulation ends, which is no failure of this device. */
+static void node_main(void)
 {
-	if (get_device_nbr() != DEV_CONTROLLER) {
-		light_run();
-	}
-	ztest_run_all(NULL, false, 1, 1);
-	ztest_verify_all_test_suites_ran();
+	TEST_PASS("node");
+	light_run();
+}
+
+static const struct bst_test_instance controller_tests[] = {
+	{.test_id = "light", .test_main_f = test_light},
+	{.test_id = "node", .test_main_f = node_main},
+	BSTEST_END_MARKER,
+};
+
+struct bst_test_list *controller_tests_install(struct bst_test_list *tests)
+{
+	return bst_add_tests(tests, controller_tests);
+}
+
+bst_test_install_t test_installers[] = {
+	controller_tests_install,
+	NULL,
+};
+
+int main(void)
+{
+	bst_main();
+
+	return 0;
 }

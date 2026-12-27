@@ -16,7 +16,7 @@
 #include <zephyr/settings/settings.h>
 #include <zephyr/zwave/app.h>
 #include <zephyr/zwave/controller.h>
-#include <zephyr/ztest.h>
+#include "zwave_test.h"
 
 #include "nwk_internal.h"
 
@@ -145,9 +145,9 @@ static const struct zwave_ctl_cb ctl_cb = {.event = ctl_event};
 /** Wait for a controller event. */
 static void expect(enum zwave_ctl_event event, uint8_t node_id)
 {
-	zassert_ok(k_sem_take(&event_sem, EVENT_WAIT), "no event of node %u", node_id);
-	zassert_equal(last_event, event, "event %d", last_event);
-	zassert_equal(last_event_id, node_id, "NodeID %u", last_event_id);
+	TEST_ASSERT(k_sem_take(&event_sem, EVENT_WAIT) == 0, "no event of node %u", node_id);
+	TEST_ASSERT(last_event == event, "event %d", last_event);
+	TEST_ASSERT(last_event_id == node_id, "NodeID %u", last_event_id);
 }
 
 /** Expect the neighbours of a node, among the first eight. */
@@ -156,7 +156,7 @@ static void check_neighbours(uint8_t id, bool repeaters_only, uint8_t mask)
 	uint8_t got[ZWAVE_NWK_NODE_MASK_SIZE];
 
 	zwave_ctl_neighbours(&ctl, id, repeaters_only, got);
-	zassert_equal(got[0], mask, "neighbours of node %u: %02x", id, got[0]);
+	TEST_ASSERT(got[0] == mask, "neighbours of node %u: %02x", id, got[0]);
 }
 
 /** Switch the FL node, once it sleeps, and read it back; returns how long the first took. */
@@ -170,26 +170,26 @@ static int64_t check_switch(uint8_t value)
 	k_sleep(FL_SLEEP);
 	k_sem_reset(&report_sem);
 	start = k_uptime_get();
-	zassert_ok(zwave_nwk_send(&nwk, FL_NODE, set, sizeof(set)));
+	TEST_ASSERT_NO_MSG(zwave_nwk_send(&nwk, FL_NODE, set, sizeof(set)) == 0);
 	took = k_uptime_get() - start;
-	zassert_ok(zwave_nwk_send(&nwk, FL_NODE, get, sizeof(get)));
-	zassert_ok(k_sem_take(&report_sem, REPORT_WAIT), "no report");
-	zassert_equal(report, value, "report %u", report);
+	TEST_ASSERT_NO_MSG(zwave_nwk_send(&nwk, FL_NODE, get, sizeof(get)) == 0);
+	TEST_ASSERT(k_sem_take(&report_sem, REPORT_WAIT) == 0, "no report");
+	TEST_ASSERT(report == value, "report %u", report);
 
 	return took;
 }
 
 /** A node moves out of the controller's range (5006 clauses 4.3.2, 4.5.1 and 4.5.6). */
-ZTEST(zwave_routing, test_fl_node_behind_repeater)
+ZWAVE_TEST(test_fl_node_behind_repeater, zwave_no_fixture, zwave_no_fixture)
 {
 	struct zwave_nwk_route route;
 	int64_t took;
 
-	zassert_ok(zwave_ctl_init(&ctl, &nwk, radio, &ctl_info, &nwk_cb, &ctl_cb));
-	zassert_ok(zwave_ctl_start(&ctl));
-	zassert_ok(zwave_ctl_add_node(&ctl, ZWAVE_CTL_DIRECT));
+	TEST_ASSERT_NO_MSG(zwave_ctl_init(&ctl, &nwk, radio, &ctl_info, &nwk_cb, &ctl_cb) == 0);
+	TEST_ASSERT_NO_MSG(zwave_ctl_start(&ctl) == 0);
+	TEST_ASSERT_NO_MSG(zwave_ctl_add_node(&ctl, ZWAVE_CTL_DIRECT) == 0);
 	expect(ZWAVE_CTL_EVT_NODE_ADDED, REPEATER);
-	zassert_ok(zwave_ctl_add_node(&ctl, ZWAVE_CTL_DIRECT));
+	TEST_ASSERT_NO_MSG(zwave_ctl_add_node(&ctl, ZWAVE_CTL_DIRECT) == 0);
 	k_sleep(JOIN_FL_NODE);
 	expect(ZWAVE_CTL_EVT_NODE_ADDED, FL_NODE);
 	check_neighbours(FL_NODE, false, BIT(ZWAVE_CTL_NODE_ID - 1) | BIT(REPEATER - 1));
@@ -202,52 +202,71 @@ ZTEST(zwave_routing, test_fl_node_behind_repeater)
 	(void)check_switch(0x00);
 	/* That one is known now, so that nothing but the repeater's beam wakes the node. */
 	took = check_switch(0xFF);
-	zassert_true(took < ROUTED_MAX_MS, "took %lld ms", took);
+	TEST_ASSERT(took < ROUTED_MAX_MS, "took %lld ms", took);
 
 	/* Asked anew, over the route, the FL node finds the repeater alone. */
-	zassert_equal(zwave_ctl_update_neighbours(&ctl, ZWAVE_CTL_NODE_ID, false), -ENOENT);
-	zassert_ok(zwave_ctl_update_neighbours(&ctl, FL_NODE, false));
-	zassert_equal(zwave_ctl_update_neighbours(&ctl, REPEATER, false), -EBUSY);
+	TEST_ASSERT_NO_MSG(zwave_ctl_update_neighbours(&ctl, ZWAVE_CTL_NODE_ID, false) == -ENOENT);
+	TEST_ASSERT_NO_MSG(zwave_ctl_update_neighbours(&ctl, FL_NODE, false) == 0);
+	TEST_ASSERT_NO_MSG(zwave_ctl_update_neighbours(&ctl, REPEATER, false) == -EBUSY);
 	expect(ZWAVE_CTL_EVT_NEIGHBOURS_UPDATED, FL_NODE);
 	check_neighbours(FL_NODE, false, BIT(REPEATER - 1));
 	check_neighbours(ZWAVE_CTL_NODE_ID, false, BIT(REPEATER - 1));
 	/* The repeater wakes the FL node to find it. */
-	zassert_ok(zwave_ctl_update_neighbours(&ctl, REPEATER, false));
+	TEST_ASSERT_NO_MSG(zwave_ctl_update_neighbours(&ctl, REPEATER, false) == 0);
 	expect(ZWAVE_CTL_EVT_NEIGHBOURS_UPDATED, REPEATER);
 	check_neighbours(REPEATER, false, BIT(ZWAVE_CTL_NODE_ID - 1) | BIT(FL_NODE - 1));
-	zassert_equal(ctl.nodes[REPEATER - 1].neighbours[0],
-		      BIT(ZWAVE_CTL_NODE_ID - 1) | BIT(FL_NODE - 1), "it did not find both");
+	TEST_ASSERT(ctl.nodes[REPEATER - 1].neighbours[0] ==
+			    (BIT(ZWAVE_CTL_NODE_ID - 1) | BIT(FL_NODE - 1)),
+		    "it did not find both");
 
-	zassert_ok(zwave_ctl_assign_return_routes(&ctl, FL_NODE, ZWAVE_CTL_NODE_ID));
-	zassert_ok(zwave_ctl_assign_return_routes(&ctl, REPEATER, FL_NODE));
-	zassert_equal(zwave_ctl_assign_return_routes(&ctl, FL_NODE, FL_NODE + 1), -ENOENT);
+	TEST_ASSERT_NO_MSG(zwave_ctl_assign_return_routes(&ctl, FL_NODE, ZWAVE_CTL_NODE_ID) == 0);
+	TEST_ASSERT_NO_MSG(zwave_ctl_assign_return_routes(&ctl, REPEATER, FL_NODE) == 0);
+	TEST_ASSERT_NO_MSG(zwave_ctl_assign_return_routes(&ctl, FL_NODE, FL_NODE + 1) == -ENOENT);
 	(void)check_switch(0x00);
-	zassert_ok(zwave_ctl_delete_return_routes(&ctl, FL_NODE, false));
+	TEST_ASSERT_NO_MSG(zwave_ctl_delete_return_routes(&ctl, FL_NODE, false) == 0);
 
 	/* A repeater that sends no beams is no way to an FL node. */
 	ctl.nodes[REPEATER - 1].capability[1] &= ~NIF1_BEAM;
-	zassert_equal(zwave_ctl_routes(&ctl, ZWAVE_CTL_NODE_ID, FL_NODE, &route, 1), 0);
+	TEST_ASSERT_NO_MSG(zwave_ctl_routes(&ctl, ZWAVE_CTL_NODE_ID, FL_NODE, &route, 1) == 0);
 	ctl.nodes[REPEATER - 1].capability[1] |= NIF1_BEAM;
-	zassert_equal(zwave_ctl_routes(&ctl, ZWAVE_CTL_NODE_ID, FL_NODE, &route, 1), 1);
+	TEST_ASSERT_NO_MSG(zwave_ctl_routes(&ctl, ZWAVE_CTL_NODE_ID, FL_NODE, &route, 1) == 1);
 
 	/* It answers, so it stays; then it does not. */
-	zassert_equal(zwave_ctl_remove_failed(&ctl, FL_NODE), -EADDRINUSE);
-	zassert_true(k_uptime_get() < k_ticks_to_ms_floor64(Z_TICK_ABS(FL_NODE_DEAD.ticks)),
-		     "the test takes too long");
+	TEST_ASSERT_NO_MSG(zwave_ctl_remove_failed(&ctl, FL_NODE) == -EADDRINUSE);
+	TEST_ASSERT(k_uptime_get() < k_ticks_to_ms_floor64(Z_TICK_ABS(FL_NODE_DEAD.ticks)),
+		    "the test takes too long");
 	k_sleep(FL_NODE_DEAD);
 	k_sleep(FL_SLEEP);
-	zassert_ok(zwave_ctl_remove_failed(&ctl, FL_NODE));
+	TEST_ASSERT_NO_MSG(zwave_ctl_remove_failed(&ctl, FL_NODE) == 0);
 	check_neighbours(REPEATER, false, BIT(ZWAVE_CTL_NODE_ID - 1));
 }
 
-ZTEST_SUITE(zwave_routing, NULL, NULL, NULL, NULL, NULL);
-
-/** Run the test on the controller; the other devices are the end nodes. */
-void test_main(void)
+/** Be the repeater or the FL node, which is no failure until it asserts. */
+static void node_main(void)
 {
-	if (get_device_nbr() != DEV_CONTROLLER) {
-		end_node_run(get_device_nbr() != DEV_REPEATER);
-	}
-	ztest_run_all(NULL, false, 1, 1);
-	ztest_verify_all_test_suites_ran();
+	TEST_PASS("node");
+	end_node_run(get_device_nbr() != DEV_REPEATER);
+}
+
+static const struct bst_test_instance routing_tests[] = {
+	{.test_id = "fl_node_behind_repeater", .test_main_f = test_fl_node_behind_repeater},
+	{.test_id = "node", .test_main_f = node_main},
+	BSTEST_END_MARKER,
+};
+
+struct bst_test_list *routing_tests_install(struct bst_test_list *tests)
+{
+	return bst_add_tests(tests, routing_tests);
+}
+
+bst_test_install_t test_installers[] = {
+	routing_tests_install,
+	NULL,
+};
+
+int main(void)
+{
+	bst_main();
+
+	return 0;
 }

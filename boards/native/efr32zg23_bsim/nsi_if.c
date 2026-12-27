@@ -18,6 +18,7 @@
 #include <nsi_cpu_if.h>
 
 #include "bsim_args_runner.h"
+#include "bstests.h"
 
 NATIVE_SIMULATOR_IF void nsif_cpu0_pre_cmdline_hooks(void)
 {
@@ -43,7 +44,7 @@ NATIVE_SIMULATOR_IF int nsif_cpu0_cleanup(void)
 	/* It may not return, in which case it is called again */
 	posix_soc_clean_up();
 
-	return 0;
+	return bst_result;
 }
 
 NATIVE_SIMULATOR_IF void nsif_cpu0_irq_raised(void)
