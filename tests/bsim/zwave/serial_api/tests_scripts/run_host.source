@@ -6,7 +6,12 @@
 
 EXECUTE_TIMEOUT=${EXECUTE_TIMEOUT:-280}
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
-source ${here}/../common/run.source
+source ${ZEPHYR_BASE}/tests/bsim/sh_common.source
+
+# The PHY's resynchronization offset, in us
+MRO=500
+# Attenuation between any two devices, in dB
+ATTENUATION=50
 
 # run_host <simulation id> <program> <its script in host/> [more of its arguments...]
 # The script gets: <sim_pace> <simulation id> <device number> <output of device 0>, and in

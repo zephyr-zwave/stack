@@ -20,8 +20,6 @@
 #include "zwave_test.h"
 
 /** Device numbers. */
-#define DEV_CONTROLLER            0
-#define DEV_REPEATER              1
 /** NodeIDs: none is given out twice. */
 #define REPEATER                  2
 #define NODE_WIDE                 3
@@ -198,7 +196,7 @@ static void check_node(uint8_t id)
 /** A node out of direct range joins, leaves and joins by SmartStart. */
 static void test_over_repeater(void)
 {
-	TEST_START("over_repeater");
+	TEST_START("controller");
 
 	static const struct zwave_nwk_node_info info = {
 		.basic = ZWAVE_NWK_BASIC_STATIC_CONTROLLER,
@@ -244,18 +242,26 @@ static void test_over_repeater(void)
 	TEST_ASSERT(zwave_ctl_update_neighbours(&ctl, REPEATER, false) == 0, "still waiting");
 	expect(ZWAVE_CTL_EVT_NEIGHBOURS_UPDATED, REPEATER);
 
-	ZWAVE_TEST_PASS_AND_EXIT("over_repeater");
+	ZWAVE_TEST_PASS_AND_EXIT("controller");
 }
 
-/** Be the repeater or the node, which is no failure until it asserts. */
+/** Be the repeater, which is no failure until it asserts. */
+static void repeater_main(void)
+{
+	TEST_PASS("repeater");
+	end_node_run(true);
+}
+
+/** Be the node, which is no failure until it asserts. */
 static void node_main(void)
 {
 	TEST_PASS("node");
-	end_node_run(get_device_nbr() == DEV_REPEATER);
+	end_node_run(false);
 }
 
 static const struct bst_test_instance inclusion_tests[] = {
-	{.test_id = "over_repeater", .test_main_f = test_over_repeater},
+	{.test_id = "controller", .test_main_f = test_over_repeater},
+	{.test_id = "repeater", .test_main_f = repeater_main},
 	{.test_id = "node", .test_main_f = node_main},
 	BSTEST_END_MARKER,
 };

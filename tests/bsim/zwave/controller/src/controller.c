@@ -20,7 +20,6 @@
 #include "zwave_test.h"
 
 /** Device number of the controller. */
-#define DEV_CONTROLLER            0
 /** Time between two steps: enough for one, with neighbour discovery. */
 #define STEP_S                    20
 /** Time in a step after which its frames are over. */
@@ -189,7 +188,7 @@ static void check_switch(uint8_t id, uint8_t value)
 /** The life of a network with one light in it (5006 clauses 4.5.3 to 4.5.6). */
 static void test_light(void)
 {
-	TEST_START("light");
+	TEST_START("controller");
 
 	const uint8_t request_nif[] = {0x01, 0x02};
 	struct zwave_ctl_node node;
@@ -272,19 +271,19 @@ static void test_light(void)
 	TEST_ASSERT_NO_MSG(zwave_ctl_init(&ctl, &nwk, radio, &ctl_info, &nwk_cb, &ctl_cb) == 0);
 	TEST_ASSERT_NO_MSG(zwave_ctl_start(&ctl) == -EIO);
 
-	ZWAVE_TEST_PASS_AND_EXIT("light");
+	ZWAVE_TEST_PASS_AND_EXIT("controller");
 }
 
-/** Be the light until the simulation ends, which is no failure of this device. */
-static void node_main(void)
+/** Be the light until the simulation ends. */
+static void light_main(void)
 {
-	TEST_PASS("node");
+	TEST_PASS("light");
 	light_run();
 }
 
 static const struct bst_test_instance controller_tests[] = {
-	{.test_id = "light", .test_main_f = test_light},
-	{.test_id = "node", .test_main_f = node_main},
+	{.test_id = "controller", .test_main_f = test_light},
+	{.test_id = "light", .test_main_f = light_main},
 	BSTEST_END_MARKER,
 };
 

@@ -1,6 +1,31 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
 
-source $(dirname "${BASH_SOURCE[0]}")/../../common/run.source
+set -eu
 
-run_zwave_case tests_bsim_zwave_nwk_prj_conf 3 explore_header
+# Real time for the simulation, in s: longer than the default, for when many run at once
+EXECUTE_TIMEOUT=${EXECUTE_TIMEOUT:-150}
+source ${ZEPHYR_BASE}/tests/bsim/sh_common.source
+
+simulation_id="zwave_nwk_explore_header"
+test_exe="bs_${BOARD_TS}_tests_bsim_zwave_nwk_prj_conf"
+verbosity_level=2
+# The PHY's resynchronization offset, in us; below BRIDGE_LATENCY_US of bridge_msg.h
+mro=500
+
+cd ${BSIM_OUT_PATH}/bin
+
+Execute ./${test_exe} \
+    -v=${verbosity_level} -s=${simulation_id} -d=0 -mro=${mro} -testid=explore_header
+
+Execute ./${test_exe} \
+    -v=${verbosity_level} -s=${simulation_id} -d=1 -mro=${mro} -testid=bridge
+
+Execute ./${test_exe} \
+    -v=${verbosity_level} -s=${simulation_id} -d=2 -mro=${mro} -testid=bridge
+
+Execute ./bs_SubG_phy_v1 -v=${verbosity_level} -s=${simulation_id} \
+    -D=3 -sim_length=10e6 -argschannel -at=50 \
+    -argsdefmodem -RSSI_offset_std=0 -RSSI_meas_noisedB_std=0 $@
+
+wait_for_background_jobs

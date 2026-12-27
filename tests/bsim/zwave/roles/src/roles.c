@@ -19,10 +19,6 @@
 #include <zephyr/zwave/controller.h>
 #include "zwave_test.h"
 
-/** Device numbers. */
-#define DEV_A                     0
-#define DEV_B                     1
-#define DEV_C                     2
 /** NodeIDs in the network that A forms; the SIS that B becomes does not know that 5 was used. */
 #define A                         1
 #define C                         2
@@ -439,32 +435,47 @@ static void run_d(void)
 	}
 }
 
-/** Each device runs its part; one that ends early stays, for its radio repeats and answers. */
-static void test_two_controllers(void)
+/** Be controller A. */
+static void controller_a_main(void)
 {
-	TEST_START("two_controllers");
-
-	switch (get_device_nbr()) {
-	case DEV_A:
-		run_a();
-		break;
-	case DEV_B:
-		run_b();
-		break;
-	case DEV_C:
-		run_c();
-		break;
-	default:
-		run_d();
-		break;
-	}
+	TEST_START("controller_a");
+	run_a();
 	wait_step(STEP_END);
+	ZWAVE_TEST_PASS_AND_EXIT("controller_a");
+}
 
-	ZWAVE_TEST_PASS_AND_EXIT("two_controllers");
+/** Be controller B. */
+static void controller_b_main(void)
+{
+	TEST_START("controller_b");
+	run_b();
+	wait_step(STEP_END);
+	ZWAVE_TEST_PASS_AND_EXIT("controller_b");
+}
+
+/** Be end node C. */
+static void node_c_main(void)
+{
+	TEST_START("node_c");
+	run_c();
+	wait_step(STEP_END);
+	ZWAVE_TEST_PASS_AND_EXIT("node_c");
+}
+
+/** Be end node D. */
+static void node_d_main(void)
+{
+	TEST_START("node_d");
+	run_d();
+	wait_step(STEP_END);
+	ZWAVE_TEST_PASS_AND_EXIT("node_d");
 }
 
 static const struct bst_test_instance roles_tests[] = {
-	{.test_id = "two_controllers", .test_main_f = test_two_controllers},
+	{.test_id = "controller_a", .test_main_f = controller_a_main},
+	{.test_id = "controller_b", .test_main_f = controller_b_main},
+	{.test_id = "node_c", .test_main_f = node_c_main},
+	{.test_id = "node_d", .test_main_f = node_d_main},
 	BSTEST_END_MARKER,
 };
 

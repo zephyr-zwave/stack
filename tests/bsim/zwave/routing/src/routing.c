@@ -21,8 +21,6 @@
 #include "nwk_internal.h"
 
 /** Device numbers. */
-#define DEV_CONTROLLER 0
-#define DEV_REPEATER   1
 /** NodeIDs they get. */
 #define REPEATER       2
 #define FL_NODE        3
@@ -182,7 +180,7 @@ static int64_t check_switch(uint8_t value)
 /** A node moves out of the controller's range (5006 clauses 4.3.2, 4.5.1 and 4.5.6). */
 static void test_fl_node_behind_repeater(void)
 {
-	TEST_START("fl_node_behind_repeater");
+	TEST_START("controller");
 
 	struct zwave_nwk_route route;
 	int64_t took;
@@ -242,19 +240,27 @@ static void test_fl_node_behind_repeater(void)
 	TEST_ASSERT_NO_MSG(zwave_ctl_remove_failed(&ctl, FL_NODE) == 0);
 	check_neighbours(REPEATER, false, BIT(ZWAVE_CTL_NODE_ID - 1));
 
-	ZWAVE_TEST_PASS_AND_EXIT("fl_node_behind_repeater");
+	ZWAVE_TEST_PASS_AND_EXIT("controller");
 }
 
-/** Be the repeater or the FL node, which is no failure until it asserts. */
-static void node_main(void)
+/** Be the repeater, which is no failure until it asserts. */
+static void repeater_main(void)
 {
-	TEST_PASS("node");
-	end_node_run(get_device_nbr() != DEV_REPEATER);
+	TEST_PASS("repeater");
+	end_node_run(false);
+}
+
+/** Be the FL node, which is no failure until it asserts. */
+static void fl_node_main(void)
+{
+	TEST_PASS("fl_node");
+	end_node_run(true);
 }
 
 static const struct bst_test_instance routing_tests[] = {
-	{.test_id = "fl_node_behind_repeater", .test_main_f = test_fl_node_behind_repeater},
-	{.test_id = "node", .test_main_f = node_main},
+	{.test_id = "controller", .test_main_f = test_fl_node_behind_repeater},
+	{.test_id = "repeater", .test_main_f = repeater_main},
+	{.test_id = "fl_node", .test_main_f = fl_node_main},
 	BSTEST_END_MARKER,
 };
 
