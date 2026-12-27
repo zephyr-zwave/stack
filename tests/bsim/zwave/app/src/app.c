@@ -94,9 +94,10 @@ static void test_nif(void)
 
 	CTL_SEND(0x01, 0x02); /* Request Node Information Frame */
 	l = find(&ctl, (const uint8_t[]){0x01, 0x01}, 2);
-	TEST_ASSERT_NO_MSG(l != NULL);
-	TEST_ASSERT_NO_MSG(l->data[5] == GENERIC_SWITCH);
-	TEST_ASSERT_NO_MSG(l->data[6] == 0x00);
+	TEST_ASSERT(l != NULL, "l is NULL");
+	TEST_ASSERT(l->data[5] == GENERIC_SWITCH, "l->data[5] is %lld, not GENERIC_SWITCH",
+		    (long long)(l->data[5]));
+	TEST_ASSERT(l->data[6] == 0x00, "l->data[6] is %lld, not 0x00", (long long)(l->data[6]));
 	TEST_ASSERT(l->data[7] == 0x5E, "Z-Wave Plus Info not first");
 	/* The order legacy controllers need (5046 Table 2.4). */
 	TEST_ASSERT(l->data[8] == 0x25, "Binary Switch not second");
@@ -164,10 +165,11 @@ static void test_manufacturer_specific(void)
 	EXPECT(&ctl, 0x72, 0x05, 0x12, 0x34, 0x00, 0x01, 0x00, 0x02);
 	CTL_SEND(0x72, 0x06, 0x00);
 	l = find(&ctl, (const uint8_t[]){0x72, 0x07, 0x01}, 3);
-	TEST_ASSERT_NO_MSG(l != NULL);
+	TEST_ASSERT(l != NULL, "l is NULL");
 	TEST_ASSERT(l->data[3] >> 5 == 1, "not binary");
-	TEST_ASSERT_NO_MSG((l->data[3] & 0x1F) > 0);
-	TEST_ASSERT_NO_MSG(l->len == 4 + (l->data[3] & 0x1F));
+	TEST_ASSERT((l->data[3] & 0x1F) > 0, "(l->data[3] & 0x1F) is not above 0");
+	TEST_ASSERT(l->len == 4 + (l->data[3] & 0x1F),
+		    "l->len is %lld, not 4 + (l->data[3] & 0x1F)", (long long)(l->len));
 
 	harness_stop();
 	ZWAVE_TEST_PASS_AND_EXIT("manufacturer_specific");
@@ -179,19 +181,23 @@ static void test_binary_switch_and_basic(void)
 	before();
 
 	CTL_SEND(0x25, 0x01, 0xFF);
-	TEST_ASSERT_NO_MSG(switch_cb_state == 1);
+	TEST_ASSERT(switch_cb_state == 1, "switch_cb_state is %lld, not 1",
+		    (long long)(switch_cb_state));
 	CTL_SEND(0x25, 0x02);
 	EXPECT(&ctl, 0x25, 0x03, 0xFF, 0xFF, 0x00);
 	CTL_SEND(0x20, 0x01, 0x00); /* Basic Set maps to Binary Switch Set */
-	TEST_ASSERT_NO_MSG(switch_cb_state == 0);
+	TEST_ASSERT(switch_cb_state == 0, "switch_cb_state is %lld, not 0",
+		    (long long)(switch_cb_state));
 	CTL_SEND(0x20, 0x02);
 	EXPECT(&ctl, 0x20, 0x03, 0x00, 0x00, 0x00);
 	CTL_SEND(0x25, 0x01, 0x32, 0x05); /* 1..99 is on; the Duration is accepted */
-	TEST_ASSERT_NO_MSG(switch_cb_state == 1);
+	TEST_ASSERT(switch_cb_state == 1, "switch_cb_state is %lld, not 1",
+		    (long long)(switch_cb_state));
 	switch_cb_state = -1;
 	CTL_SEND(0x25, 0x01, 0x80); /* reserved: ignored */
-	TEST_ASSERT_NO_MSG(switch_cb_state == -1);
-	TEST_ASSERT_NO_MSG(zwave_app_switch_get());
+	TEST_ASSERT(switch_cb_state == -1, "switch_cb_state is %lld, not -1",
+		    (long long)(switch_cb_state));
+	TEST_ASSERT(zwave_app_switch_get(), "zwave_app_switch_get() is false");
 
 	harness_stop();
 	ZWAVE_TEST_PASS_AND_EXIT("binary_switch_and_basic");
@@ -219,14 +225,16 @@ static void test_lifeline_reports(void)
 	/* Broadcast: no report. */
 	ctl.log_len = 0;
 	send_from(&other, ZWAVE_NODE_ID_BROADCAST, (const uint8_t[]){0x25, 0x01, 0xFF}, 3);
-	TEST_ASSERT_NO_MSG(switch_cb_state == 1);
+	TEST_ASSERT(switch_cb_state == 1, "switch_cb_state is %lld, not 1",
+		    (long long)(switch_cb_state));
 	EXPECT_NONE(&ctl, 0x25, 0x03);
 
 	/* A Supervision multicast: reported once its singlecast follow-up came, and only once. */
 	ctl.log_len = 0;
 	send_from(&other, ZWAVE_NODE_ID_BROADCAST,
 		  (const uint8_t[]){0x6C, 0x01, 0x05, 0x03, 0x25, 0x01, 0x00}, 7);
-	TEST_ASSERT_NO_MSG(switch_cb_state == 0);
+	TEST_ASSERT(switch_cb_state == 0, "switch_cb_state is %lld, not 0",
+		    (long long)(switch_cb_state));
 	EXPECT_NONE(&ctl, 0x25, 0x03);
 	send_from(&other, DUT, (const uint8_t[]){0x6C, 0x01, 0x05, 0x03, 0x25, 0x01, 0x00}, 7);
 	EXPECT(&other, 0x6C, 0x02, 0x05, 0xFF, 0x00);
@@ -303,6 +311,7 @@ static void test_battery(void)
 /** 5046 clause 8.4.8: a Listening Sleeping End Node sleeps, wakes by a beam and answers. */
 static void test_listening_sleeping(void)
 {
+	int err;
 	TEST_START("listening_sleeping");
 	before();
 
@@ -320,20 +329,25 @@ static void test_listening_sleeping(void)
 
 	fl.role_type = ZWAVE_PLUS_ROLE_END_NODE_LISTENING_SLEEPING;
 	fl.fl_interval_ms = ZWAVE_MAC_FL_1000MS;
-	TEST_ASSERT_NO_MSG(zwave_mac_stop(&zwave_app_nwk()->mac) == 0);
-	TEST_ASSERT_NO_MSG(zwave_app_init(radio_b, &fl, &cb) == 0);
-	TEST_ASSERT_NO_MSG(zwave_app_start(HOME_ID, DUT) == 0);
+	err = zwave_mac_stop(&zwave_app_nwk()->mac);
+	TEST_ASSERT(err == 0, "zwave_mac_stop failed (err %d)", err);
+	err = zwave_app_init(radio_b, &fl, &cb);
+	TEST_ASSERT(err == 0, "zwave_app_init failed (err %d)", err);
+	err = zwave_app_start(HOME_ID, DUT);
+	TEST_ASSERT(err == 0, "zwave_app_start failed (err %d)", err);
 	k_msleep(FL_AWAKE_MS);
 	TEST_ASSERT(zwave_mac_send(&ctl.mac, &tx) != 0, "awake");
 
-	TEST_ASSERT_NO_MSG(
-		zwave_radio_tx_beam(
-			radio_c, 0,
-			&(struct zwave_radio_beam){.node_id = DUT, .home_id_hash = HOME_ID_HASH},
-			BEAM_LONG_MS) == 0);
-	TEST_ASSERT_NO_MSG(zwave_mac_send(&ctl.mac, &tx) == 0);
+	err = zwave_radio_tx_beam(
+		radio_c, 0,
+		&(struct zwave_radio_beam){.node_id = DUT, .home_id_hash = HOME_ID_HASH},
+		BEAM_LONG_MS);
+	TEST_ASSERT(err == 0, "zwave_radio_tx_beam failed (err %d)", err);
+	err = zwave_mac_send(&ctl.mac, &tx);
+	TEST_ASSERT(err == 0, "zwave_mac_send failed (err %d)", err);
 	k_sleep(SETTLE);
-	TEST_ASSERT_NO_MSG(switch_cb_state == 1);
+	TEST_ASSERT(switch_cb_state == 1, "switch_cb_state is %lld, not 1",
+		    (long long)(switch_cb_state));
 	CTL_SEND(0x5E, 0x01);
 	EXPECT(&ctl, 0x5E, 0x02, 0x02, 0x07, 0x00, 0x07, 0x01, 0x07, 0x00);
 	CTL_SEND(0x01, 0x02);
@@ -346,7 +360,8 @@ static void test_listening_sleeping(void)
 	zwave_app_switch_update(false);
 	k_sleep(SETTLE);
 	EXPECT(&ctl, 0x25, 0x03, 0x00, 0x00, 0x00);
-	TEST_ASSERT_NO_MSG(zwave_mac_stop(&zwave_app_nwk()->mac) == 0);
+	err = zwave_mac_stop(&zwave_app_nwk()->mac);
+	TEST_ASSERT(err == 0, "zwave_mac_stop failed (err %d)", err);
 
 	harness_stop();
 	ZWAVE_TEST_PASS_AND_EXIT("listening_sleeping");
@@ -438,8 +453,8 @@ static void test_association_group_info(void)
 	EXPECT(&ctl, 0x59, 0x04, 0x01, 0x01, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00);
 	CTL_SEND(0x59, 0x05, 0x00, 0x01);
 	l = find(&ctl, (const uint8_t[]){0x59, 0x06, 0x01, 8}, 4);
-	TEST_ASSERT_NO_MSG(l != NULL);
-	TEST_ASSERT_NO_MSG(l->len == 12);
+	TEST_ASSERT(l != NULL, "l is NULL");
+	TEST_ASSERT(l->len == 12, "l->len is %lld, not 12", (long long)(l->len));
 	/*
 	 * Binary Switch Report, Device Reset Locally Notification, Indicator Report and Battery
 	 * Report (5032).
@@ -461,13 +476,15 @@ static void test_supervision(void)
 
 	CTL_SEND(0x6C, 0x01, 0x05, 0x03, 0x25, 0x01, 0xFF);
 	EXPECT(&ctl, 0x6C, 0x02, 0x05, 0xFF, 0x00);
-	TEST_ASSERT_NO_MSG(switch_cb_state == 1);
+	TEST_ASSERT(switch_cb_state == 1, "switch_cb_state is %lld, not 1",
+		    (long long)(switch_cb_state));
 
 	/* Same Session ID again: ignored. */
 	switch_cb_state = -1;
 	CTL_SEND(0x6C, 0x01, 0x05, 0x03, 0x25, 0x01, 0x00);
 	EXPECT_NONE(&ctl, 0x6C, 0x02);
-	TEST_ASSERT_NO_MSG(switch_cb_state == -1);
+	TEST_ASSERT(switch_cb_state == -1, "switch_cb_state is %lld, not -1",
+		    (long long)(switch_cb_state));
 
 	/* Unsupported command. */
 	CTL_SEND(0x6C, 0x01, 0x06, 0x02, 0x31, 0x01);
@@ -489,7 +506,8 @@ static void test_supervision_nested(void)
 	CTL_SEND(0x6C, 0x01, 0x05, 0x07, 0x6C, 0x01, 0x06, 0x03, 0x25, 0x01, 0xFF);
 	EXPECT(&ctl, 0x6C, 0x02, 0x05, 0x00, 0x00);
 	EXPECT_NONE(&ctl, 0x6C, 0x02, 0x06);
-	TEST_ASSERT_NO_MSG(switch_cb_state == -1);
+	TEST_ASSERT(switch_cb_state == -1, "switch_cb_state is %lld, not -1",
+		    (long long)(switch_cb_state));
 
 	harness_stop();
 	ZWAVE_TEST_PASS_AND_EXIT("supervision_nested");
@@ -505,16 +523,16 @@ static void test_indicator_status(void)
 	CTL_SEND(0x6C, 0x01, 0x01, 0x0D, 0x87, 0x01, 0x00, 0x03, 0x30, 0x02, 0xFF, 0x50, 0x03, 0x0A,
 		 0x50, 0x04, 0x09);
 	EXPECT(&ctl, 0x6C, 0x02, 0x01, 0x02, 0x00);
-	TEST_ASSERT_NO_MSG(identify_on);
+	TEST_ASSERT(identify_on, "identify_on is false");
 	/* Nothing that is supported. */
 	CTL_SEND(0x6C, 0x01, 0x02, 0x07, 0x87, 0x01, 0x00, 0x01, 0x30, 0x02, 0xFF);
 	EXPECT(&ctl, 0x6C, 0x02, 0x02, 0x02, 0x00);
 	CTL_SEND(0x87, 0x01, 0x00);
-	TEST_ASSERT_NO_MSG(!identify_on);
+	TEST_ASSERT(!identify_on, "identify_on is true");
 	/* Reserved Indicator 0 value. */
 	CTL_SEND(0x6C, 0x01, 0x03, 0x03, 0x87, 0x01, 0x80);
 	EXPECT(&ctl, 0x6C, 0x02, 0x03, 0x02, 0x00);
-	TEST_ASSERT_NO_MSG(!identify_on);
+	TEST_ASSERT(!identify_on, "identify_on is true");
 
 	harness_stop();
 	ZWAVE_TEST_PASS_AND_EXIT("indicator_status");
@@ -540,13 +558,15 @@ static void test_indicator_end(void)
 /** A factory reset turns the indicator off. */
 static void test_indicator_reset(void)
 {
+	int err;
 	TEST_START("indicator_reset");
 	before();
 
 	CTL_SEND(0x87, 0x01, 0xFF);
-	TEST_ASSERT_NO_MSG(identify_on);
-	TEST_ASSERT_NO_MSG(zwave_app_reset_locally() == 0);
-	TEST_ASSERT_NO_MSG(!identify_on);
+	TEST_ASSERT(identify_on, "identify_on is false");
+	err = zwave_app_reset_locally();
+	TEST_ASSERT(err == 0, "zwave_app_reset_locally failed (err %d)", err);
+	TEST_ASSERT(!identify_on, "identify_on is true");
 
 	harness_stop();
 	ZWAVE_TEST_PASS_AND_EXIT("indicator_reset");
@@ -565,9 +585,10 @@ static void test_indicator_identify(void)
 	/* Three 0.2 s On/Off periods. */
 	CTL_SEND(0x87, 0x01, 0x00, 0x03, 0x50, 0x03, 0x02, 0x50, 0x04, 0x03, 0x50, 0x05, 0x00);
 	CTL_SEND(0x87, 0x02, 0x50);
-	TEST_ASSERT_NO_MSG(find(&ctl, (const uint8_t[]){0x87, 0x03}, 2) != NULL);
+	TEST_ASSERT(find(&ctl, (const uint8_t[]){0x87, 0x03}, 2) != NULL,
+		    "find(&ctl, (const uint8_t[]){0x87, 0x03}, 2) is NULL");
 	k_sleep(K_MSEC(800));
-	TEST_ASSERT_NO_MSG(identify_ons == 3);
+	TEST_ASSERT(identify_ons == 3, "identify_ons is %lld, not 3", (long long)(identify_ons));
 	CTL_SEND(0x87, 0x02, 0x50);
 	EXPECT(&ctl, 0x87, 0x03, 0x00, 0x03, 0x50, 0x03, 0x00, 0x50, 0x04, 0x00, 0x50, 0x05, 0x00);
 	CTL_SEND(0x87, 0x02, 0x30);
@@ -597,7 +618,7 @@ static void test_powerlevel(void)
 	for (size_t i = 0; i < ctl.log_len; i++) {
 		nops += ctl.log[i].len == 1 && ctl.log[i].data[0] == 0x00;
 	}
-	TEST_ASSERT_NO_MSG(nops == 3);
+	TEST_ASSERT(nops == 3, "nops is %lld, not 3", (long long)(nops));
 	EXPECT(&ctl, 0x73, 0x06, CTL, 0x01, 0x00, 0x03);
 	CTL_SEND(0x73, 0x05);
 	EXPECT(&ctl, 0x73, 0x06, CTL, 0x01, 0x00, 0x03);
@@ -612,6 +633,7 @@ static void test_powerlevel(void)
 /** A long power level test keeps nothing else waiting, here or on air, and a reset ends it. */
 static void test_powerlevel_long(void)
 {
+	int err;
 	TEST_START("powerlevel_long");
 	before();
 
@@ -630,12 +652,13 @@ static void test_powerlevel_long(void)
 	/* Others reach it all the time. */
 	for (int i = 0; i < TEST_GETS; i++) {
 		CTL_SEND(0x73, 0x05);
-		TEST_ASSERT_NO_MSG(find(&ctl, (const uint8_t[]){0x73, 0x06, OTHER, 0x02}, 4) !=
-				   NULL);
+		TEST_ASSERT(find(&ctl, (const uint8_t[]){0x73, 0x06, OTHER, 0x02}, 4) != NULL,
+			    "find(&ctl, (const uint8_t[]){0x73, 0x06, OTHER, 0x02}, 4) is NULL");
 	}
 
 	start = k_uptime_get();
-	TEST_ASSERT_NO_MSG(zwave_app_reset_locally() == 0);
+	err = zwave_app_reset_locally();
+	TEST_ASSERT(err == 0, "zwave_app_reset_locally failed (err %d)", err);
 	TEST_ASSERT(k_uptime_get() - start < MSEC_PER_SEC, "reset took %lld ms",
 		    k_uptime_get() - start);
 	other.log_len = 0;
@@ -649,15 +672,18 @@ static void test_powerlevel_long(void)
 
 static void test_device_reset_locally(void)
 {
+	int err;
 	TEST_START("device_reset_locally");
 	before();
 
 	CTL_SEND(0x85, 0x01, 0x01, CTL);
 	ctl.log_len = 0;
-	TEST_ASSERT_NO_MSG(zwave_app_reset_locally() == 0);
+	err = zwave_app_reset_locally();
+	TEST_ASSERT(err == 0, "zwave_app_reset_locally failed (err %d)", err);
 	k_sleep(SETTLE);
 	EXPECT(&ctl, 0x5A, 0x01);
-	TEST_ASSERT_NO_MSG(zwave_nwk_node_id(zwave_app_nwk()) == 0);
+	err = zwave_nwk_node_id(zwave_app_nwk());
+	TEST_ASSERT(err == 0, "zwave_nwk_node_id failed (err %d)", err);
 
 	harness_stop();
 	ZWAVE_TEST_PASS_AND_EXIT("device_reset_locally");
@@ -742,7 +768,8 @@ static int try_segment_to(struct peer *p, uint8_t dst, uint8_t sid, uint16_t off
 static void send_segment_to(struct peer *p, uint8_t dst, uint8_t sid, uint16_t off, bool bad_fcs,
 			    bool ext)
 {
-	TEST_ASSERT_NO_MSG(try_segment_to(p, dst, sid, off, bad_fcs, ext) == 0);
+	TEST_ASSERT(try_segment_to(p, dst, sid, off, bad_fcs, ext) == 0,
+		    "try_segment_to(p, dst, sid, off, bad_fcs, ext) is not 0");
 }
 
 /** The same to the node under test, without extension. */
@@ -778,7 +805,8 @@ static void test_transport_service_fcs(void)
 
 	static const uint8_t frame[] = {0xC2, 0xA2, 0x15, 0x0D, 0x03, 0x03, 0x02, 0x0B, 0x01};
 
-	TEST_ASSERT_NO_MSG(crc16_itu_t(TS_FCS_INIT, frame, sizeof(frame)) == 0x2C66);
+	TEST_ASSERT(crc16_itu_t(TS_FCS_INIT, frame, sizeof(frame)) == 0x2C66,
+		    "crc16_itu_t(TS_FCS_INIT, frame, sizeof(frame)) is not 0x2C66");
 
 	harness_stop();
 	ZWAVE_TEST_PASS_AND_EXIT("transport_service_fcs");
@@ -798,13 +826,15 @@ static void test_transport_service_receive(void)
 	send_segment(3, 78, false);
 	EXPECT(&ctl, 0x55, 0xE8, 0x30);
 	EXPECT(&ctl, 0x6C, 0x02, 0x05, 0xFF, 0x00);
-	TEST_ASSERT_NO_MSG(switch_cb_state == 1);
+	TEST_ASSERT(switch_cb_state == 1, "switch_cb_state is %lld, not 1",
+		    (long long)(switch_cb_state));
 
 	/* Segment Complete lost (5046 clause 4.2.11.2.5): no second delivery. */
 	ctl.log_len = 0;
 	send_segment(3, 78, false);
 	EXPECT(&ctl, 0x55, 0xE8, 0x30);
-	TEST_ASSERT_NO_MSG(count(&ctl, (const uint8_t[]){0x6C, 0x02}, 2) == 0);
+	TEST_ASSERT(count(&ctl, (const uint8_t[]){0x6C, 0x02}, 2) == 0,
+		    "count(&ctl, (const uint8_t[]){0x6C, 0x02}, 2) is not 0");
 
 	harness_stop();
 	ZWAVE_TEST_PASS_AND_EXIT("transport_service_receive");
@@ -823,7 +853,8 @@ static void test_transport_service_extension(void)
 	}
 	EXPECT(&ctl, 0x55, 0xE8, 0x90);
 	EXPECT(&ctl, 0x6C, 0x02, 0x05, 0xFF, 0x00);
-	TEST_ASSERT_NO_MSG(switch_cb_state == 1);
+	TEST_ASSERT(switch_cb_state == 1, "switch_cb_state is %lld, not 1",
+		    (long long)(switch_cb_state));
 
 	harness_stop();
 	ZWAVE_TEST_PASS_AND_EXIT("transport_service_extension");
@@ -842,13 +873,16 @@ static void test_transport_service_broadcast(void)
 	for (uint16_t off = 0; off < sizeof(datagram); off += TS_SEG) {
 		send_segment_to(&ctl, ZWAVE_NODE_ID_BROADCAST, 10, off, false, false);
 	}
-	TEST_ASSERT_NO_MSG(switch_cb_state == 1);
-	TEST_ASSERT_NO_MSG(count(&ctl, (const uint8_t[]){0x55}, 1) == 0);
+	TEST_ASSERT(switch_cb_state == 1, "switch_cb_state is %lld, not 1",
+		    (long long)(switch_cb_state));
+	TEST_ASSERT(count(&ctl, (const uint8_t[]){0x55}, 1) == 0,
+		    "count(&ctl, (const uint8_t[]){0x55}, 1) is not 0");
 
 	send_segment_to(&ctl, ZWAVE_NODE_ID_BROADCAST, 11, 0, false, false);
 	send_segment_to(&ctl, ZWAVE_NODE_ID_BROADCAST, 11, 2 * TS_SEG, false, false);
 	k_sleep(TS_RX_WAIT);
-	TEST_ASSERT_NO_MSG(count(&ctl, (const uint8_t[]){0x55}, 1) == 0);
+	TEST_ASSERT(count(&ctl, (const uint8_t[]){0x55}, 1) == 0,
+		    "count(&ctl, (const uint8_t[]){0x55}, 1) is not 0");
 
 	harness_stop();
 	ZWAVE_TEST_PASS_AND_EXIT("transport_service_broadcast");
@@ -866,11 +900,13 @@ static void test_transport_service_lost_segment(void)
 	send_segment(4, 39, true);
 	send_segment(4, 78, false);
 	EXPECT(&ctl, 0x55, 0xC8, 0x40, 39);
-	TEST_ASSERT_NO_MSG(switch_cb_state == -1);
+	TEST_ASSERT(switch_cb_state == -1, "switch_cb_state is %lld, not -1",
+		    (long long)(switch_cb_state));
 	ctl.log_len = 0;
 	send_segment(4, 39, false);
 	EXPECT(&ctl, 0x55, 0xE8, 0x40);
-	TEST_ASSERT_NO_MSG(switch_cb_state == 1);
+	TEST_ASSERT(switch_cb_state == 1, "switch_cb_state is %lld, not 1",
+		    (long long)(switch_cb_state));
 
 	harness_stop();
 	ZWAVE_TEST_PASS_AND_EXIT("transport_service_lost_segment");
@@ -910,7 +946,8 @@ static void test_transport_service_lost_last(void)
 	ctl.log_len = 0;
 	send_segment(6, 78, false);
 	EXPECT(&ctl, 0x55, 0xF0, 0x00);
-	TEST_ASSERT_NO_MSG(switch_cb_state == -1);
+	TEST_ASSERT(switch_cb_state == -1, "switch_cb_state is %lld, not -1",
+		    (long long)(switch_cb_state));
 
 	harness_stop();
 	ZWAVE_TEST_PASS_AND_EXIT("transport_service_lost_last");
@@ -955,14 +992,16 @@ static void check_sent(const uint8_t *data, uint8_t len, uint8_t *sid)
 		TEST_ASSERT(sys_get_be16(&l->data[l->len - 2]) ==
 				    crc16_itu_t(TS_FCS_INIT, l->data, l->len - 2),
 			    "bad FCS");
-		TEST_ASSERT_NO_MSG(l->data[2] == len);
-		TEST_ASSERT_NO_MSG(l->len - hdr - 2 <= TS_SEG);
+		TEST_ASSERT(l->data[2] == len, "l->data[2] is %lld, not len",
+			    (long long)(l->data[2]));
+		TEST_ASSERT(l->len - hdr - 2 <= TS_SEG, "l->len - hdr - 2 is %lld, above TS_SEG",
+			    (long long)(l->len - hdr - 2));
 		memcpy(&got[off], &l->data[hdr], l->len - hdr - 2);
 		*sid = l->data[3] >> 4;
 		segments++;
 	}
-	TEST_ASSERT_NO_MSG(segments == 3);
-	TEST_ASSERT_NO_MSG(memcmp(got, data, len) == 0);
+	TEST_ASSERT(segments == 3, "segments is %lld, not 3", (long long)(segments));
+	TEST_ASSERT(memcmp(got, data, len) == 0, "got differs from data");
 }
 
 /** A long command is segmented; requests are answered and the last segment is sent again
@@ -970,6 +1009,7 @@ static void check_sent(const uint8_t *data, uint8_t len, uint8_t *sid)
  */
 static void test_transport_service_send(void)
 {
+	int err;
 	TEST_START("transport_service_send");
 	before();
 
@@ -977,24 +1017,28 @@ static void test_transport_service_send(void)
 
 	datagram_init();
 	ctl.log_len = 0;
-	TEST_ASSERT_NO_MSG(zwave_cc_send(CTL, ZWAVE_SEC_NONE, datagram, sizeof(datagram)) == 0);
+	err = zwave_cc_send(CTL, ZWAVE_SEC_NONE, datagram, sizeof(datagram));
+	TEST_ASSERT(err == 0, "zwave_cc_send failed (err %d)", err);
 	k_sleep(SETTLE);
 	check_sent(datagram, sizeof(datagram), &sid);
-	TEST_ASSERT_NO_MSG(zwave_cc_send(CTL, ZWAVE_SEC_NONE, datagram, sizeof(datagram)) ==
-			   -EBUSY);
+	err = zwave_cc_send(CTL, ZWAVE_SEC_NONE, datagram, sizeof(datagram));
+	TEST_ASSERT(err == -EBUSY, "zwave_cc_send returned %d, not -EBUSY", err);
 
 	CTL_SEND(0x55, 0xC8, sid << 4, 39);
-	TEST_ASSERT_NO_MSG(
-		count(&ctl, (const uint8_t[]){0x55, 0xE0, sizeof(datagram), sid << 4, 39}, 5) == 1);
+	TEST_ASSERT(count(&ctl, (const uint8_t[]){0x55, 0xE0, sizeof(datagram), sid << 4, 39}, 5) ==
+			    1,
+		    "count(...) is not 1");
 	CTL_SEND(0x55, 0xE8, sid << 4);
-	TEST_ASSERT_NO_MSG(zwave_cc_send(CTL, ZWAVE_SEC_NONE, datagram, sizeof(datagram)) == 0);
+	err = zwave_cc_send(CTL, ZWAVE_SEC_NONE, datagram, sizeof(datagram));
+	TEST_ASSERT(err == 0, "zwave_cc_send failed (err %d)", err);
 	k_sleep(SETTLE);
 	check_sent(datagram, sizeof(datagram), &sid);
 
 	ctl.log_len = 0;
 	k_sleep(TS_TX_WAIT);
-	TEST_ASSERT_NO_MSG(
-		count(&ctl, (const uint8_t[]){0x55, 0xE0, sizeof(datagram), sid << 4, 78}, 5) == 1);
+	TEST_ASSERT(count(&ctl, (const uint8_t[]){0x55, 0xE0, sizeof(datagram), sid << 4, 78}, 5) ==
+			    1,
+		    "count(...) is not 1");
 	k_sleep(TS_TX_WAIT);
 	TEST_ASSERT(zwave_cc_send(CTL, ZWAVE_SEC_NONE, datagram, 10) == 0,
 		    "short ones unsegmented");
@@ -1032,6 +1076,7 @@ static size_t segments_got(struct peer *p)
  */
 static void test_transport_service_tie(void)
 {
+	int err;
 	TEST_START("transport_service_tie");
 	before();
 
@@ -1057,8 +1102,8 @@ static void test_transport_service_tie(void)
 				k_sleep(TS_GIVE_UP);
 			}
 			p->log_len = 0;
-			TEST_ASSERT_NO_MSG(zwave_cc_send(nodes[i], ZWAVE_SEC_NONE, datagram,
-							 sizeof(datagram)) == 0);
+			err = zwave_cc_send(nodes[i], ZWAVE_SEC_NONE, datagram, sizeof(datagram));
+			TEST_ASSERT(err == 0, "zwave_cc_send failed (err %d)", err);
 			k_sleep(TS_TIE);
 			ret = try_segment_to(p, DUT, 8, 0, false, false);
 			before = segments_got(p);
@@ -1076,7 +1121,7 @@ static void test_transport_service_tie(void)
 			TEST_ASSERT(segments_got(p) == 3, "datagram lost");
 		}
 		first = find(p, (const uint8_t[]){0x55, 0xC0}, 2);
-		TEST_ASSERT_NO_MSG(first != NULL);
+		TEST_ASSERT(first != NULL, "first is NULL");
 		send_from(p, DUT, (const uint8_t[]){0x55, 0xE8, first->data[3]}, 3);
 	}
 
@@ -1089,6 +1134,7 @@ static void test_transport_service_tie(void)
  */
 static void test_transport_service_wait(void)
 {
+	int err;
 	TEST_START("transport_service_wait");
 	before();
 
@@ -1096,19 +1142,20 @@ static void test_transport_service_wait(void)
 
 	datagram_init();
 	ctl.log_len = 0;
-	TEST_ASSERT_NO_MSG(zwave_cc_send(CTL, ZWAVE_SEC_NONE, datagram, sizeof(datagram)) == 0);
+	err = zwave_cc_send(CTL, ZWAVE_SEC_NONE, datagram, sizeof(datagram));
+	TEST_ASSERT(err == 0, "zwave_cc_send failed (err %d)", err);
 	/* Three segments take some 60 ms, and the two pauses 35 ms each. */
 	k_sleep(K_MSEC(90));
 	TEST_ASSERT(segments_got(&ctl) == 2, "no pause between segments");
 	k_sleep(SETTLE);
-	TEST_ASSERT_NO_MSG(segments_got(&ctl) == 3);
+	TEST_ASSERT(segments_got(&ctl) == 3, "segments_got(&ctl) is not 3");
 	CTL_SEND(0x55, 0xF0, 0x04);
 	k_sleep(K_MSEC(150));
 	TEST_ASSERT(segments_got(&ctl) == 0, "no pause");
 	k_sleep(K_MSEC(300));
-	TEST_ASSERT_NO_MSG(segments_got(&ctl) == 3);
+	TEST_ASSERT(segments_got(&ctl) == 3, "segments_got(&ctl) is not 3");
 	first = find(&ctl, (const uint8_t[]){0x55, 0xC0}, 2);
-	TEST_ASSERT_NO_MSG(first != NULL);
+	TEST_ASSERT(first != NULL, "first is NULL");
 	CTL_SEND(0x55, 0xE8, first->data[3]);
 
 	harness_stop();
@@ -1129,7 +1176,8 @@ static int read_stored(const char *key, size_t len, settings_read_cb read_cb, vo
 	struct stored *s = param;
 
 	if (settings_name_steq(key, "id", NULL) && len == sizeof(s->id)) {
-		TEST_ASSERT_NO_MSG(read_cb(cb_arg, s->id, len) == len);
+		TEST_ASSERT(read_cb(cb_arg, s->id, len) == len,
+			    "read_cb(cb_arg, s->id, len) is not len");
 	} else if (settings_name_steq(key, "lifeline", NULL)) {
 		s->lifeline_len = len;
 	}
@@ -1140,9 +1188,11 @@ static int read_stored(const char *key, size_t len, settings_read_cb read_cb, vo
 /** Read what the node under test has in flash. */
 static struct stored flash_contents(void)
 {
+	int err;
 	struct stored s = {0};
 
-	TEST_ASSERT_NO_MSG(settings_load_subtree_direct("zwave", read_stored, &s) == 0);
+	err = settings_load_subtree_direct("zwave", read_stored, &s);
+	TEST_ASSERT(err == 0, "settings_load_subtree_direct failed (err %d)", err);
 
 	return s;
 }
@@ -1150,16 +1200,21 @@ static struct stored flash_contents(void)
 /** Reboot the node under test: initialize it again and resume from storage. */
 static void reboot(void)
 {
+	int err;
 	zwave_radio_stop(radio_b);
 	k_sleep(SETTLE);
-	TEST_ASSERT_NO_MSG(zwave_app_init(radio_b, &info, &cb) == 0);
-	TEST_ASSERT_NO_MSG(settings_load() == 0);
-	TEST_ASSERT_NO_MSG(zwave_app_resume() == 0);
+	err = zwave_app_init(radio_b, &info, &cb);
+	TEST_ASSERT(err == 0, "zwave_app_init failed (err %d)", err);
+	err = settings_load();
+	TEST_ASSERT(err == 0, "settings_load failed (err %d)", err);
+	err = zwave_app_resume();
+	TEST_ASSERT(err == 0, "zwave_app_resume failed (err %d)", err);
 }
 
 /** HomeID, NodeID, return routes and Lifeline survive a reboot; a reset forgets them. */
 static void test_storage(void)
 {
+	int err;
 	TEST_START("storage");
 	before();
 
@@ -1170,28 +1225,36 @@ static void test_storage(void)
 	/* Assign Return Route to the controller through the other node (5006 4.3.2.12.3). */
 	CTL_SEND(0x01, 0x0C, CTL, 0x01, OTHER, 0, 0, 0, 0x10);
 	s = flash_contents();
-	TEST_ASSERT_NO_MSG(sys_get_le32(s.id) == HOME_ID);
-	TEST_ASSERT_NO_MSG(s.id[4] == DUT);
+	TEST_ASSERT(sys_get_le32(s.id) == HOME_ID, "sys_get_le32(s.id) is not HOME_ID");
+	TEST_ASSERT(s.id[4] == DUT, "s.id[4] is %lld, not DUT", (long long)(s.id[4]));
 	TEST_ASSERT(s.lifeline_len == 3, "one destination");
 
 	reboot();
-	TEST_ASSERT_NO_MSG(zwave_nwk_home_id(zwave_app_nwk()) == HOME_ID);
-	TEST_ASSERT_NO_MSG(zwave_nwk_node_id(zwave_app_nwk()) == DUT);
+	TEST_ASSERT(zwave_nwk_home_id(zwave_app_nwk()) == HOME_ID,
+		    "zwave_nwk_home_id(zwave_app_nwk()) is not HOME_ID");
+	TEST_ASSERT(zwave_nwk_node_id(zwave_app_nwk()) == DUT,
+		    "zwave_nwk_node_id(zwave_app_nwk()) is not DUT");
 	r = zwave_nwk_return_route(zwave_app_nwk(), CTL, 0);
-	TEST_ASSERT_NO_MSG(r != NULL);
-	TEST_ASSERT_NO_MSG(r->hops == 1);
-	TEST_ASSERT_NO_MSG(r->repeaters[0] == OTHER);
+	TEST_ASSERT(r != NULL, "r is NULL");
+	TEST_ASSERT(r->hops == 1, "r->hops is %lld, not 1", (long long)(r->hops));
+	TEST_ASSERT(r->repeaters[0] == OTHER, "r->repeaters[0] is %lld, not OTHER",
+		    (long long)(r->repeaters[0]));
 	CTL_SEND(0x85, 0x02, 0x01);
 	EXPECT(&ctl, 0x85, 0x03, 0x01, CONFIG_ZWAVE_APP_LIFELINE_NODES, 0x00, CTL);
 
-	TEST_ASSERT_NO_MSG(zwave_app_reset_locally() == 0);
+	err = zwave_app_reset_locally();
+	TEST_ASSERT(err == 0, "zwave_app_reset_locally failed (err %d)", err);
 	s = flash_contents();
-	TEST_ASSERT_NO_MSG(s.id[4] == 0);
-	TEST_ASSERT_NO_MSG(s.lifeline_len == 0);
+	TEST_ASSERT(s.id[4] == 0, "s.id[4] is %lld, not 0", (long long)(s.id[4]));
+	TEST_ASSERT(s.lifeline_len == 0, "s.lifeline_len is %lld, not 0",
+		    (long long)(s.lifeline_len));
 	reboot();
-	TEST_ASSERT_NO_MSG(zwave_nwk_node_id(zwave_app_nwk()) == 0);
-	TEST_ASSERT_NO_MSG(zwave_nwk_return_route(zwave_app_nwk(), CTL, 0) == NULL);
-	TEST_ASSERT_NO_MSG(zwave_app_start(HOME_ID, DUT) == 0);
+	err = zwave_nwk_node_id(zwave_app_nwk());
+	TEST_ASSERT(err == 0, "zwave_nwk_node_id failed (err %d)", err);
+	TEST_ASSERT(zwave_nwk_return_route(zwave_app_nwk(), CTL, 0) == NULL,
+		    "zwave_nwk_return_route(zwave_app_nwk(), CTL, 0) is not NULL");
+	err = zwave_app_start(HOME_ID, DUT);
+	TEST_ASSERT(err == 0, "zwave_app_start failed (err %d)", err);
 	CTL_SEND(0x85, 0x02, 0x01);
 	EXPECT(&ctl, 0x85, 0x03, 0x01, CONFIG_ZWAVE_APP_LIFELINE_NODES, 0x00);
 
@@ -1203,7 +1266,8 @@ static void test_storage(void)
 static void s2_bootstrap(void)
 {
 	s2_bootstrap_keys(0x01);
-	TEST_ASSERT_NO_MSG(zwave_s2_highest() == ZWAVE_SEC_S2_UNAUTH);
+	TEST_ASSERT(zwave_s2_highest() == ZWAVE_SEC_S2_UNAUTH,
+		    "zwave_s2_highest() is not ZWAVE_SEC_S2_UNAUTH");
 }
 
 /** S2 bootstrapping, then commands only at the granted class (5046 clauses 4.2.6.6.4,
@@ -1211,6 +1275,7 @@ static void s2_bootstrap(void)
  */
 static void test_s2_bootstrap(void)
 {
+	int err;
 	TEST_START("s2_bootstrap");
 	before();
 
@@ -1221,16 +1286,19 @@ static void test_s2_bootstrap(void)
 	/* The NIF keeps only the always non-secure command classes. */
 	CTL_SEND(0x01, 0x02);
 	l = find(&ctl, (const uint8_t[]){0x01, 0x01}, 2);
-	TEST_ASSERT_NO_MSG(l != NULL);
-	TEST_ASSERT_NO_MSG(memchr(&l->data[7], 0x9F, l->len - 7) != NULL);
+	TEST_ASSERT(l != NULL, "l is NULL");
+	TEST_ASSERT(memchr(&l->data[7], 0x9F, l->len - 7) != NULL,
+		    "memchr(&l->data[7], 0x9F, l->len - 7) is NULL");
 	TEST_ASSERT(memchr(&l->data[7], 0x25, l->len - 7) == NULL,
 		    "Binary Switch still non-secure");
 
 	/* Non-secure Binary Switch Set is ignored, the secure one works and is answered. */
 	CTL_SEND(0x25, 0x01, 0xFF);
-	TEST_ASSERT_NO_MSG(switch_cb_state == -1);
+	TEST_ASSERT(switch_cb_state == -1, "switch_cb_state is %lld, not -1",
+		    (long long)(switch_cb_state));
 	CS_SEND(ZWAVE_SEC_S2_UNAUTH, 0x25, 0x01, 0xFF);
-	TEST_ASSERT_NO_MSG(switch_cb_state == 1);
+	TEST_ASSERT(switch_cb_state == 1, "switch_cb_state is %lld, not 1",
+		    (long long)(switch_cb_state));
 	CS_SEND(ZWAVE_SEC_S2_UNAUTH, 0x25, 0x02);
 	CS_EXPECT(ZWAVE_SEC_S2_UNAUTH, 0x25, 0x03, 0xFF, 0xFF, 0x00);
 
@@ -1240,25 +1308,33 @@ static void test_s2_bootstrap(void)
 		uint8_t pt[ZWAVE_RADIO_MAX_FRAME_SIZE];
 		size_t n = cs_decrypt(ZWAVE_SEC_S2_UNAUTH, pt);
 
-		TEST_ASSERT_NO_MSG(n > 2);
-		TEST_ASSERT_NO_MSG(pt[1] == 0x0E);
-		TEST_ASSERT_NO_MSG(memchr(&pt[2], 0x25, n - 2) != NULL);
-		TEST_ASSERT_NO_MSG(memchr(&pt[2], 0x9F, n - 2) == NULL);
-		TEST_ASSERT_NO_MSG(memchr(&pt[2], 0x55, n - 2) == NULL);
+		TEST_ASSERT(n > 2, "n is %lld, not above 2", (long long)(n));
+		TEST_ASSERT(pt[1] == 0x0E, "pt[1] is %lld, not 0x0E", (long long)(pt[1]));
+		TEST_ASSERT(memchr(&pt[2], 0x25, n - 2) != NULL,
+			    "memchr(&pt[2], 0x25, n - 2) is NULL");
+		TEST_ASSERT(memchr(&pt[2], 0x9F, n - 2) == NULL,
+			    "memchr(&pt[2], 0x9F, n - 2) is not NULL");
+		TEST_ASSERT(memchr(&pt[2], 0x55, n - 2) == NULL,
+			    "memchr(&pt[2], 0x55, n - 2) is not NULL");
 	}
 
 	/* A frame that does not authenticate gets a Nonce Report with SOS. */
 	cs.span_sec = ZWAVE_SEC_S2_UNAUTH;
 	memset(&cs.span, 0, sizeof(cs.span));
 	CS_SEND(ZWAVE_SEC_S2_UNAUTH, 0x25, 0x01, 0x00);
-	TEST_ASSERT_NO_MSG(find(&ctl, (const uint8_t[]){0x9F, 0x02}, 2) != NULL);
-	TEST_ASSERT_NO_MSG(switch_cb_state == 1);
+	TEST_ASSERT(find(&ctl, (const uint8_t[]){0x9F, 0x02}, 2) != NULL,
+		    "find(&ctl, (const uint8_t[]){0x9F, 0x02}, 2) is NULL");
+	TEST_ASSERT(switch_cb_state == 1, "switch_cb_state is %lld, not 1",
+		    (long long)(switch_cb_state));
 
 	/* The keys survive a reboot; a reset forgets them. */
 	reboot();
-	TEST_ASSERT_NO_MSG(zwave_s2_highest() == ZWAVE_SEC_S2_UNAUTH);
-	TEST_ASSERT_NO_MSG(zwave_app_reset_locally() == 0);
-	TEST_ASSERT_NO_MSG(zwave_s2_highest() == ZWAVE_SEC_NONE);
+	TEST_ASSERT(zwave_s2_highest() == ZWAVE_SEC_S2_UNAUTH,
+		    "zwave_s2_highest() is not ZWAVE_SEC_S2_UNAUTH");
+	err = zwave_app_reset_locally();
+	TEST_ASSERT(err == 0, "zwave_app_reset_locally failed (err %d)", err);
+	TEST_ASSERT(zwave_s2_highest() == ZWAVE_SEC_NONE,
+		    "zwave_s2_highest() is not ZWAVE_SEC_NONE");
 
 	harness_stop();
 	ZWAVE_TEST_PASS_AND_EXIT("s2_bootstrap");
@@ -1282,15 +1358,18 @@ static void test_s2_duplicate(void)
 
 	s2_bootstrap();
 	CS_SEND(ZWAVE_SEC_S2_UNAUTH, 0x25, 0x01, 0xFF);
-	TEST_ASSERT_NO_MSG(switch_cb_state == 1);
+	TEST_ASSERT(switch_cb_state == 1, "switch_cb_state is %lld, not 1",
+		    (long long)(switch_cb_state));
 	switch_cb_state = -1;
 	ctl.log_len = 0;
 	send_from(&ctl, DUT, cs.last, cs.last_len);
 	EXPECT_NONE(&ctl, 0x9F, 0x02);
-	TEST_ASSERT_NO_MSG(switch_cb_state == -1);
+	TEST_ASSERT(switch_cb_state == -1, "switch_cb_state is %lld, not -1",
+		    (long long)(switch_cb_state));
 	/* The SPAN is still in step. */
 	CS_SEND(ZWAVE_SEC_S2_UNAUTH, 0x25, 0x01, 0x00);
-	TEST_ASSERT_NO_MSG(switch_cb_state == 0);
+	TEST_ASSERT(switch_cb_state == 0, "switch_cb_state is %lld, not 0",
+		    (long long)(switch_cb_state));
 
 	/* A new one that cannot be read gets one nonce. */
 	memcpy(bad, cs.last, cs.last_len);
@@ -1309,6 +1388,7 @@ static void test_s2_duplicate(void)
 /** The reset notification asks for a nonce first: the controller may have restarted. */
 static void test_s2_reset_locally(void)
 {
+	int err;
 	TEST_START("s2_reset_locally");
 	before();
 
@@ -1323,7 +1403,8 @@ static void test_s2_reset_locally(void)
 	cs_nonce_report();
 	k_sleep(SETTLE);
 	CS_EXPECT(ZWAVE_SEC_S2_UNAUTH, 0x5A, 0x01);
-	TEST_ASSERT_NO_MSG(zwave_nwk_node_id(zwave_app_nwk()) == 0);
+	err = zwave_nwk_node_id(zwave_app_nwk());
+	TEST_ASSERT(err == 0, "zwave_nwk_node_id failed (err %d)", err);
 
 	harness_stop();
 	ZWAVE_TEST_PASS_AND_EXIT("s2_reset_locally");
@@ -1376,7 +1457,8 @@ static void test_s2_lifeline_controller_restart(void)
 	ctl.log_len = 0;
 	zwave_app_switch_update(true);
 	k_sleep(SETTLE);
-	TEST_ASSERT_NO_MSG(find(&ctl, (const uint8_t[]){0x9F, 0x03}, 2) != NULL);
+	TEST_ASSERT(find(&ctl, (const uint8_t[]){0x9F, 0x03}, 2) != NULL,
+		    "find(&ctl, (const uint8_t[]){0x9F, 0x03}, 2) is NULL");
 	cs_nonce_report();
 	k_sleep(REPEATED);
 	sid = CS_EXPECT_SUPERVISED(ZWAVE_SEC_S2_UNAUTH, 0x25, 0x03, 0xFF, 0xFF, 0x00);
@@ -1406,7 +1488,8 @@ static void test_s2_lifeline_unconfirmed(void)
 	k_sleep(SETTLE);
 	for (int i = 0; i < 4; i++) {
 		(void)CS_EXPECT_SUPERVISED(ZWAVE_SEC_S2_UNAUTH, 0x25, 0x03, 0x00, 0x00, 0x00);
-		TEST_ASSERT_NO_MSG(ctl.log_len == 1);
+		TEST_ASSERT(ctl.log_len == 1, "ctl.log_len is %lld, not 1",
+			    (long long)(ctl.log_len));
 		ctl.log_len = 0;
 		k_sleep(K_MSEC(1000 << i));
 	}
@@ -1439,11 +1522,12 @@ static void test_s2_kex_checks(void)
 	CTL_SEND(0x9F, 0x04);
 	CTL_SEND(0x9F, 0x06, 0x00, 0x02, 0x01, 0x02); /* S2 Authenticated */
 	l = find(&ctl, (const uint8_t[]){0x9F, 0x08, 0x00}, 3);
-	TEST_ASSERT_NO_MSG(l != NULL);
-	TEST_ASSERT_NO_MSG(l->data[3] == 0);
-	TEST_ASSERT_NO_MSG(l->data[4] == 0);
+	TEST_ASSERT(l != NULL, "l is NULL");
+	TEST_ASSERT(l->data[3] == 0, "l->data[3] is %lld, not 0", (long long)(l->data[3]));
+	TEST_ASSERT(l->data[4] == 0, "l->data[4] is %lld, not 0", (long long)(l->data[4]));
 	CTL_SEND(0x9F, 0x07, 0x06); /* KEX Fail: cancel */
-	TEST_ASSERT_NO_MSG(zwave_s2_highest() == ZWAVE_SEC_NONE);
+	TEST_ASSERT(zwave_s2_highest() == ZWAVE_SEC_NONE,
+		    "zwave_s2_highest() is not ZWAVE_SEC_NONE");
 
 	/* Outside bootstrapping KEX commands get no answer. */
 	CTL_SEND(0x9F, 0x04);
@@ -1462,21 +1546,26 @@ static void test_s2_two_keys(void)
 	uint8_t pt[ZWAVE_RADIO_MAX_FRAME_SIZE];
 
 	s2_bootstrap_keys(0x03);
-	TEST_ASSERT_NO_MSG(zwave_s2_highest() == ZWAVE_SEC_S2_AUTH);
+	TEST_ASSERT(zwave_s2_highest() == ZWAVE_SEC_S2_AUTH,
+		    "zwave_s2_highest() is not ZWAVE_SEC_S2_AUTH");
 
 	CS_SEND(ZWAVE_SEC_S2_AUTH, 0x9F, 0x0D); /* Commands Supported Get */
-	TEST_ASSERT_NO_MSG(cs_decrypt(ZWAVE_SEC_S2_AUTH, pt) > 2);
+	TEST_ASSERT(cs_decrypt(ZWAVE_SEC_S2_AUTH, pt) > 2,
+		    "cs_decrypt(ZWAVE_SEC_S2_AUTH, pt) is not above 2");
 	CS_SEND(ZWAVE_SEC_S2_AUTH, 0x25, 0x01, 0xFF);
-	TEST_ASSERT_NO_MSG(switch_cb_state == 1);
+	TEST_ASSERT(switch_cb_state == 1, "switch_cb_state is %lld, not 1",
+		    (long long)(switch_cb_state));
 
 	/* At the lower class: an empty list, no Binary Switch, but Z-Wave Plus Info. */
 	CS_SEND(ZWAVE_SEC_S2_UNAUTH, 0x9F, 0x0D);
 	CS_EXPECT(ZWAVE_SEC_S2_UNAUTH, 0x9F, 0x0E);
 	CS_SEND(ZWAVE_SEC_S2_UNAUTH, 0x25, 0x01, 0x00);
-	TEST_ASSERT_NO_MSG(switch_cb_state == 1);
+	TEST_ASSERT(switch_cb_state == 1, "switch_cb_state is %lld, not 1",
+		    (long long)(switch_cb_state));
 	CS_SEND(ZWAVE_SEC_S2_UNAUTH, 0x5E, 0x01);
-	TEST_ASSERT_NO_MSG(cs_decrypt(ZWAVE_SEC_S2_UNAUTH, pt) > 2);
-	TEST_ASSERT_NO_MSG(pt[1] == 0x02);
+	TEST_ASSERT(cs_decrypt(ZWAVE_SEC_S2_UNAUTH, pt) > 2,
+		    "cs_decrypt(ZWAVE_SEC_S2_UNAUTH, pt) is not above 2");
+	TEST_ASSERT(pt[1] == 0x02, "pt[1] is %lld, not 0x02", (long long)(pt[1]));
 	/* Nor NLS. */
 	CS_SEND(ZWAVE_SEC_S2_UNAUTH, 0x6C, 0x01, 0x01, 0x03, 0x9F, 0x13, 0x01);
 	CS_EXPECT(ZWAVE_SEC_S2_UNAUTH, 0x6C, 0x02, 0x01, 0x00, 0x00);
@@ -1494,9 +1583,11 @@ static void test_s2_no_keys(void)
 	before();
 
 	s2_bootstrap_keys(0x00);
-	TEST_ASSERT_NO_MSG(zwave_s2_highest() == ZWAVE_SEC_NONE);
+	TEST_ASSERT(zwave_s2_highest() == ZWAVE_SEC_NONE,
+		    "zwave_s2_highest() is not ZWAVE_SEC_NONE");
 	CTL_SEND(0x25, 0x01, 0xFF);
-	TEST_ASSERT_NO_MSG(switch_cb_state == 1);
+	TEST_ASSERT(switch_cb_state == 1, "switch_cb_state is %lld, not 1",
+		    (long long)(switch_cb_state));
 
 	harness_stop();
 	ZWAVE_TEST_PASS_AND_EXIT("s2_no_keys");
@@ -1559,7 +1650,8 @@ static void test_s2_interrupts(void)
 	s2_send_key(ZWAVE_SEC_S2_UNAUTH);
 	CS_SEND(ZWAVE_SEC_TEMP, 0x9F, 0x0C, 0x00);
 	EXPECT_NONE(&ctl, 0x9F, 0x03);
-	TEST_ASSERT_NO_MSG(zwave_s2_highest() == ZWAVE_SEC_NONE);
+	TEST_ASSERT(zwave_s2_highest() == ZWAVE_SEC_NONE,
+		    "zwave_s2_highest() is not ZWAVE_SEC_NONE");
 
 	harness_stop();
 	ZWAVE_TEST_PASS_AND_EXIT("s2_interrupts");
@@ -1651,7 +1743,8 @@ static void test_s2_timers_short(void)
 	k_sleep(K_SECONDS(12));
 	CS_SEND(ZWAVE_SEC_TEMP, 0x9F, 0x0C, 0x02);
 	EXPECT_NONE(&ctl, 0x9F, 0x03);
-	TEST_ASSERT_NO_MSG(zwave_s2_highest() == ZWAVE_SEC_NONE);
+	TEST_ASSERT(zwave_s2_highest() == ZWAVE_SEC_NONE,
+		    "zwave_s2_highest() is not ZWAVE_SEC_NONE");
 
 	harness_stop();
 	ZWAVE_TEST_PASS_AND_EXIT("s2_timers_short");
@@ -1670,16 +1763,18 @@ static void mpan_next(uint8_t state[S2_KEY_LEN])
 /** Send an S2 Multicast frame from the controller to broadcast (5046 clause 4.2.6.5.3). */
 static void cs_multicast(uint8_t group, const uint8_t *cmd, uint8_t len)
 {
+	int err;
 	uint8_t f[ZWAVE_RADIO_MAX_FRAME_SIZE] = {0x9F, 0x03, ++cs.seq, 0x01, 3, 0x43, group};
 	uint8_t aad[64], nonce[S2_KEY_LEN];
 	const uint8_t n = 7;
 
 	memcpy(&f[n], cmd, len);
-	TEST_ASSERT_NO_MSG(s2_aes(cs.keys[ZWAVE_SEC_S2_UNAUTH].mpan, mpan_state, nonce) == 0);
+	err = s2_aes(cs.keys[ZWAVE_SEC_S2_UNAUTH].mpan, mpan_state, nonce);
+	TEST_ASSERT(err == 0, "s2_aes failed (err %d)", err);
 	mpan_next(mpan_state);
-	TEST_ASSERT_NO_MSG(s2_ccm_encrypt(cs.keys[ZWAVE_SEC_S2_UNAUTH].ccm, nonce, aad,
-					  cs_aad(aad, CTL, group, f, n + len + S2_TAG_LEN, n),
-					  &f[n], len) == 0);
+	err = s2_ccm_encrypt(cs.keys[ZWAVE_SEC_S2_UNAUTH].ccm, nonce, aad,
+			     cs_aad(aad, CTL, group, f, n + len + S2_TAG_LEN, n), &f[n], len);
+	TEST_ASSERT(err == 0, "s2_ccm_encrypt failed (err %d)", err);
 	send_from(&ctl, ZWAVE_NODE_ID_BROADCAST, f, n + len + S2_TAG_LEN);
 }
 
@@ -1698,7 +1793,8 @@ static void test_s2_multicast(void)
 
 	/* A group the node does not know: ignored. */
 	cs_multicast(7, on, sizeof(on));
-	TEST_ASSERT_NO_MSG(switch_cb_state == -1);
+	TEST_ASSERT(switch_cb_state == -1, "switch_cb_state is %lld, not -1",
+		    (long long)(switch_cb_state));
 
 	/* The MPAN comes in a singlecast frame; then multicast works. */
 	for (size_t i = 0; i < S2_KEY_LEN; i++) {
@@ -1707,19 +1803,22 @@ static void test_s2_multicast(void)
 	memcpy(&mpan_ext[3], mpan_state, S2_KEY_LEN);
 	cs_send_ext(ZWAVE_SEC_S2_UNAUTH, NULL, 0, mpan_ext, sizeof(mpan_ext), NULL, 0);
 	cs_multicast(7, on, sizeof(on));
-	TEST_ASSERT_NO_MSG(switch_cb_state == 1);
+	TEST_ASSERT(switch_cb_state == 1, "switch_cb_state is %lld, not 1",
+		    (long long)(switch_cb_state));
 
 	/* A singlecast follow-up advances the MPAN by one (5046 Table 4.10). */
 	cs_send_ext(ZWAVE_SEC_S2_UNAUTH, mgrp, sizeof(mgrp), NULL, 0, on, sizeof(on));
 	EXPECT_NONE(&ctl, 0x9F, 0x02);
 	mpan_next(mpan_state);
 	cs_multicast(7, off, sizeof(off));
-	TEST_ASSERT_NO_MSG(switch_cb_state == 0);
+	TEST_ASSERT(switch_cb_state == 0, "switch_cb_state is %lld, not 0",
+		    (long long)(switch_cb_state));
 
 	/* A lost multicast frame is skipped by trying ahead. */
 	mpan_next(mpan_state);
 	cs_multicast(7, on, sizeof(on));
-	TEST_ASSERT_NO_MSG(switch_cb_state == 1);
+	TEST_ASSERT(switch_cb_state == 1, "switch_cb_state is %lld, not 1",
+		    (long long)(switch_cb_state));
 
 	/* A follow-up for an unknown group gets one Nonce Report with MOS and no REI. */
 	{
@@ -1767,7 +1866,8 @@ static void test_s2_multicast_groups(void)
 	for (uint8_t group = 11; group <= 15; group++) {
 		cs_multicast(group, on, sizeof(on));
 	}
-	TEST_ASSERT_NO_MSG(switch_cb_state == -1);
+	TEST_ASSERT(switch_cb_state == -1, "switch_cb_state is %lld, not -1",
+		    (long long)(switch_cb_state));
 	for (uint8_t group = 1; group <= 5; group++) {
 		switch_cb_state = -1;
 		zwave_app_switch_update(false);
@@ -1815,13 +1915,14 @@ static void test_s2_multicast_supervised_mos(void)
 	s2_bootstrap();
 	cs_send_ext(ZWAVE_SEC_S2_UNAUTH, grp, sizeof(grp), NULL, 0, sup, sizeof(sup));
 	l = find(&ctl, (const uint8_t[]){0x9F, 0x03}, 2);
-	TEST_ASSERT_NO_MSG(l != NULL);
+	TEST_ASSERT(l != NULL, "l is NULL");
 	TEST_ASSERT((l->data[3] & 0x01) == 0x01, "no extension");
 	TEST_ASSERT(l->data[4] == 2, "not a MOS Extension");
 	TEST_ASSERT((l->data[5] & 0x3F) == 0x04, "not a MOS Extension");
-	TEST_ASSERT_NO_MSG(cs_decrypt(ZWAVE_SEC_S2_UNAUTH, pt) == 5);
-	TEST_ASSERT_NO_MSG(pt[0] == 0x6C);
-	TEST_ASSERT_NO_MSG(pt[3] == 0xFF);
+	TEST_ASSERT(cs_decrypt(ZWAVE_SEC_S2_UNAUTH, pt) == 5,
+		    "cs_decrypt(ZWAVE_SEC_S2_UNAUTH, pt) is not 5");
+	TEST_ASSERT(pt[0] == 0x6C, "pt[0] is %lld, not 0x6C", (long long)(pt[0]));
+	TEST_ASSERT(pt[3] == 0xFF, "pt[3] is %lld, not 0xFF", (long long)(pt[3]));
 	EXPECT_NONE(&ctl, 0x9F, 0x02);
 
 	harness_stop();
@@ -1855,14 +1956,18 @@ static const struct logged *find_explore(uint8_t cmd)
 /** Leave the network, then enter SmartStart; returns the Auth HomeID. */
 static uint32_t smart_start_begin(void)
 {
+	int err;
 	uint8_t dsk[ZWAVE_DSK_LEN];
 	const struct logged *l;
 
-	TEST_ASSERT_NO_MSG(zwave_app_reset_locally() == 0);
-	TEST_ASSERT_NO_MSG(zwave_app_dsk(dsk) == 0);
+	err = zwave_app_reset_locally();
+	TEST_ASSERT(err == 0, "zwave_app_reset_locally failed (err %d)", err);
+	err = zwave_app_dsk(dsk);
+	TEST_ASSERT(err == 0, "zwave_app_dsk failed (err %d)", err);
 	zwave_mac_set_promiscuous(&ctl.mac, true);
 	ctl.log_len = 0;
-	TEST_ASSERT_NO_MSG(zwave_app_smart_start() == 0);
+	err = zwave_app_smart_start();
+	TEST_ASSERT(err == 0, "zwave_app_smart_start failed (err %d)", err);
 	/* The requests of Long Range come first. */
 	k_sleep(K_SECONDS(2));
 	k_sleep(SETTLE);
@@ -1879,6 +1984,7 @@ static uint32_t smart_start_begin(void)
 /** Assign IDs on @p home_id, that of the joining node. */
 static void assign_ids(uint32_t home_id)
 {
+	int err;
 	uint8_t assign[] = {0x01, 0x03, DUT, 0, 0, 0, 0};
 	const struct zwave_mac_tx tx = {
 		.dst = 0,
@@ -1891,9 +1997,11 @@ static void assign_ids(uint32_t home_id)
 	};
 
 	sys_put_be32(HOME_ID, &assign[3]);
-	TEST_ASSERT_NO_MSG(zwave_mac_send(&ctl.mac, &tx) == 0);
+	err = zwave_mac_send(&ctl.mac, &tx);
+	TEST_ASSERT(err == 0, "zwave_mac_send failed (err %d)", err);
 	k_sleep(SETTLE);
-	TEST_ASSERT_NO_MSG(zwave_nwk_node_id(zwave_app_nwk()) == DUT);
+	TEST_ASSERT(zwave_nwk_node_id(zwave_app_nwk()) == DUT,
+		    "zwave_nwk_node_id(zwave_app_nwk()) is not DUT");
 }
 
 /** Assign IDs on the Auth HomeID, then the neighbour discovery that ends inclusion. */
@@ -1908,18 +2016,22 @@ static void smart_start_include(uint32_t auth)
 /** SmartStart inclusion with S2 bootstrapping (5006 clause 4.5.4.3.5). */
 static void test_smart_start(void)
 {
+	int err;
 	TEST_START("smart_start");
 	before();
 
 	smart_start_include(smart_start_begin());
 	s2_bootstrap();
-	TEST_ASSERT_NO_MSG(zwave_nwk_node_id(zwave_app_nwk()) == DUT);
-	TEST_ASSERT_NO_MSG(zwave_s2_highest() == ZWAVE_SEC_S2_UNAUTH);
+	TEST_ASSERT(zwave_nwk_node_id(zwave_app_nwk()) == DUT,
+		    "zwave_nwk_node_id(zwave_app_nwk()) is not DUT");
+	TEST_ASSERT(zwave_s2_highest() == ZWAVE_SEC_S2_UNAUTH,
+		    "zwave_s2_highest() is not ZWAVE_SEC_S2_UNAUTH");
 
 	/* In a network, SmartStart sends one Included Node Information instead. */
 	zwave_mac_set_promiscuous(&ctl.mac, true);
 	ctl.log_len = 0;
-	TEST_ASSERT_NO_MSG(zwave_app_smart_start() == 0);
+	err = zwave_app_smart_start();
+	TEST_ASSERT(err == 0, "zwave_app_smart_start failed (err %d)", err);
 	k_sleep(SETTLE);
 	zwave_mac_set_promiscuous(&ctl.mac, false);
 	TEST_ASSERT(find(&ctl, (const uint8_t[]){0x21}, 1) != NULL, "no Explore Frame");
@@ -1974,11 +2086,14 @@ static void test_smart_start_interrupted(void)
 /** A classic one that stops there: in the network after a reboot too, and S2 may start. */
 static void test_inclusion_interrupted(void)
 {
+	int err;
 	TEST_START("inclusion_interrupted");
 	before();
 
-	TEST_ASSERT_NO_MSG(zwave_app_reset_locally() == 0);
-	TEST_ASSERT_NO_MSG(zwave_app_learn_mode(true) == 0);
+	err = zwave_app_reset_locally();
+	TEST_ASSERT(err == 0, "zwave_app_reset_locally failed (err %d)", err);
+	err = zwave_app_learn_mode(true);
+	TEST_ASSERT(err == 0, "zwave_app_learn_mode failed (err %d)", err);
 	k_sleep(SETTLE);
 	assign_ids(zwave_nwk_home_id(zwave_app_nwk()));
 	k_sleep(K_MSEC(CONFIG_ZWAVE_NWK_LEARN_TIMEOUT_MS));
@@ -1986,7 +2101,8 @@ static void test_inclusion_interrupted(void)
 	TEST_ASSERT(find(&ctl, (const uint8_t[]){0x9F, 0x05}, 2) != NULL, "S2 not started");
 	reboot();
 	TEST_ASSERT(zwave_nwk_node_id(zwave_app_nwk()) == DUT, "network forgotten");
-	TEST_ASSERT_NO_MSG(zwave_nwk_home_id(zwave_app_nwk()) == HOME_ID);
+	TEST_ASSERT(zwave_nwk_home_id(zwave_app_nwk()) == HOME_ID,
+		    "zwave_nwk_home_id(zwave_app_nwk()) is not HOME_ID");
 
 	harness_stop();
 	ZWAVE_TEST_PASS_AND_EXIT("inclusion_interrupted");
@@ -2004,7 +2120,8 @@ static void test_s2_kex_wrong_class(void)
 	/* Network Key Report sent non-securely instead of with the temporary key. */
 	CTL_SEND(0x9F, 0x0A, 0x01, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16);
 	EXPECT(&ctl, 0x9F, 0x07, 0x07);
-	TEST_ASSERT_NO_MSG(zwave_s2_highest() == ZWAVE_SEC_NONE);
+	TEST_ASSERT(zwave_s2_highest() == ZWAVE_SEC_NONE,
+		    "zwave_s2_highest() is not ZWAVE_SEC_NONE");
 
 	harness_stop();
 	ZWAVE_TEST_PASS_AND_EXIT("s2_kex_wrong_class");
@@ -2024,7 +2141,8 @@ static void test_s2_nls(void)
 
 	/* Before NLS, an Assign Return Route works non-securely. */
 	CTL_SEND(0x01, 0x0C, CTL, 0x01, OTHER, 0, 0, 0, 0x10);
-	TEST_ASSERT_NO_MSG(zwave_nwk_return_route(zwave_app_nwk(), CTL, 0) != NULL);
+	TEST_ASSERT(zwave_nwk_return_route(zwave_app_nwk(), CTL, 0) != NULL,
+		    "zwave_nwk_return_route(zwave_app_nwk(), CTL, 0) is NULL");
 
 	CS_SEND(ZWAVE_SEC_S2_UNAUTH, 0x9F, 0x13, 0x01); /* NLS State Set: enable */
 	CS_SEND(ZWAVE_SEC_S2_UNAUTH, 0x9F, 0x11);
@@ -2032,27 +2150,31 @@ static void test_s2_nls(void)
 
 	/* Now non-securely it is ignored, S2 encrypted it works. */
 	CTL_SEND(0x01, 0x0C, OTHER, 0x01, CTL, 0, 0, 0, 0x10);
-	TEST_ASSERT_NO_MSG(zwave_nwk_return_route(zwave_app_nwk(), OTHER, 0) == NULL);
+	TEST_ASSERT(zwave_nwk_return_route(zwave_app_nwk(), OTHER, 0) == NULL,
+		    "zwave_nwk_return_route(zwave_app_nwk(), OTHER, 0) is not NULL");
 	CS_SEND(ZWAVE_SEC_S2_UNAUTH, 0x01, 0x0C, OTHER, 0x01, CTL, 0, 0, 0, 0x10);
 	r = zwave_nwk_return_route(zwave_app_nwk(), OTHER, 0);
-	TEST_ASSERT_NO_MSG(r != NULL);
-	TEST_ASSERT_NO_MSG(r->repeaters[0] == CTL);
+	TEST_ASSERT(r != NULL, "r is NULL");
+	TEST_ASSERT(r->repeaters[0] == CTL, "r->repeaters[0] is %lld, not CTL",
+		    (long long)(r->repeaters[0]));
 
 	/* Answers to encrypted network commands are encrypted. */
 	CS_SEND(ZWAVE_SEC_S2_UNAUTH, 0x01, 0x05); /* Get Nodes In Range */
 	{
 		uint8_t pt[ZWAVE_RADIO_MAX_FRAME_SIZE];
 
-		TEST_ASSERT_NO_MSG(cs_decrypt(ZWAVE_SEC_S2_UNAUTH, pt) == 3 + 29 + 1);
-		TEST_ASSERT_NO_MSG(pt[0] == 0x01);
-		TEST_ASSERT_NO_MSG(pt[1] == 0x06);
+		TEST_ASSERT(cs_decrypt(ZWAVE_SEC_S2_UNAUTH, pt) == 3 + 29 + 1,
+			    "cs_decrypt(ZWAVE_SEC_S2_UNAUTH, pt) is not 3 + 29 + 1");
+		TEST_ASSERT(pt[0] == 0x01, "pt[0] is %lld, not 0x01", (long long)(pt[0]));
+		TEST_ASSERT(pt[1] == 0x06, "pt[1] is %lld, not 0x06", (long long)(pt[1]));
 	}
 	CTL_SEND(0x01, 0x05);
 	EXPECT_NONE(&ctl, 0x01, 0x06);
 
 	/* Node Information stays non-secure. */
 	CTL_SEND(0x01, 0x02);
-	TEST_ASSERT_NO_MSG(find(&ctl, (const uint8_t[]){0x01, 0x01}, 2) != NULL);
+	TEST_ASSERT(find(&ctl, (const uint8_t[]){0x01, 0x01}, 2) != NULL,
+		    "find(&ctl, (const uint8_t[]){0x01, 0x01}, 2) is NULL");
 
 	/* NLS stays enabled across a reboot and cannot be disabled. */
 	reboot();
@@ -2082,7 +2204,8 @@ static void test_s2_nls_supervised(void)
 	CS_SEND(ZWAVE_SEC_S2_UNAUTH, 0x6C, 0x01, 0x03, 0x09, 0x01, 0x0C, OTHER, 0x01, CTL, 0, 0, 0,
 		0x10);
 	CS_EXPECT(ZWAVE_SEC_S2_UNAUTH, 0x6C, 0x02, 0x03, 0xFF, 0x00);
-	TEST_ASSERT_NO_MSG(zwave_nwk_return_route(zwave_app_nwk(), OTHER, 0) != NULL);
+	TEST_ASSERT(zwave_nwk_return_route(zwave_app_nwk(), OTHER, 0) != NULL,
+		    "zwave_nwk_return_route(zwave_app_nwk(), OTHER, 0) is NULL");
 
 	harness_stop();
 	ZWAVE_TEST_PASS_AND_EXIT("s2_nls_supervised");
@@ -2174,8 +2297,9 @@ static void fw_img_init(void)
 	sys_put_be16(info.firmware_id, &fw_img.id_data[2]);
 	fw_img.tlvs.it_magic = IMAGE_TLV_INFO_MAGIC;
 
-	TEST_ASSERT_NO_MSG(flash_area_open(FW_SLOT, &fa) == 0);
-	TEST_ASSERT_NO_MSG(flash_area_erase(fa, 0, fa->fa_size) == 0);
+	TEST_ASSERT(flash_area_open(FW_SLOT, &fa) == 0, "flash_area_open(FW_SLOT, &fa) is not 0");
+	TEST_ASSERT(flash_area_erase(fa, 0, fa->fa_size) == 0,
+		    "flash_area_erase(fa, 0, fa->fa_size) is not 0");
 	flash_area_close(fa);
 }
 
@@ -2222,10 +2346,11 @@ static void fw_check_stored(void)
 	static uint8_t buf[sizeof(fw_img)];
 	const struct flash_area *fa;
 
-	TEST_ASSERT_NO_MSG(flash_area_open(FW_SLOT, &fa) == 0);
-	TEST_ASSERT_NO_MSG(
-		flash_area_read(fa, boot_get_image_start_offset(FW_SLOT), buf, sizeof(buf)) == 0);
-	TEST_ASSERT_NO_MSG(memcmp(buf, &fw_img, sizeof(buf)) == 0);
+	TEST_ASSERT(flash_area_open(FW_SLOT, &fa) == 0, "flash_area_open(FW_SLOT, &fa) is not 0");
+	TEST_ASSERT(flash_area_read(fa, boot_get_image_start_offset(FW_SLOT), buf, sizeof(buf)) ==
+			    0,
+		    "flash_area_read(...) is not 0");
+	TEST_ASSERT(memcmp(buf, &fw_img, sizeof(buf)) == 0, "buf differs from &fw_img");
 	flash_area_close(fa);
 }
 
@@ -2265,7 +2390,8 @@ static void test_fw_update(void)
 	k_sleep(FW_RETRY);
 	fw_transfer(0xFF);
 	fw_check_stored();
-	TEST_ASSERT_NO_MSG(mcuboot_swap_type() == BOOT_SWAP_TYPE_TEST);
+	TEST_ASSERT(mcuboot_swap_type() == BOOT_SWAP_TYPE_TEST,
+		    "mcuboot_swap_type() is not BOOT_SWAP_TYPE_TEST");
 	expect_reboot();
 
 	harness_stop();
@@ -2310,12 +2436,15 @@ static void test_fw_activation(void)
 	fw_img_init();
 	fw_request(13, true, 0xFF);
 	fw_transfer(0xFD);
-	TEST_ASSERT_NO_MSG(mcuboot_swap_type() == BOOT_SWAP_TYPE_NONE);
+	TEST_ASSERT(mcuboot_swap_type() == BOOT_SWAP_TYPE_NONE,
+		    "mcuboot_swap_type() is not BOOT_SWAP_TYPE_NONE");
 
 	fw_activate(1, 0x00);
-	TEST_ASSERT_NO_MSG(mcuboot_swap_type() == BOOT_SWAP_TYPE_NONE);
+	TEST_ASSERT(mcuboot_swap_type() == BOOT_SWAP_TYPE_NONE,
+		    "mcuboot_swap_type() is not BOOT_SWAP_TYPE_NONE");
 	fw_activate(0, 0xFF);
-	TEST_ASSERT_NO_MSG(mcuboot_swap_type() == BOOT_SWAP_TYPE_TEST);
+	TEST_ASSERT(mcuboot_swap_type() == BOOT_SWAP_TYPE_TEST,
+		    "mcuboot_swap_type() is not BOOT_SWAP_TYPE_TEST");
 	expect_reboot();
 
 	harness_stop();
@@ -2325,13 +2454,16 @@ static void test_fw_activation(void)
 /** Reboot, back in the network: the tests start it without storing that. */
 static void fw_reboot(void)
 {
+	int err;
 	reboot();
-	TEST_ASSERT_NO_MSG(zwave_app_start(HOME_ID, DUT) == 0);
+	err = zwave_app_start(HOME_ID, DUT);
+	TEST_ASSERT(err == 0, "zwave_app_start failed (err %d)", err);
 }
 
 /** An image waits for its activation over a reboot, but only while it may be activated. */
 static void test_fw_activation_after_reboot(void)
 {
+	int err;
 	TEST_START("fw_activation_after_reboot");
 	before();
 
@@ -2341,7 +2473,8 @@ static void test_fw_activation_after_reboot(void)
 	fw_reboot();
 	fw_activate(1, 0x00);
 	fw_activate(0, 0xFF);
-	TEST_ASSERT_NO_MSG(mcuboot_swap_type() == BOOT_SWAP_TYPE_TEST);
+	TEST_ASSERT(mcuboot_swap_type() == BOOT_SWAP_TYPE_TEST,
+		    "mcuboot_swap_type() is not BOOT_SWAP_TYPE_TEST");
 	expect_reboot();
 	/* Activated once, it is not offered again. */
 	fw_reboot();
@@ -2359,10 +2492,12 @@ static void test_fw_activation_after_reboot(void)
 	fw_img_init();
 	fw_request(13, true, 0xFF);
 	fw_transfer(0xFD);
-	TEST_ASSERT_NO_MSG(zwave_app_reset_locally() == 0);
+	err = zwave_app_reset_locally();
+	TEST_ASSERT(err == 0, "zwave_app_reset_locally failed (err %d)", err);
 	fw_reboot();
 	fw_activate(0, 0x00);
-	TEST_ASSERT_NO_MSG(mcuboot_swap_type() == BOOT_SWAP_TYPE_NONE);
+	TEST_ASSERT(mcuboot_swap_type() == BOOT_SWAP_TYPE_NONE,
+		    "mcuboot_swap_type() is not BOOT_SWAP_TYPE_NONE");
 
 	harness_stop();
 	ZWAVE_TEST_PASS_AND_EXIT("fw_activation_after_reboot");
@@ -2401,18 +2536,20 @@ static void test_fw_request_rejected(void)
 	expect_reboot();
 
 	/* While the running image is unconfirmed, the upload slot holds the one to revert to. */
-	TEST_ASSERT_NO_MSG(flash_area_open(FW_SLOT, &fa) == 0);
-	TEST_ASSERT_NO_MSG(flash_area_read(fa, fa->fa_size - FW_MAGIC_LEN, magic, FW_MAGIC_LEN) ==
-			   0);
-	TEST_ASSERT_NO_MSG(memcmp(magic, erased, FW_MAGIC_LEN) != 0);
+	TEST_ASSERT(flash_area_open(FW_SLOT, &fa) == 0, "flash_area_open(FW_SLOT, &fa) is not 0");
+	TEST_ASSERT(flash_area_read(fa, fa->fa_size - FW_MAGIC_LEN, magic, FW_MAGIC_LEN) == 0,
+		    "flash_area_read(...) is not 0");
+	TEST_ASSERT(memcmp(magic, erased, FW_MAGIC_LEN) != 0, "magic differs from erased");
 	flash_area_close(fa);
-	TEST_ASSERT_NO_MSG(flash_area_open(FW_RUN_SLOT, &fa) == 0);
-	TEST_ASSERT_NO_MSG(flash_area_write(fa, fa->fa_size - FW_MAGIC_LEN, magic, FW_MAGIC_LEN) ==
-			   0);
+	TEST_ASSERT(flash_area_open(FW_RUN_SLOT, &fa) == 0,
+		    "flash_area_open(FW_RUN_SLOT, &fa) is not 0");
+	TEST_ASSERT(flash_area_write(fa, fa->fa_size - FW_MAGIC_LEN, magic, FW_MAGIC_LEN) == 0,
+		    "flash_area_write(...) is not 0");
 	fw_request(13, false, 0x03);
-	TEST_ASSERT_NO_MSG(boot_write_img_confirmed() == 0);
+	TEST_ASSERT(boot_write_img_confirmed() == 0, "boot_write_img_confirmed() is not 0");
 	fw_request(13, false, 0xFF);
-	TEST_ASSERT_NO_MSG(flash_area_erase(fa, 0, fa->fa_size) == 0);
+	TEST_ASSERT(flash_area_erase(fa, 0, fa->fa_size) == 0,
+		    "flash_area_erase(fa, 0, fa->fa_size) is not 0");
 	flash_area_close(fa);
 
 	harness_stop();
@@ -2458,8 +2595,9 @@ static void test_fw_bad_image(void)
 
 	reboots = 0;
 	k_sleep(FW_REBOOT);
-	TEST_ASSERT_NO_MSG(reboots == 0);
-	TEST_ASSERT_NO_MSG(mcuboot_swap_type() == BOOT_SWAP_TYPE_NONE);
+	TEST_ASSERT(reboots == 0, "reboots is %lld, not 0", (long long)(reboots));
+	TEST_ASSERT(mcuboot_swap_type() == BOOT_SWAP_TYPE_NONE,
+		    "mcuboot_swap_type() is not BOOT_SWAP_TYPE_NONE");
 
 	harness_stop();
 	ZWAVE_TEST_PASS_AND_EXIT("fw_bad_image");
@@ -2468,6 +2606,7 @@ static void test_fw_bad_image(void)
 /** A transfer that stops is given up, and leaving the network ends one. */
 static void test_fw_timeout(void)
 {
+	int err;
 	TEST_START("fw_timeout");
 	before();
 
@@ -2480,7 +2619,8 @@ static void test_fw_timeout(void)
 	EXPECT(&ctl, FW_CC, 0x07, 0x01, 0x00, 0x00);
 
 	fw_request(13, false, 0xFF);
-	TEST_ASSERT_NO_MSG(zwave_app_reset_locally() == 0);
+	err = zwave_app_reset_locally();
+	TEST_ASSERT(err == 0, "zwave_app_reset_locally failed (err %d)", err);
 	ctl.log_len = 0;
 	k_sleep(FW_RETRY);
 	EXPECT_NONE(&ctl, FW_CC);

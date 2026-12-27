@@ -105,10 +105,13 @@ static void rx_cb(const struct device *dev, const struct zwave_radio_rx_frame *f
 /** Both radios stopped, on the EU plan, nothing pending. */
 static void before(void)
 {
+	int err;
 	zwave_radio_stop(a);
 	zwave_radio_stop(b);
-	TEST_ASSERT_NO_MSG(zwave_radio_set_region(a, ZWAVE_RADIO_REGION_EU) == 0);
-	TEST_ASSERT_NO_MSG(zwave_radio_set_region(b, ZWAVE_RADIO_REGION_EU) == 0);
+	err = zwave_radio_set_region(a, ZWAVE_RADIO_REGION_EU);
+	TEST_ASSERT(err == 0, "zwave_radio_set_region failed (err %d)", err);
+	err = zwave_radio_set_region(b, ZWAVE_RADIO_REGION_EU);
+	TEST_ASSERT(err == 0, "zwave_radio_set_region failed (err %d)", err);
 	k_sem_reset(&rx_sem);
 	memset(&last, 0, sizeof(last));
 }
@@ -116,22 +119,29 @@ static void before(void)
 /** A frame from A reaches B unchanged, with its channel and rate, and not A itself. */
 static void test_tx_rx(void)
 {
+	int err;
 	TEST_START("tx_rx");
 	before();
 
 	static const uint8_t psdu[] = {0xc0, 0xff, 0xee, 0x01, 0x41, 0x01, 0x0d, 0x02};
 
-	TEST_ASSERT_NO_MSG(zwave_radio_start(a, rx_cb, NULL) == 0);
-	TEST_ASSERT_NO_MSG(zwave_radio_start(b, rx_cb, NULL) == 0);
-	TEST_ASSERT_NO_MSG(
-		zwave_radio_tx(a, EU_CH_R1_R2, ZWAVE_RADIO_RATE_R2, psdu, sizeof(psdu), 0) == 0);
+	err = zwave_radio_start(a, rx_cb, NULL);
+	TEST_ASSERT(err == 0, "zwave_radio_start failed (err %d)", err);
+	err = zwave_radio_start(b, rx_cb, NULL);
+	TEST_ASSERT(err == 0, "zwave_radio_start failed (err %d)", err);
+	err = zwave_radio_tx(a, EU_CH_R1_R2, ZWAVE_RADIO_RATE_R2, psdu, sizeof(psdu), 0);
+	TEST_ASSERT(err == 0, "zwave_radio_tx failed (err %d)", err);
 
-	TEST_ASSERT_NO_MSG(k_sem_take(&rx_sem, RX_WAIT) == 0);
-	TEST_ASSERT_NO_MSG(last.dev == b);
-	TEST_ASSERT_NO_MSG(last.len == sizeof(psdu));
-	TEST_ASSERT_NO_MSG(memcmp(last.psdu, psdu, sizeof(psdu)) == 0);
-	TEST_ASSERT_NO_MSG(last.channel == EU_CH_R1_R2);
-	TEST_ASSERT_NO_MSG(last.rate == ZWAVE_RADIO_RATE_R2);
+	err = k_sem_take(&rx_sem, RX_WAIT);
+	TEST_ASSERT(err == 0, "k_sem_take failed (err %d)", err);
+	TEST_ASSERT(last.dev == b, "last.dev is not b");
+	TEST_ASSERT(last.len == sizeof(psdu), "last.len is %lld, not sizeof(psdu)",
+		    (long long)(last.len));
+	TEST_ASSERT(memcmp(last.psdu, psdu, sizeof(psdu)) == 0, "last.psdu differs from psdu");
+	TEST_ASSERT(last.channel == EU_CH_R1_R2, "last.channel is %lld, not EU_CH_R1_R2",
+		    (long long)(last.channel));
+	TEST_ASSERT(last.rate == ZWAVE_RADIO_RATE_R2, "last.rate is %lld, not ZWAVE_RADIO_RATE_R2",
+		    (long long)(last.rate));
 	TEST_ASSERT(k_sem_take(&rx_sem, RX_WAIT) == -EAGAIN, "A heard its own frame");
 
 	ZWAVE_TEST_PASS_AND_EXIT("tx_rx");
@@ -140,27 +150,31 @@ static void test_tx_rx(void)
 /** The plan decides which channel and rate pairs are valid, and Table 7-27 the length. */
 static void test_tx_checks(void)
 {
+	int err;
 	TEST_START("tx_checks");
 	before();
 
 	static uint8_t psdu[ZWAVE_RADIO_MAX_FRAME_SIZE];
 
-	TEST_ASSERT_NO_MSG(zwave_radio_start(a, rx_cb, NULL) == 0);
-	TEST_ASSERT_NO_MSG(zwave_radio_tx(a, EU_CH_R3, ZWAVE_RADIO_RATE_R1, psdu, 1, 0) == -EINVAL);
-	TEST_ASSERT_NO_MSG(zwave_radio_tx(a, EU_CH_R1_R2, ZWAVE_RADIO_RATE_R3, psdu, 1, 0) ==
-			   -EINVAL);
+	err = zwave_radio_start(a, rx_cb, NULL);
+	TEST_ASSERT(err == 0, "zwave_radio_start failed (err %d)", err);
+	err = zwave_radio_tx(a, EU_CH_R3, ZWAVE_RADIO_RATE_R1, psdu, 1, 0);
+	TEST_ASSERT(err == -EINVAL, "zwave_radio_tx returned %d, not -EINVAL", err);
+	err = zwave_radio_tx(a, EU_CH_R1_R2, ZWAVE_RADIO_RATE_R3, psdu, 1, 0);
+	TEST_ASSERT(err == -EINVAL, "zwave_radio_tx returned %d, not -EINVAL", err);
 	TEST_ASSERT(zwave_radio_tx(a, ZWAVE_RADIO_MAX_CHANNELS - 1, ZWAVE_RADIO_RATE_R3, psdu, 1,
 				   0) == -EINVAL,
 		    "EU has no F3");
-	TEST_ASSERT_NO_MSG(zwave_radio_tx(a, EU_CH_R3, ZWAVE_RADIO_RATE_R3, psdu, 0, 0) == -EINVAL);
-	TEST_ASSERT_NO_MSG(zwave_radio_tx(a, EU_CH_R3, ZWAVE_RADIO_RATE_R3, psdu, MAX_PSDU_R3, 0) ==
-			   0);
-	TEST_ASSERT_NO_MSG(zwave_radio_tx(a, EU_CH_R3, ZWAVE_RADIO_RATE_R3, psdu, MAX_PSDU_R3 + 1,
-					  0) == -EINVAL);
-	TEST_ASSERT_NO_MSG(
-		zwave_radio_tx(a, EU_CH_R1_R2, ZWAVE_RADIO_RATE_R1, psdu, MAX_PSDU_R1_R2, 0) == 0);
-	TEST_ASSERT_NO_MSG(zwave_radio_tx(a, EU_CH_R1_R2, ZWAVE_RADIO_RATE_R1, psdu,
-					  MAX_PSDU_R1_R2 + 1, 0) == -EINVAL);
+	err = zwave_radio_tx(a, EU_CH_R3, ZWAVE_RADIO_RATE_R3, psdu, 0, 0);
+	TEST_ASSERT(err == -EINVAL, "zwave_radio_tx returned %d, not -EINVAL", err);
+	err = zwave_radio_tx(a, EU_CH_R3, ZWAVE_RADIO_RATE_R3, psdu, MAX_PSDU_R3, 0);
+	TEST_ASSERT(err == 0, "zwave_radio_tx failed (err %d)", err);
+	err = zwave_radio_tx(a, EU_CH_R3, ZWAVE_RADIO_RATE_R3, psdu, MAX_PSDU_R3 + 1, 0);
+	TEST_ASSERT(err == -EINVAL, "zwave_radio_tx returned %d, not -EINVAL", err);
+	err = zwave_radio_tx(a, EU_CH_R1_R2, ZWAVE_RADIO_RATE_R1, psdu, MAX_PSDU_R1_R2, 0);
+	TEST_ASSERT(err == 0, "zwave_radio_tx failed (err %d)", err);
+	err = zwave_radio_tx(a, EU_CH_R1_R2, ZWAVE_RADIO_RATE_R1, psdu, MAX_PSDU_R1_R2 + 1, 0);
+	TEST_ASSERT(err == -EINVAL, "zwave_radio_tx returned %d, not -EINVAL", err);
 
 	ZWAVE_TEST_PASS_AND_EXIT("tx_checks");
 }
@@ -168,19 +182,23 @@ static void test_tx_checks(void)
 /** A stopped radio neither sends nor receives, and keeps its plan while started. */
 static void test_stopped(void)
 {
+	int err;
 	TEST_START("stopped");
 	before();
 
 	static const uint8_t psdu[MIN_PSDU] = {0x01};
 
-	TEST_ASSERT_NO_MSG(zwave_radio_tx(a, EU_CH_R3, ZWAVE_RADIO_RATE_R3, psdu, sizeof(psdu),
-					  0) == -ENETDOWN);
+	err = zwave_radio_tx(a, EU_CH_R3, ZWAVE_RADIO_RATE_R3, psdu, sizeof(psdu), 0);
+	TEST_ASSERT(err == -ENETDOWN, "zwave_radio_tx returned %d, not -ENETDOWN", err);
 
-	TEST_ASSERT_NO_MSG(zwave_radio_start(a, rx_cb, NULL) == 0);
-	TEST_ASSERT_NO_MSG(zwave_radio_start(a, rx_cb, NULL) == -EALREADY);
-	TEST_ASSERT_NO_MSG(zwave_radio_set_region(a, ZWAVE_RADIO_REGION_US) == -EBUSY);
-	TEST_ASSERT_NO_MSG(
-		zwave_radio_tx(a, EU_CH_R3, ZWAVE_RADIO_RATE_R3, psdu, sizeof(psdu), 0) == 0);
+	err = zwave_radio_start(a, rx_cb, NULL);
+	TEST_ASSERT(err == 0, "zwave_radio_start failed (err %d)", err);
+	err = zwave_radio_start(a, rx_cb, NULL);
+	TEST_ASSERT(err == -EALREADY, "zwave_radio_start returned %d, not -EALREADY", err);
+	err = zwave_radio_set_region(a, ZWAVE_RADIO_REGION_US);
+	TEST_ASSERT(err == -EBUSY, "zwave_radio_set_region returned %d, not -EBUSY", err);
+	err = zwave_radio_tx(a, EU_CH_R3, ZWAVE_RADIO_RATE_R3, psdu, sizeof(psdu), 0);
+	TEST_ASSERT(err == 0, "zwave_radio_tx failed (err %d)", err);
 	TEST_ASSERT(k_sem_take(&rx_sem, RX_WAIT) == -EAGAIN, "stopped B received");
 
 	ZWAVE_TEST_PASS_AND_EXIT("stopped");
@@ -189,16 +207,20 @@ static void test_stopped(void)
 /** Radios on different plans do not hear each other. */
 static void test_other_region(void)
 {
+	int err;
 	TEST_START("other_region");
 	before();
 
 	static const uint8_t psdu[MIN_PSDU] = {0x01};
 
-	TEST_ASSERT_NO_MSG(zwave_radio_set_region(b, ZWAVE_RADIO_REGION_US) == 0);
-	TEST_ASSERT_NO_MSG(zwave_radio_start(a, rx_cb, NULL) == 0);
-	TEST_ASSERT_NO_MSG(zwave_radio_start(b, rx_cb, NULL) == 0);
-	TEST_ASSERT_NO_MSG(
-		zwave_radio_tx(a, EU_CH_R3, ZWAVE_RADIO_RATE_R3, psdu, sizeof(psdu), 0) == 0);
+	err = zwave_radio_set_region(b, ZWAVE_RADIO_REGION_US);
+	TEST_ASSERT(err == 0, "zwave_radio_set_region failed (err %d)", err);
+	err = zwave_radio_start(a, rx_cb, NULL);
+	TEST_ASSERT(err == 0, "zwave_radio_start failed (err %d)", err);
+	err = zwave_radio_start(b, rx_cb, NULL);
+	TEST_ASSERT(err == 0, "zwave_radio_start failed (err %d)", err);
+	err = zwave_radio_tx(a, EU_CH_R3, ZWAVE_RADIO_RATE_R3, psdu, sizeof(psdu), 0);
+	TEST_ASSERT(err == 0, "zwave_radio_tx failed (err %d)", err);
 	TEST_ASSERT(k_sem_take(&rx_sem, RX_WAIT) == -EAGAIN, "US radio heard EU");
 
 	ZWAVE_TEST_PASS_AND_EXIT("other_region");
@@ -211,12 +233,13 @@ static uint32_t answer_us;
 static void answer_cb(const struct device *dev, const struct zwave_radio_rx_frame *frame,
 		      void *user_data)
 {
+	int err;
 	const int64_t start = k_uptime_ticks();
 
 	ARG_UNUSED(user_data);
 
-	TEST_ASSERT_NO_MSG(
-		zwave_radio_tx(dev, frame->channel, frame->rate, frame->psdu, frame->len, 0) == 0);
+	err = zwave_radio_tx(dev, frame->channel, frame->rate, frame->psdu, frame->len, 0);
+	TEST_ASSERT(err == 0, "zwave_radio_tx failed (err %d)", err);
 	answer_us = k_ticks_to_us_near32(k_uptime_ticks() - start);
 	k_sem_give(&rx_sem);
 }
@@ -224,6 +247,7 @@ static void answer_cb(const struct device *dev, const struct zwave_radio_rx_fram
 /** An answer starts aPhyTurnaroundTimeRXTX after the frame, not earlier (G.9959 7.1.2.5.9). */
 static void test_turnaround(void)
 {
+	int err;
 	TEST_START("turnaround");
 	before();
 
@@ -249,18 +273,26 @@ static void test_turnaround(void)
 	ARRAY_FOR_EACH_PTR(cases, c) {
 		uint32_t air_us = c->bytes * BITS_PER_BYTE * USEC_PER_SEC / c->bit_rate;
 
-		TEST_ASSERT_NO_MSG(zwave_radio_set_region(a, c->region) == 0);
-		TEST_ASSERT_NO_MSG(zwave_radio_set_region(b, c->region) == 0);
-		TEST_ASSERT_NO_MSG(zwave_radio_start(a, answer_cb, NULL) == 0);
-		TEST_ASSERT_NO_MSG(zwave_radio_start(b, NULL, NULL) == 0);
-		TEST_ASSERT_NO_MSG(zwave_radio_tx(b, c->channel, c->rate, psdu, sizeof(psdu), 0) ==
-				   0);
-		TEST_ASSERT_NO_MSG(k_sem_take(&rx_sem, RX_WAIT) == 0);
+		err = zwave_radio_set_region(a, c->region);
+		TEST_ASSERT(err == 0, "zwave_radio_set_region failed (err %d)", err);
+		err = zwave_radio_set_region(b, c->region);
+		TEST_ASSERT(err == 0, "zwave_radio_set_region failed (err %d)", err);
+		err = zwave_radio_start(a, answer_cb, NULL);
+		TEST_ASSERT(err == 0, "zwave_radio_start failed (err %d)", err);
+		err = zwave_radio_start(b, NULL, NULL);
+		TEST_ASSERT(err == 0, "zwave_radio_start failed (err %d)", err);
+		err = zwave_radio_tx(b, c->channel, c->rate, psdu, sizeof(psdu), 0);
+		TEST_ASSERT(err == 0, "zwave_radio_tx failed (err %d)", err);
+		err = k_sem_take(&rx_sem, RX_WAIT);
+		TEST_ASSERT(err == 0, "k_sem_take failed (err %d)", err);
 		TEST_PRINT("R%d: %u us after the frame", c->rate + 1, answer_us - air_us);
-		TEST_ASSERT_NO_MSG(IN_RANGE(answer_us, air_us + TURNAROUND_US - TURNAROUND_SLACK_US,
-					    air_us + TURNAROUND_US + TURNAROUND_SLACK_US));
-		TEST_ASSERT_NO_MSG(zwave_radio_stop(a) == 0);
-		TEST_ASSERT_NO_MSG(zwave_radio_stop(b) == 0);
+		TEST_ASSERT(IN_RANGE(answer_us, air_us + TURNAROUND_US - TURNAROUND_SLACK_US,
+				     air_us + TURNAROUND_US + TURNAROUND_SLACK_US),
+			    "answer_us is out of range");
+		err = zwave_radio_stop(a);
+		TEST_ASSERT(err == 0, "zwave_radio_stop failed (err %d)", err);
+		err = zwave_radio_stop(b);
+		TEST_ASSERT(err == 0, "zwave_radio_stop failed (err %d)", err);
 	}
 
 	ZWAVE_TEST_PASS_AND_EXIT("turnaround");
@@ -269,6 +301,7 @@ static void test_turnaround(void)
 /** Every channel of every plan carries each of its data rates. */
 static void test_all_regions(void)
 {
+	int err;
 	TEST_START("all_regions");
 	before();
 
@@ -276,11 +309,16 @@ static void test_all_regions(void)
 	const struct zwave_radio_channel *plan;
 
 	for (int region = 0; region < ZWAVE_RADIO_REGION_COUNT; region++) {
-		TEST_ASSERT_NO_MSG(zwave_radio_set_region(a, region) == 0);
-		TEST_ASSERT_NO_MSG(zwave_radio_set_region(b, region) == 0);
-		TEST_ASSERT_NO_MSG(zwave_radio_start(a, rx_cb, NULL) == 0);
-		TEST_ASSERT_NO_MSG(zwave_radio_start(b, rx_cb, NULL) == 0);
-		TEST_ASSERT_NO_MSG(zwave_radio_region_channel(region, 0) != NULL);
+		err = zwave_radio_set_region(a, region);
+		TEST_ASSERT(err == 0, "zwave_radio_set_region failed (err %d)", err);
+		err = zwave_radio_set_region(b, region);
+		TEST_ASSERT(err == 0, "zwave_radio_set_region failed (err %d)", err);
+		err = zwave_radio_start(a, rx_cb, NULL);
+		TEST_ASSERT(err == 0, "zwave_radio_start failed (err %d)", err);
+		err = zwave_radio_start(b, rx_cb, NULL);
+		TEST_ASSERT(err == 0, "zwave_radio_start failed (err %d)", err);
+		TEST_ASSERT(zwave_radio_region_channel(region, 0) != NULL,
+			    "zwave_radio_region_channel(region, 0) is NULL");
 		for (uint8_t ch = 0; (plan = zwave_radio_region_channel(region, ch)) != NULL;
 		     ch++) {
 			for (int rate = 0; rate < ZWAVE_RADIO_RATE_COUNT; rate++) {
@@ -288,17 +326,22 @@ static void test_all_regions(void)
 					continue;
 				}
 				/* With a CCA, to wait for the pauses of JP and KR. */
-				TEST_ASSERT_NO_MSG(zwave_radio_tx(a, ch, rate, psdu, sizeof(psdu),
-								  ZWAVE_RADIO_TX_CCA) == 0);
+				err = zwave_radio_tx(a, ch, rate, psdu, sizeof(psdu),
+						     ZWAVE_RADIO_TX_CCA);
+				TEST_ASSERT(err == 0, "zwave_radio_tx failed (err %d)", err);
 				TEST_ASSERT(k_sem_take(&rx_sem, RX_WAIT) == 0,
 					    "region %d channel %u rate %d", region, ch, rate);
-				TEST_ASSERT_NO_MSG(last.dev == b);
-				TEST_ASSERT_NO_MSG(last.channel == ch);
-				TEST_ASSERT_NO_MSG(last.rate == rate);
+				TEST_ASSERT(last.dev == b, "last.dev is not b");
+				TEST_ASSERT(last.channel == ch, "last.channel is %lld, not ch",
+					    (long long)(last.channel));
+				TEST_ASSERT(last.rate == rate, "last.rate is %lld, not rate",
+					    (long long)(last.rate));
 			}
 		}
-		TEST_ASSERT_NO_MSG(zwave_radio_stop(a) == 0);
-		TEST_ASSERT_NO_MSG(zwave_radio_stop(b) == 0);
+		err = zwave_radio_stop(a);
+		TEST_ASSERT(err == 0, "zwave_radio_stop failed (err %d)", err);
+		err = zwave_radio_stop(b);
+		TEST_ASSERT(err == 0, "zwave_radio_stop failed (err %d)", err);
 	}
 
 	ZWAVE_TEST_PASS_AND_EXIT("all_regions");
@@ -315,11 +358,17 @@ static void test_eu_plan(void)
 	const struct zwave_radio_channel *f2 =
 		zwave_radio_region_channel(ZWAVE_RADIO_REGION_EU, EU_CH_R1_R2);
 
-	TEST_ASSERT_NO_MSG(f1->freq_hz == MHZ(869) + KHZ(850));
-	TEST_ASSERT_NO_MSG(f1->rates == BIT(ZWAVE_RADIO_RATE_R3));
-	TEST_ASSERT_NO_MSG(f2->freq_hz == MHZ(868) + KHZ(400));
-	TEST_ASSERT_NO_MSG(f2->rates == (BIT(ZWAVE_RADIO_RATE_R1) | BIT(ZWAVE_RADIO_RATE_R2)));
-	TEST_ASSERT_NO_MSG(zwave_radio_region_channel(ZWAVE_RADIO_REGION_COUNT, 0) == NULL);
+	TEST_ASSERT(f1->freq_hz == MHZ(869) + KHZ(850),
+		    "f1->freq_hz is %lld, not MHZ(869) + KHZ(850)", (long long)(f1->freq_hz));
+	TEST_ASSERT(f1->rates == BIT(ZWAVE_RADIO_RATE_R3),
+		    "f1->rates is %lld, not BIT(ZWAVE_RADIO_RATE_R3)", (long long)(f1->rates));
+	TEST_ASSERT(f2->freq_hz == MHZ(868) + KHZ(400),
+		    "f2->freq_hz is %lld, not MHZ(868) + KHZ(400)", (long long)(f2->freq_hz));
+	TEST_ASSERT(f2->rates == (BIT(ZWAVE_RADIO_RATE_R1) | BIT(ZWAVE_RADIO_RATE_R2)),
+		    "f2->rates is %lld, not (BIT(ZWAVE_RADIO_RATE_R1) | BIT(ZWAVE_RADIO_RATE_R2))",
+		    (long long)(f2->rates));
+	TEST_ASSERT(zwave_radio_region_channel(ZWAVE_RADIO_REGION_COUNT, 0) == NULL,
+		    "zwave_radio_region_channel(ZWAVE_RADIO_REGION_COUNT, 0) is not NULL");
 
 	ZWAVE_TEST_PASS_AND_EXIT("eu_plan");
 }
@@ -327,6 +376,7 @@ static void test_eu_plan(void)
 /** JP and KR: a pause after each transmission, and a CCA before it, asked for or not. */
 static void test_access(void)
 {
+	int err;
 	TEST_START("access");
 	before();
 
@@ -346,17 +396,22 @@ static void test_access(void)
 		int64_t start;
 		int64_t ms;
 
-		TEST_ASSERT_NO_MSG(zwave_radio_set_region(a, c->region) == 0);
-		TEST_ASSERT_NO_MSG(zwave_radio_start(a, rx_cb, NULL) == 0);
-		TEST_ASSERT_NO_MSG(zwave_radio_tx(a, 0, ZWAVE_RADIO_RATE_R3, psdu, sizeof(psdu),
-						  ZWAVE_RADIO_TX_CCA) == 0);
+		err = zwave_radio_set_region(a, c->region);
+		TEST_ASSERT(err == 0, "zwave_radio_set_region failed (err %d)", err);
+		err = zwave_radio_start(a, rx_cb, NULL);
+		TEST_ASSERT(err == 0, "zwave_radio_start failed (err %d)", err);
+		err = zwave_radio_tx(a, 0, ZWAVE_RADIO_RATE_R3, psdu, sizeof(psdu),
+				     ZWAVE_RADIO_TX_CCA);
+		TEST_ASSERT(err == 0, "zwave_radio_tx failed (err %d)", err);
 		start = k_uptime_get();
-		TEST_ASSERT_NO_MSG(zwave_radio_tx(a, 0, ZWAVE_RADIO_RATE_R3, psdu, sizeof(psdu),
-						  ZWAVE_RADIO_TX_CCA) == 0);
+		err = zwave_radio_tx(a, 0, ZWAVE_RADIO_RATE_R3, psdu, sizeof(psdu),
+				     ZWAVE_RADIO_TX_CCA);
+		TEST_ASSERT(err == 0, "zwave_radio_tx failed (err %d)", err);
 		ms = k_uptime_delta(&start);
 		TEST_ASSERT(IN_RANGE(ms, c->min_ms, c->min_ms + TX_MS), "region %d: %lld ms",
 			    c->region, ms);
-		TEST_ASSERT_NO_MSG(zwave_radio_tx_beam(a, 0, &beam, LONG_TX_MS) == 0);
+		err = zwave_radio_tx_beam(a, 0, &beam, LONG_TX_MS);
+		TEST_ASSERT(err == 0, "zwave_radio_tx_beam failed (err %d)", err);
 		ms = k_uptime_delta(&start);
 		TEST_ASSERT(ms >= c->min_ms + LONG_TX_MS - TX_MS, "region %d: beam %lld ms",
 			    c->region, ms);
@@ -366,17 +421,18 @@ static void test_access(void)
 		 * pause of JP is over before the bridge gets here.
 		 */
 		if (c->region != ZWAVE_RADIO_REGION_JP) {
-			TEST_ASSERT_NO_MSG(zwave_radio_tx(a, 0, ZWAVE_RADIO_RATE_R3, psdu,
-							  sizeof(psdu),
-							  0) == (c->min_ms != 0 ? -EBUSY : 0));
+			TEST_ASSERT(zwave_radio_tx(a, 0, ZWAVE_RADIO_RATE_R3, psdu, sizeof(psdu),
+						   0) == (c->min_ms != 0 ? -EBUSY : 0),
+				    "zwave_radio_tx(...) is not (c->min_ms != 0 ? -EBUSY : 0)");
 		}
 		k_msleep(c->min_ms);
 		start = k_uptime_get();
-		TEST_ASSERT_NO_MSG(
-			zwave_radio_tx(a, 0, ZWAVE_RADIO_RATE_R3, psdu, sizeof(psdu), 0) == 0);
+		err = zwave_radio_tx(a, 0, ZWAVE_RADIO_RATE_R3, psdu, sizeof(psdu), 0);
+		TEST_ASSERT(err == 0, "zwave_radio_tx failed (err %d)", err);
 		TEST_PRINT("region %d: %lld ms without asking for a CCA", c->region,
 			   k_uptime_delta(&start));
-		TEST_ASSERT_NO_MSG(zwave_radio_stop(a) == 0);
+		err = zwave_radio_stop(a);
+		TEST_ASSERT(err == 0, "zwave_radio_stop failed (err %d)", err);
 	}
 
 	ZWAVE_TEST_PASS_AND_EXIT("access");
@@ -385,11 +441,13 @@ static void test_access(void)
 /** A continuous beam from B, on channel 0. */
 static void noise_fn(struct k_work *work)
 {
+	int err;
 	const struct zwave_radio_beam beam = {.node_id = 1};
 
 	ARG_UNUSED(work);
 
-	TEST_ASSERT_NO_MSG(zwave_radio_tx_beam(b, 0, &beam, LONG_TX_MS) == 0);
+	err = zwave_radio_tx_beam(b, 0, &beam, LONG_TX_MS);
+	TEST_ASSERT(err == 0, "zwave_radio_tx_beam failed (err %d)", err);
 }
 
 /** Runs @ref noise_fn. */
@@ -398,6 +456,7 @@ static K_WORK_DEFINE(noise_work, noise_fn);
 /** JP and KR: what is not an answer is not sent into a busy channel, whatever the caller asks. */
 static void test_access_busy(void)
 {
+	int err;
 	TEST_START("access_busy");
 	before();
 
@@ -408,19 +467,25 @@ static void test_access_busy(void)
 	ARRAY_FOR_EACH(regions, i) {
 		struct k_work_sync sync;
 
-		TEST_ASSERT_NO_MSG(zwave_radio_set_region(a, regions[i]) == 0);
-		TEST_ASSERT_NO_MSG(zwave_radio_set_region(b, regions[i]) == 0);
-		TEST_ASSERT_NO_MSG(zwave_radio_start(a, rx_cb, NULL) == 0);
-		TEST_ASSERT_NO_MSG(zwave_radio_start(b, rx_cb, NULL) == 0);
+		err = zwave_radio_set_region(a, regions[i]);
+		TEST_ASSERT(err == 0, "zwave_radio_set_region failed (err %d)", err);
+		err = zwave_radio_set_region(b, regions[i]);
+		TEST_ASSERT(err == 0, "zwave_radio_set_region failed (err %d)", err);
+		err = zwave_radio_start(a, rx_cb, NULL);
+		TEST_ASSERT(err == 0, "zwave_radio_start failed (err %d)", err);
+		err = zwave_radio_start(b, rx_cb, NULL);
+		TEST_ASSERT(err == 0, "zwave_radio_start failed (err %d)", err);
 		k_work_submit(&noise_work);
 		k_msleep(LONG_TX_MS / 2);
-		TEST_ASSERT_NO_MSG(
-			zwave_radio_tx(a, 0, ZWAVE_RADIO_RATE_R3, psdu, sizeof(psdu), 0) == -EBUSY);
-		TEST_ASSERT_NO_MSG(
-			zwave_radio_tx(a, 1, ZWAVE_RADIO_RATE_R3, psdu, sizeof(psdu), 0) == 0);
+		err = zwave_radio_tx(a, 0, ZWAVE_RADIO_RATE_R3, psdu, sizeof(psdu), 0);
+		TEST_ASSERT(err == -EBUSY, "zwave_radio_tx returned %d, not -EBUSY", err);
+		err = zwave_radio_tx(a, 1, ZWAVE_RADIO_RATE_R3, psdu, sizeof(psdu), 0);
+		TEST_ASSERT(err == 0, "zwave_radio_tx failed (err %d)", err);
 		k_work_flush(&noise_work, &sync);
-		TEST_ASSERT_NO_MSG(zwave_radio_stop(a) == 0);
-		TEST_ASSERT_NO_MSG(zwave_radio_stop(b) == 0);
+		err = zwave_radio_stop(a);
+		TEST_ASSERT(err == 0, "zwave_radio_stop failed (err %d)", err);
+		err = zwave_radio_stop(b);
+		TEST_ASSERT(err == 0, "zwave_radio_stop failed (err %d)", err);
 	}
 
 	ZWAVE_TEST_PASS_AND_EXIT("access_busy");
@@ -438,7 +503,7 @@ static int64_t use_airtime(void)
 		ms += LONG_FRAME_MS;
 		TEST_ASSERT(ms < AIRTIME_MS, "no limit");
 	}
-	TEST_ASSERT_NO_MSG(ret == -EBUSY);
+	TEST_ASSERT(ret == -EBUSY, "ret is %lld, not -EBUSY", (long long)(ret));
 
 	return ms;
 }
@@ -446,14 +511,17 @@ static int64_t use_airtime(void)
 /** JP: the time on the air in an hour is limited, on each channel. */
 static void test_airtime(void)
 {
+	int err;
 	TEST_START("airtime");
 	before();
 
 	const struct zwave_radio_beam beam = {.node_id = 1};
 	int64_t ms;
 
-	TEST_ASSERT_NO_MSG(zwave_radio_set_region(a, ZWAVE_RADIO_REGION_JP) == 0);
-	TEST_ASSERT_NO_MSG(zwave_radio_start(a, rx_cb, NULL) == 0);
+	err = zwave_radio_set_region(a, ZWAVE_RADIO_REGION_JP);
+	TEST_ASSERT(err == 0, "zwave_radio_set_region failed (err %d)", err);
+	err = zwave_radio_start(a, rx_cb, NULL);
+	TEST_ASSERT(err == 0, "zwave_radio_start failed (err %d)", err);
 	/* Half of it at once, and the little that comes back meanwhile... */
 	ms = use_airtime();
 	TEST_PRINT("%lld ms at once", ms);
@@ -475,16 +543,25 @@ static void test_airtime(void)
 /** The signal strength B measures of a frame A sends at 20 dBm on a plan. */
 static int8_t rssi_on(enum zwave_radio_region region)
 {
+	int err;
 	static const uint8_t psdu[8];
 
-	TEST_ASSERT_NO_MSG(zwave_radio_set_region(a, region) == 0);
-	TEST_ASSERT_NO_MSG(zwave_radio_set_region(b, region) == 0);
-	TEST_ASSERT_NO_MSG(zwave_radio_start(a, rx_cb, NULL) == 0);
-	TEST_ASSERT_NO_MSG(zwave_radio_start(b, rx_cb, NULL) == 0);
-	TEST_ASSERT_NO_MSG(zwave_radio_tx(a, 1, ZWAVE_RADIO_RATE_R2, psdu, sizeof(psdu), 0) == 0);
-	TEST_ASSERT_NO_MSG(k_sem_take(&rx_sem, RX_WAIT) == 0);
-	TEST_ASSERT_NO_MSG(zwave_radio_stop(a) == 0);
-	TEST_ASSERT_NO_MSG(zwave_radio_stop(b) == 0);
+	err = zwave_radio_set_region(a, region);
+	TEST_ASSERT(err == 0, "zwave_radio_set_region failed (err %d)", err);
+	err = zwave_radio_set_region(b, region);
+	TEST_ASSERT(err == 0, "zwave_radio_set_region failed (err %d)", err);
+	err = zwave_radio_start(a, rx_cb, NULL);
+	TEST_ASSERT(err == 0, "zwave_radio_start failed (err %d)", err);
+	err = zwave_radio_start(b, rx_cb, NULL);
+	TEST_ASSERT(err == 0, "zwave_radio_start failed (err %d)", err);
+	err = zwave_radio_tx(a, 1, ZWAVE_RADIO_RATE_R2, psdu, sizeof(psdu), 0);
+	TEST_ASSERT(err == 0, "zwave_radio_tx failed (err %d)", err);
+	err = k_sem_take(&rx_sem, RX_WAIT);
+	TEST_ASSERT(err == 0, "k_sem_take failed (err %d)", err);
+	err = zwave_radio_stop(a);
+	TEST_ASSERT(err == 0, "zwave_radio_stop failed (err %d)", err);
+	err = zwave_radio_stop(b);
+	TEST_ASSERT(err == 0, "zwave_radio_stop failed (err %d)", err);
 
 	return last.rssi_dbm;
 }
@@ -492,18 +569,22 @@ static int8_t rssi_on(enum zwave_radio_region region)
 /** Europe: at most 14 dBm, whatever is asked for (EN 300 220-2 Table 4). */
 static void test_eu_power(void)
 {
+	int err;
 	TEST_START("eu_power");
 	before();
 
 	int8_t us;
 
-	TEST_ASSERT_NO_MSG(zwave_radio_set_tx_power(a, 20) == 0);
+	err = zwave_radio_set_tx_power(a, 20);
+	TEST_ASSERT(err == 0, "zwave_radio_set_tx_power failed (err %d)", err);
 	us = rssi_on(ZWAVE_RADIO_REGION_US);
-	TEST_ASSERT_NO_MSG(IN_RANGE(us - rssi_on(ZWAVE_RADIO_REGION_EU), 20 - 14 - 1, 20 - 14 + 1));
+	TEST_ASSERT(IN_RANGE(us - rssi_on(ZWAVE_RADIO_REGION_EU), 20 - 14 - 1, 20 - 14 + 1),
+		    "us - rssi_on(ZWAVE_RADIO_REGION_EU) is out of range");
 	/* What was asked for comes back with the plan. */
-	TEST_ASSERT_NO_MSG(IN_RANGE(rssi_on(ZWAVE_RADIO_REGION_US), us - 1, us + 1));
-	TEST_ASSERT_NO_MSG(
-		zwave_radio_set_tx_power(a, CONFIG_ZWAVE_RADIO_SILABS_EFR32_TX_POWER_DBM) == 0);
+	TEST_ASSERT(IN_RANGE(rssi_on(ZWAVE_RADIO_REGION_US), us - 1, us + 1),
+		    "rssi_on(ZWAVE_RADIO_REGION_US) is out of range");
+	err = zwave_radio_set_tx_power(a, CONFIG_ZWAVE_RADIO_SILABS_EFR32_TX_POWER_DBM);
+	TEST_ASSERT(err == 0, "zwave_radio_set_tx_power failed (err %d)", err);
 
 	ZWAVE_TEST_PASS_AND_EXIT("eu_power");
 }
@@ -514,6 +595,7 @@ static void test_eu_power(void)
  */
 static void test_eu_duty_cycle(void)
 {
+	int err;
 	TEST_START("eu_duty_cycle");
 	before();
 
@@ -524,9 +606,12 @@ static void test_eu_duty_cycle(void)
 	int64_t start, ms = 0;
 	int ret;
 
-	TEST_ASSERT_NO_MSG(zwave_radio_set_region(a, ZWAVE_RADIO_REGION_EU_LR_A) == 0);
-	TEST_ASSERT_NO_MSG(zwave_radio_start(a, rx_cb, NULL) == 0);
-	TEST_ASSERT_NO_MSG(zwave_radio_tx_beam(a, LR_CH, &beam, ZWAVE_MAC_FL_1000MS + 100) == 0);
+	err = zwave_radio_set_region(a, ZWAVE_RADIO_REGION_EU_LR_A);
+	TEST_ASSERT(err == 0, "zwave_radio_set_region failed (err %d)", err);
+	err = zwave_radio_start(a, rx_cb, NULL);
+	TEST_ASSERT(err == 0, "zwave_radio_start failed (err %d)", err);
+	err = zwave_radio_tx_beam(a, LR_CH, &beam, ZWAVE_MAC_FL_1000MS + 100);
+	TEST_ASSERT(err == 0, "zwave_radio_tx_beam failed (err %d)", err);
 	TEST_ASSERT(zwave_radio_tx_beam(a, LR_CH, &beam, ZWAVE_MAC_FL_1000MS + 100) == -EBUSY,
 		    "a second beam");
 	/* What the first one left goes on frames. */
@@ -534,7 +619,7 @@ static void test_eu_duty_cycle(void)
 	while ((ret = zwave_radio_tx(a, LR_CH, ZWAVE_RADIO_RATE_LR1, psdu, sizeof(psdu), 0)) == 0) {
 		TEST_ASSERT(k_uptime_get() - start < at_once_ms, "no limit");
 	}
-	TEST_ASSERT_NO_MSG(ret == -EBUSY);
+	TEST_ASSERT(ret == -EBUSY, "ret is %lld, not -EBUSY", (long long)(ret));
 	ms = k_uptime_get() - start;
 	TEST_ASSERT(IN_RANGE(ms, 100, at_once_ms - ZWAVE_MAC_FL_1000MS), "%lld ms", ms);
 	TEST_ASSERT(zwave_radio_tx(a, EU_CH_R1_R2, ZWAVE_RADIO_RATE_R2, psdu, 8, 0) == 0,
@@ -546,19 +631,27 @@ static void test_eu_duty_cycle(void)
 /** Europe: the time used on a frequency counts on it in every plan that has it. */
 static void test_eu_duty_cycle_plans(void)
 {
+	int err;
 	TEST_START("eu_duty_cycle_plans");
 	before();
 
 	const struct zwave_radio_beam beam = {.node_id = LR_NODE};
 
 	/* 864 MHz is LR_CH of the controller's plan and channel 0 of that of both channels. */
-	TEST_ASSERT_NO_MSG(zwave_radio_set_region(a, ZWAVE_RADIO_REGION_EU_LR_A) == 0);
-	TEST_ASSERT_NO_MSG(zwave_radio_start(a, rx_cb, NULL) == 0);
-	TEST_ASSERT_NO_MSG(zwave_radio_tx_beam(a, LR_CH, &beam, ZWAVE_MAC_FL_1000MS + 100) == 0);
-	TEST_ASSERT_NO_MSG(zwave_radio_stop(a) == 0);
-	TEST_ASSERT_NO_MSG(zwave_radio_set_region(a, ZWAVE_RADIO_REGION_EU_LR) == 0);
-	TEST_ASSERT_NO_MSG(zwave_radio_start(a, rx_cb, NULL) == 0);
-	TEST_ASSERT_NO_MSG(zwave_radio_tx_beam(a, 0, &beam, ZWAVE_MAC_FL_1000MS + 100) == -EBUSY);
+	err = zwave_radio_set_region(a, ZWAVE_RADIO_REGION_EU_LR_A);
+	TEST_ASSERT(err == 0, "zwave_radio_set_region failed (err %d)", err);
+	err = zwave_radio_start(a, rx_cb, NULL);
+	TEST_ASSERT(err == 0, "zwave_radio_start failed (err %d)", err);
+	err = zwave_radio_tx_beam(a, LR_CH, &beam, ZWAVE_MAC_FL_1000MS + 100);
+	TEST_ASSERT(err == 0, "zwave_radio_tx_beam failed (err %d)", err);
+	err = zwave_radio_stop(a);
+	TEST_ASSERT(err == 0, "zwave_radio_stop failed (err %d)", err);
+	err = zwave_radio_set_region(a, ZWAVE_RADIO_REGION_EU_LR);
+	TEST_ASSERT(err == 0, "zwave_radio_set_region failed (err %d)", err);
+	err = zwave_radio_start(a, rx_cb, NULL);
+	TEST_ASSERT(err == 0, "zwave_radio_start failed (err %d)", err);
+	err = zwave_radio_tx_beam(a, 0, &beam, ZWAVE_MAC_FL_1000MS + 100);
+	TEST_ASSERT(err == -EBUSY, "zwave_radio_tx_beam returned %d, not -EBUSY", err);
 	TEST_ASSERT(zwave_radio_tx_beam(a, 1, &beam, ZWAVE_MAC_FL_1000MS + 100) == 0, "866 MHz");
 
 	ZWAVE_TEST_PASS_AND_EXIT("eu_duty_cycle_plans");
@@ -567,6 +660,7 @@ static void test_eu_duty_cycle_plans(void)
 /** Long Range: the channels of 5009 Table 5.1 and 5005 clause 4, and the length of a frame. */
 static void test_lr_plan(void)
 {
+	int err;
 	TEST_START("lr_plan");
 	before();
 
@@ -590,22 +684,31 @@ static void test_lr_plan(void)
 		const struct zwave_radio_channel *plan =
 			zwave_radio_region_channel(c->region, c->channel);
 
-		TEST_ASSERT_NO_MSG(plan->freq_hz == c->freq_hz);
-		TEST_ASSERT_NO_MSG(plan->rates == BIT(ZWAVE_RADIO_RATE_LR1));
+		TEST_ASSERT(plan->freq_hz == c->freq_hz, "plan->freq_hz is %lld, not c->freq_hz",
+			    (long long)(plan->freq_hz));
+		TEST_ASSERT(plan->rates == BIT(ZWAVE_RADIO_RATE_LR1),
+			    "plan->rates is %lld, not BIT(ZWAVE_RADIO_RATE_LR1)",
+			    (long long)(plan->rates));
 	}
-	TEST_ASSERT_NO_MSG(zwave_radio_set_region(a, ZWAVE_RADIO_REGION_US_LR_A) == 0);
-	TEST_ASSERT_NO_MSG(zwave_radio_set_region(b, ZWAVE_RADIO_REGION_US_LR) == 0);
-	TEST_ASSERT_NO_MSG(zwave_radio_start(a, rx_cb, NULL) == 0);
-	TEST_ASSERT_NO_MSG(zwave_radio_start(b, rx_cb, NULL) == 0);
-	TEST_ASSERT_NO_MSG(zwave_radio_tx(a, 0, ZWAVE_RADIO_RATE_LR1, psdu, sizeof(psdu), 0) ==
-			   -EINVAL);
-	TEST_ASSERT_NO_MSG(zwave_radio_tx(a, LR_CH, ZWAVE_RADIO_RATE_LR1, psdu, MAX_PSDU_LR1 + 1,
-					  0) == -EINVAL);
-	TEST_ASSERT_NO_MSG(zwave_radio_tx(a, LR_CH, ZWAVE_RADIO_RATE_LR1, psdu, MAX_PSDU_LR1, 0) ==
-			   0);
-	TEST_ASSERT_NO_MSG(k_sem_take(&rx_sem, RX_WAIT) == 0);
-	TEST_ASSERT_NO_MSG(last.len == MAX_PSDU_LR1);
-	TEST_ASSERT_NO_MSG(last.channel == 0);
+	err = zwave_radio_set_region(a, ZWAVE_RADIO_REGION_US_LR_A);
+	TEST_ASSERT(err == 0, "zwave_radio_set_region failed (err %d)", err);
+	err = zwave_radio_set_region(b, ZWAVE_RADIO_REGION_US_LR);
+	TEST_ASSERT(err == 0, "zwave_radio_set_region failed (err %d)", err);
+	err = zwave_radio_start(a, rx_cb, NULL);
+	TEST_ASSERT(err == 0, "zwave_radio_start failed (err %d)", err);
+	err = zwave_radio_start(b, rx_cb, NULL);
+	TEST_ASSERT(err == 0, "zwave_radio_start failed (err %d)", err);
+	err = zwave_radio_tx(a, 0, ZWAVE_RADIO_RATE_LR1, psdu, sizeof(psdu), 0);
+	TEST_ASSERT(err == -EINVAL, "zwave_radio_tx returned %d, not -EINVAL", err);
+	err = zwave_radio_tx(a, LR_CH, ZWAVE_RADIO_RATE_LR1, psdu, MAX_PSDU_LR1 + 1, 0);
+	TEST_ASSERT(err == -EINVAL, "zwave_radio_tx returned %d, not -EINVAL", err);
+	err = zwave_radio_tx(a, LR_CH, ZWAVE_RADIO_RATE_LR1, psdu, MAX_PSDU_LR1, 0);
+	TEST_ASSERT(err == 0, "zwave_radio_tx failed (err %d)", err);
+	err = k_sem_take(&rx_sem, RX_WAIT);
+	TEST_ASSERT(err == 0, "k_sem_take failed (err %d)", err);
+	TEST_ASSERT(last.len == MAX_PSDU_LR1, "last.len is %lld, not MAX_PSDU_LR1",
+		    (long long)(last.len));
+	TEST_ASSERT(last.channel == 0, "last.channel is %lld, not 0", (long long)(last.channel));
 
 	ZWAVE_TEST_PASS_AND_EXIT("lr_plan");
 }
@@ -619,9 +722,11 @@ static uint8_t lr_beam_channel;
 /** A beam of Long Range from B. */
 static void lr_beam_fn(struct k_work *work)
 {
+	int err;
 	ARG_UNUSED(work);
 
-	TEST_ASSERT_NO_MSG(zwave_radio_tx_beam(b, lr_beam_channel, &lr_beam, LONG_TX_MS) == 0);
+	err = zwave_radio_tx_beam(b, lr_beam_channel, &lr_beam, LONG_TX_MS);
+	TEST_ASSERT(err == 0, "zwave_radio_tx_beam failed (err %d)", err);
 }
 
 /** Runs @ref lr_beam_fn. */
@@ -630,28 +735,45 @@ static K_WORK_DEFINE(lr_beam_work, lr_beam_fn);
 /** Long Range: a beam is found on either channel, with all its fields (5009 clause 6.3.6). */
 static void test_lr_beam(void)
 {
+	int err;
 	TEST_START("lr_beam");
 	before();
 
-	TEST_ASSERT_NO_MSG(zwave_radio_set_region(a, ZWAVE_RADIO_REGION_US_LR) == 0);
-	TEST_ASSERT_NO_MSG(zwave_radio_set_region(b, ZWAVE_RADIO_REGION_US_LR) == 0);
-	TEST_ASSERT_NO_MSG(zwave_radio_start(b, rx_cb, NULL) == 0);
+	err = zwave_radio_set_region(a, ZWAVE_RADIO_REGION_US_LR);
+	TEST_ASSERT(err == 0, "zwave_radio_set_region failed (err %d)", err);
+	err = zwave_radio_set_region(b, ZWAVE_RADIO_REGION_US_LR);
+	TEST_ASSERT(err == 0, "zwave_radio_set_region failed (err %d)", err);
+	err = zwave_radio_start(b, rx_cb, NULL);
+	TEST_ASSERT(err == 0, "zwave_radio_start failed (err %d)", err);
 	/* A radio checks for beams once it was on, as that of a node was. */
-	TEST_ASSERT_NO_MSG(zwave_radio_start(a, rx_cb, NULL) == 0);
-	TEST_ASSERT_NO_MSG(zwave_radio_stop(a) == 0);
+	err = zwave_radio_start(a, rx_cb, NULL);
+	TEST_ASSERT(err == 0, "zwave_radio_start failed (err %d)", err);
+	err = zwave_radio_stop(a);
+	TEST_ASSERT(err == 0, "zwave_radio_stop failed (err %d)", err);
 	for (lr_beam_channel = 0; lr_beam_channel < 2; lr_beam_channel++) {
 		struct zwave_radio_beam beam;
 		struct k_work_sync sync;
 
-		TEST_ASSERT_NO_MSG(zwave_radio_receive_beam(a, LR_NODE, &beam) == -ENOMSG);
+		err = zwave_radio_receive_beam(a, LR_NODE, &beam);
+		TEST_ASSERT(err == -ENOMSG, "zwave_radio_receive_beam returned %d, not -ENOMSG",
+			    err);
 		k_work_submit(&lr_beam_work);
 		k_msleep(LONG_TX_MS / 4);
-		TEST_ASSERT_NO_MSG(zwave_radio_receive_beam(a, LR_NODE + 1, &beam) == -ENOMSG);
-		TEST_ASSERT_NO_MSG(zwave_radio_receive_beam(a, LR_NODE, &beam) == 0);
-		TEST_ASSERT_NO_MSG(beam.node_id == lr_beam.node_id);
-		TEST_ASSERT_NO_MSG(beam.home_id_hash == lr_beam.home_id_hash);
-		TEST_ASSERT_NO_MSG(beam.tx_power == lr_beam.tx_power);
-		TEST_ASSERT_NO_MSG(beam.channel == lr_beam_channel);
+		err = zwave_radio_receive_beam(a, LR_NODE + 1, &beam);
+		TEST_ASSERT(err == -ENOMSG, "zwave_radio_receive_beam returned %d, not -ENOMSG",
+			    err);
+		err = zwave_radio_receive_beam(a, LR_NODE, &beam);
+		TEST_ASSERT(err == 0, "zwave_radio_receive_beam failed (err %d)", err);
+		TEST_ASSERT(beam.node_id == lr_beam.node_id,
+			    "beam.node_id is %lld, not lr_beam.node_id", (long long)(beam.node_id));
+		TEST_ASSERT(beam.home_id_hash == lr_beam.home_id_hash,
+			    "beam.home_id_hash is %lld, not lr_beam.home_id_hash",
+			    (long long)(beam.home_id_hash));
+		TEST_ASSERT(beam.tx_power == lr_beam.tx_power,
+			    "beam.tx_power is %lld, not lr_beam.tx_power",
+			    (long long)(beam.tx_power));
+		TEST_ASSERT(beam.channel == lr_beam_channel,
+			    "beam.channel is %lld, not lr_beam_channel", (long long)(beam.channel));
 		k_work_flush(&lr_beam_work, &sync);
 	}
 

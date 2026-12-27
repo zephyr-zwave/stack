@@ -153,15 +153,18 @@ static int late_ack_len;
 /** Send the late ACK. */
 static void late_ack_fn(struct k_work *work)
 {
+	int err;
 	ARG_UNUSED(work);
 
-	TEST_ASSERT_NO_MSG(zwave_radio_tx(radio_c, EU_CH_R1_R2, ZWAVE_RADIO_RATE_R2, late_ack_psdu,
-					  late_ack_len, 0) == 0);
+	err = zwave_radio_tx(radio_c, EU_CH_R1_R2, ZWAVE_RADIO_RATE_R2, late_ack_psdu, late_ack_len,
+			     0);
+	TEST_ASSERT(err == 0, "zwave_radio_tx failed (err %d)", err);
 }
 
 /** Radio C: record the frame and answer A according to @ref c_mode. */
 static void c_rx(const struct device *dev, const struct zwave_radio_rx_frame *rx, void *user)
 {
+	int err;
 	struct zwave_mac_frame f;
 	struct zwave_mac_frame ack = {
 		.home_id = HOME_ID,
@@ -176,7 +179,8 @@ static void c_rx(const struct device *dev, const struct zwave_radio_rx_frame *rx
 	ARG_UNUSED(dev);
 	ARG_UNUSED(user);
 
-	TEST_ASSERT_NO_MSG(zwave_mac_decode(rx->psdu, rx->len, rx->rate, c_ch3, &f) == 0);
+	err = zwave_mac_decode(rx->psdu, rx->len, rx->rate, c_ch3, &f);
+	TEST_ASSERT(err == 0, "zwave_mac_decode failed (err %d)", err);
 	if (c_log_len < MAX_LOG) {
 		c_log[c_log_len++] = (struct logged){
 			.time_ms = k_uptime_get(), .f = f, .rssi_dbm = rx->rssi_dbm};
@@ -196,7 +200,8 @@ static void c_rx(const struct device *dev, const struct zwave_radio_rx_frame *rx
 				       CONFIG_ZWAVE_MAC_ACK_WAIT_MARGIN_US / USEC_PER_MSEC + 2));
 		return;
 	}
-	TEST_ASSERT_NO_MSG(zwave_radio_tx(radio_c, rx->channel, rx->rate, psdu, len, 0) == 0);
+	err = zwave_radio_tx(radio_c, rx->channel, rx->rate, psdu, len, 0);
+	TEST_ASSERT(err == 0, "zwave_radio_tx failed (err %d)", err);
 }
 
 /** B's MAC callback: record the frame. */
@@ -239,17 +244,26 @@ static int send_a(struct zwave_mac_tx tx)
 /** Both MACs started on the EU plan in one domain; C listening and silent; logs empty. */
 static void before(void)
 {
+	int err;
 	zwave_radio_stop(radio_a);
 	zwave_radio_stop(radio_b);
 	zwave_radio_stop(radio_c);
-	TEST_ASSERT_NO_MSG(zwave_mac_init(&mac_a, radio_a, NULL, NULL) == 0);
-	TEST_ASSERT_NO_MSG(zwave_mac_init(&mac_b, radio_b, b_cb, NULL) == 0);
-	TEST_ASSERT_NO_MSG(zwave_mac_set_address(&mac_a, HOME_ID, NODE_A) == 0);
-	TEST_ASSERT_NO_MSG(zwave_mac_set_address(&mac_b, HOME_ID, NODE_B) == 0);
-	TEST_ASSERT_NO_MSG(zwave_mac_start(&mac_a) == 0);
-	TEST_ASSERT_NO_MSG(zwave_mac_start(&mac_b) == 0);
-	TEST_ASSERT_NO_MSG(zwave_radio_set_region(radio_c, ZWAVE_RADIO_REGION_EU) == 0);
-	TEST_ASSERT_NO_MSG(zwave_radio_start(radio_c, c_rx, NULL) == 0);
+	err = zwave_mac_init(&mac_a, radio_a, NULL, NULL);
+	TEST_ASSERT(err == 0, "zwave_mac_init failed (err %d)", err);
+	err = zwave_mac_init(&mac_b, radio_b, b_cb, NULL);
+	TEST_ASSERT(err == 0, "zwave_mac_init failed (err %d)", err);
+	err = zwave_mac_set_address(&mac_a, HOME_ID, NODE_A);
+	TEST_ASSERT(err == 0, "zwave_mac_set_address failed (err %d)", err);
+	err = zwave_mac_set_address(&mac_b, HOME_ID, NODE_B);
+	TEST_ASSERT(err == 0, "zwave_mac_set_address failed (err %d)", err);
+	err = zwave_mac_start(&mac_a);
+	TEST_ASSERT(err == 0, "zwave_mac_start failed (err %d)", err);
+	err = zwave_mac_start(&mac_b);
+	TEST_ASSERT(err == 0, "zwave_mac_start failed (err %d)", err);
+	err = zwave_radio_set_region(radio_c, ZWAVE_RADIO_REGION_EU);
+	TEST_ASSERT(err == 0, "zwave_radio_set_region failed (err %d)", err);
+	err = zwave_radio_start(radio_c, c_rx, NULL);
+	TEST_ASSERT(err == 0, "zwave_radio_start failed (err %d)", err);
 	c_ch3 = false;
 	k_work_init_delayable(&late_ack, late_ack_fn);
 	c_mode = C_SILENT;
@@ -260,16 +274,26 @@ static void before(void)
 /** Move all three to a plan with channel configuration 3. */
 static void use_ch3(enum zwave_radio_region region)
 {
+	int err;
 	c_ch3 = true;
-	TEST_ASSERT_NO_MSG(zwave_mac_stop(&mac_a) == 0);
-	TEST_ASSERT_NO_MSG(zwave_mac_stop(&mac_b) == 0);
-	TEST_ASSERT_NO_MSG(zwave_radio_stop(radio_c) == 0);
-	TEST_ASSERT_NO_MSG(zwave_mac_set_region(&mac_a, region) == 0);
-	TEST_ASSERT_NO_MSG(zwave_mac_set_region(&mac_b, region) == 0);
-	TEST_ASSERT_NO_MSG(zwave_radio_set_region(radio_c, region) == 0);
-	TEST_ASSERT_NO_MSG(zwave_mac_start(&mac_a) == 0);
-	TEST_ASSERT_NO_MSG(zwave_mac_start(&mac_b) == 0);
-	TEST_ASSERT_NO_MSG(zwave_radio_start(radio_c, c_rx, NULL) == 0);
+	err = zwave_mac_stop(&mac_a);
+	TEST_ASSERT(err == 0, "zwave_mac_stop failed (err %d)", err);
+	err = zwave_mac_stop(&mac_b);
+	TEST_ASSERT(err == 0, "zwave_mac_stop failed (err %d)", err);
+	err = zwave_radio_stop(radio_c);
+	TEST_ASSERT(err == 0, "zwave_radio_stop failed (err %d)", err);
+	err = zwave_mac_set_region(&mac_a, region);
+	TEST_ASSERT(err == 0, "zwave_mac_set_region failed (err %d)", err);
+	err = zwave_mac_set_region(&mac_b, region);
+	TEST_ASSERT(err == 0, "zwave_mac_set_region failed (err %d)", err);
+	err = zwave_radio_set_region(radio_c, region);
+	TEST_ASSERT(err == 0, "zwave_radio_set_region failed (err %d)", err);
+	err = zwave_mac_start(&mac_a);
+	TEST_ASSERT(err == 0, "zwave_mac_start failed (err %d)", err);
+	err = zwave_mac_start(&mac_b);
+	TEST_ASSERT(err == 0, "zwave_mac_start failed (err %d)", err);
+	err = zwave_radio_start(radio_c, c_rx, NULL);
+	TEST_ASSERT(err == 0, "zwave_radio_start failed (err %d)", err);
 }
 
 /** 5011 3.12: a singlecast with ACK Req is acknowledged with its sequence number. */
@@ -282,19 +306,27 @@ static void test_ack(void)
 
 	static const uint8_t nop[] = {0x00};
 
-	TEST_ASSERT_NO_MSG(send_a((struct zwave_mac_tx){.dst = NODE_B,
-							.ack_req = true,
-							.payload = nop,
-							.payload_len = sizeof(nop)}) == 0);
-	TEST_ASSERT_NO_MSG(b_rx_len == 1);
-	TEST_ASSERT_NO_MSG(memcmp(b_rx[0].payload, nop, sizeof(nop)) == 0);
+	TEST_ASSERT(send_a((struct zwave_mac_tx){.dst = NODE_B,
+						 .ack_req = true,
+						 .payload = nop,
+						 .payload_len = sizeof(nop)}) == 0,
+		    "send_a(...) is not 0");
+	TEST_ASSERT(b_rx_len == 1, "b_rx_len is %lld, not 1", (long long)(b_rx_len));
+	TEST_ASSERT(memcmp(b_rx[0].payload, nop, sizeof(nop)) == 0,
+		    "b_rx[0].payload differs from nop");
 	TEST_ASSERT(c_log_len == 2, "data and ACK, got %zu frames", c_log_len);
-	TEST_ASSERT_NO_MSG(c_log[1].f.header_type == ZWAVE_MAC_HDR_ACK);
-	TEST_ASSERT_NO_MSG(c_log[1].f.home_id == HOME_ID);
-	TEST_ASSERT_NO_MSG(c_log[1].f.src == NODE_B);
-	TEST_ASSERT_NO_MSG(c_log[1].f.dst == NODE_A);
-	TEST_ASSERT_NO_MSG(c_log[1].f.seq == SEQ);
-	TEST_ASSERT_NO_MSG(!c_log[1].f.ack_req);
+	TEST_ASSERT(c_log[1].f.header_type == ZWAVE_MAC_HDR_ACK,
+		    "c_log[1].f.header_type is %lld, not ZWAVE_MAC_HDR_ACK",
+		    (long long)(c_log[1].f.header_type));
+	TEST_ASSERT(c_log[1].f.home_id == HOME_ID, "c_log[1].f.home_id is %lld, not HOME_ID",
+		    (long long)(c_log[1].f.home_id));
+	TEST_ASSERT(c_log[1].f.src == NODE_B, "c_log[1].f.src is %lld, not NODE_B",
+		    (long long)(c_log[1].f.src));
+	TEST_ASSERT(c_log[1].f.dst == NODE_A, "c_log[1].f.dst is %lld, not NODE_A",
+		    (long long)(c_log[1].f.dst));
+	TEST_ASSERT(c_log[1].f.seq == SEQ, "c_log[1].f.seq is %lld, not SEQ",
+		    (long long)(c_log[1].f.seq));
+	TEST_ASSERT(!c_log[1].f.ack_req, "c_log[1].f.ack_req is true");
 
 	after();
 	ZWAVE_TEST_PASS_AND_EXIT("ack");
@@ -329,12 +361,18 @@ static void test_ack_ch3(void)
 			TEST_ASSERT(zwave_mac_send(&mac_a, &tx) == 0, "region %zu channel %u", r,
 				    ch);
 			k_sleep(SETTLE);
-			TEST_ASSERT_NO_MSG(b_rx_len == 1);
-			TEST_ASSERT_NO_MSG(b_rx[0].ch3);
-			TEST_ASSERT_NO_MSG(b_rx[0].seq == seqs[ch]);
+			TEST_ASSERT(b_rx_len == 1, "b_rx_len is %lld, not 1",
+				    (long long)(b_rx_len));
+			TEST_ASSERT(b_rx[0].ch3, "b_rx[0].ch3 is false");
+			TEST_ASSERT(b_rx[0].seq == seqs[ch], "b_rx[0].seq is %lld, not seqs[ch]",
+				    (long long)(b_rx[0].seq));
 			TEST_ASSERT(c_log_len == 2, "data and ACK, got %zu frames", c_log_len);
-			TEST_ASSERT_NO_MSG(c_log[1].f.header_type == ZWAVE_MAC_HDR_ACK);
-			TEST_ASSERT_NO_MSG(c_log[1].f.seq == seqs[ch]);
+			TEST_ASSERT(c_log[1].f.header_type == ZWAVE_MAC_HDR_ACK,
+				    "c_log[1].f.header_type is %lld, not ZWAVE_MAC_HDR_ACK",
+				    (long long)(c_log[1].f.header_type));
+			TEST_ASSERT(c_log[1].f.seq == seqs[ch],
+				    "c_log[1].f.seq is %lld, not seqs[ch]",
+				    (long long)(c_log[1].f.seq));
 		}
 	}
 
@@ -384,7 +422,7 @@ static void test_ack_in_work(void)
 	k_work_submit(&send_work);
 	k_work_flush(&send_work, &sync);
 	k_sleep(SETTLE);
-	TEST_ASSERT_NO_MSG(send_work_ret == 0);
+	TEST_ASSERT(send_work_ret == 0, "send_work_ret is %lld, not 0", (long long)(send_work_ret));
 	TEST_ASSERT(c_log_len == 2, "data and ACK, got %zu frames", c_log_len);
 
 	after();
@@ -397,9 +435,10 @@ static void test_ack_off(void)
 	TEST_START("ack_off");
 	before();
 
-	TEST_ASSERT_NO_MSG(send_a((struct zwave_mac_tx){.dst = NODE_B}) == 0);
-	TEST_ASSERT_NO_MSG(b_rx_len == 1);
-	TEST_ASSERT_NO_MSG(c_log_len == 1);
+	TEST_ASSERT(send_a((struct zwave_mac_tx){.dst = NODE_B}) == 0,
+		    "send_a((struct zwave_mac_tx){.dst = NODE_B}) is not 0");
+	TEST_ASSERT(b_rx_len == 1, "b_rx_len is %lld, not 1", (long long)(b_rx_len));
+	TEST_ASSERT(c_log_len == 1, "c_log_len is %lld, not 1", (long long)(c_log_len));
 
 	after();
 	ZWAVE_TEST_PASS_AND_EXIT("ack_off");
@@ -408,13 +447,16 @@ static void test_ack_off(void)
 /** 5011 3.18: with no ACK, aMacMaxFrameRetries retransmissions with one sequence number. */
 static void test_retransmission(void)
 {
+	int err;
 	TEST_START("retransmission");
 	before();
 
-	TEST_ASSERT_NO_MSG(zwave_mac_stop(&mac_b) == 0);
-	TEST_ASSERT_NO_MSG(send_a((struct zwave_mac_tx){.dst = NODE_B, .ack_req = true}) ==
-			   -ETIMEDOUT);
-	TEST_ASSERT_NO_MSG(c_log_len == 1 + MAX_FRAME_RETRIES);
+	err = zwave_mac_stop(&mac_b);
+	TEST_ASSERT(err == 0, "zwave_mac_stop failed (err %d)", err);
+	TEST_ASSERT(send_a((struct zwave_mac_tx){.dst = NODE_B, .ack_req = true}) == -ETIMEDOUT,
+		    "send_a(...) is not -ETIMEDOUT");
+	TEST_ASSERT(c_log_len == 1 + MAX_FRAME_RETRIES,
+		    "c_log_len is %lld, not 1 + MAX_FRAME_RETRIES", (long long)(c_log_len));
 	for (size_t i = 0; i < c_log_len; i++) {
 		TEST_ASSERT(c_log[i].f.seq == SEQ, "attempt %zu", i);
 	}
@@ -434,14 +476,17 @@ static void test_retransmission(void)
 /** KR: the random delay comes after the pause, for two nodes not to collide again and again. */
 static void test_retransmission_kr(void)
 {
+	int err;
 	TEST_START("retransmission_kr");
 	before();
 
 	use_ch3(ZWAVE_RADIO_REGION_KR);
-	TEST_ASSERT_NO_MSG(zwave_mac_stop(&mac_b) == 0);
-	TEST_ASSERT_NO_MSG(send_a((struct zwave_mac_tx){.dst = NODE_B, .ack_req = true}) ==
-			   -ETIMEDOUT);
-	TEST_ASSERT_NO_MSG(c_log_len == 1 + MAX_FRAME_RETRIES);
+	err = zwave_mac_stop(&mac_b);
+	TEST_ASSERT(err == 0, "zwave_mac_stop failed (err %d)", err);
+	TEST_ASSERT(send_a((struct zwave_mac_tx){.dst = NODE_B, .ack_req = true}) == -ETIMEDOUT,
+		    "send_a(...) is not -ETIMEDOUT");
+	TEST_ASSERT(c_log_len == 1 + MAX_FRAME_RETRIES,
+		    "c_log_len is %lld, not 1 + MAX_FRAME_RETRIES", (long long)(c_log_len));
 	for (size_t i = 1; i < c_log_len; i++) {
 		int64_t gap = c_log[i].time_ms - c_log[i - 1].time_ms;
 
@@ -459,7 +504,8 @@ static void test_ack_seq0(void)
 	before();
 
 	c_mode = C_ACK_SEQ0;
-	TEST_ASSERT_NO_MSG(send_a((struct zwave_mac_tx){.dst = NODE_NONE, .ack_req = true}) == 0);
+	TEST_ASSERT(send_a((struct zwave_mac_tx){.dst = NODE_NONE, .ack_req = true}) == 0,
+		    "send_a(...) is not 0");
 	/* C does not hear its own ACK: one frame means no retransmission. */
 	TEST_ASSERT(c_log_len == 1, "retransmitted after an ACK with sequence 0");
 
@@ -474,15 +520,15 @@ static void test_ack_mismatch(void)
 	before();
 
 	c_mode = C_ACK_WRONG_SEQ;
-	TEST_ASSERT_NO_MSG(send_a((struct zwave_mac_tx){.dst = NODE_NONE, .ack_req = true}) ==
-			   -ETIMEDOUT);
+	TEST_ASSERT(send_a((struct zwave_mac_tx){.dst = NODE_NONE, .ack_req = true}) == -ETIMEDOUT,
+		    "send_a(...) is not -ETIMEDOUT");
 	c_mode = C_ACK_WRONG_HOME;
-	TEST_ASSERT_NO_MSG(send_a((struct zwave_mac_tx){.dst = NODE_NONE, .ack_req = true}) ==
-			   -ETIMEDOUT);
+	TEST_ASSERT(send_a((struct zwave_mac_tx){.dst = NODE_NONE, .ack_req = true}) == -ETIMEDOUT,
+		    "send_a(...) is not -ETIMEDOUT");
 	/* ...unless the sender expects the ACK there (5006 Figure 4.30). */
-	TEST_ASSERT_NO_MSG(send_a((struct zwave_mac_tx){.dst = NODE_NONE,
-							.ack_req = true,
-							.ack_home_id = OTHER_HOME_ID}) == 0);
+	TEST_ASSERT(send_a((struct zwave_mac_tx){
+			    .dst = NODE_NONE, .ack_req = true, .ack_home_id = OTHER_HOME_ID}) == 0,
+		    "send_a(...) is not 0");
 
 	after();
 	ZWAVE_TEST_PASS_AND_EXIT("ack_mismatch");
@@ -495,7 +541,8 @@ static void test_ack_during_backoff(void)
 	before();
 
 	c_mode = C_ACK_LATE;
-	TEST_ASSERT_NO_MSG(send_a((struct zwave_mac_tx){.dst = NODE_NONE, .ack_req = true}) == 0);
+	TEST_ASSERT(send_a((struct zwave_mac_tx){.dst = NODE_NONE, .ack_req = true}) == 0,
+		    "send_a(...) is not 0");
 	TEST_ASSERT(c_log_len == 1, "retransmitted, %zu frames", c_log_len);
 
 	after();
@@ -508,12 +555,15 @@ static void test_broadcast(void)
 	TEST_START("broadcast");
 	before();
 
-	TEST_ASSERT_NO_MSG(send_a((struct zwave_mac_tx){.dst = ZWAVE_NODE_ID_BROADCAST}) == 0);
-	TEST_ASSERT_NO_MSG(b_rx_len == 1);
-	TEST_ASSERT_NO_MSG(b_rx[0].dst == ZWAVE_NODE_ID_BROADCAST);
-	TEST_ASSERT_NO_MSG(c_log_len == 1);
-	TEST_ASSERT_NO_MSG(send_a((struct zwave_mac_tx){.dst = ZWAVE_NODE_ID_BROADCAST,
-							.ack_req = true}) == -EINVAL);
+	TEST_ASSERT(send_a((struct zwave_mac_tx){.dst = ZWAVE_NODE_ID_BROADCAST}) == 0,
+		    "send_a(...) is not 0");
+	TEST_ASSERT(b_rx_len == 1, "b_rx_len is %lld, not 1", (long long)(b_rx_len));
+	TEST_ASSERT(b_rx[0].dst == ZWAVE_NODE_ID_BROADCAST,
+		    "b_rx[0].dst is %lld, not ZWAVE_NODE_ID_BROADCAST", (long long)(b_rx[0].dst));
+	TEST_ASSERT(c_log_len == 1, "c_log_len is %lld, not 1", (long long)(c_log_len));
+	TEST_ASSERT(send_a((struct zwave_mac_tx){.dst = ZWAVE_NODE_ID_BROADCAST,
+						 .ack_req = true}) == -EINVAL,
+		    "send_a(...) is not -EINVAL");
 
 	after();
 	ZWAVE_TEST_PASS_AND_EXIT("broadcast");
@@ -527,16 +577,20 @@ static void test_multicast(void)
 
 	uint8_t mask[ZWAVE_MAC_MCAST_MASK_SIZE] = {BIT(NODE_B - 1)};
 
-	TEST_ASSERT_NO_MSG(send_a((struct zwave_mac_tx){.mcast_mask = mask}) == 0);
-	TEST_ASSERT_NO_MSG(b_rx_len == 1);
-	TEST_ASSERT_NO_MSG(b_rx[0].header_type == ZWAVE_MAC_HDR_MULTICAST);
+	TEST_ASSERT(send_a((struct zwave_mac_tx){.mcast_mask = mask}) == 0,
+		    "send_a((struct zwave_mac_tx){.mcast_mask = mask}) is not 0");
+	TEST_ASSERT(b_rx_len == 1, "b_rx_len is %lld, not 1", (long long)(b_rx_len));
+	TEST_ASSERT(b_rx[0].header_type == ZWAVE_MAC_HDR_MULTICAST,
+		    "b_rx[0].header_type is %lld, not ZWAVE_MAC_HDR_MULTICAST",
+		    (long long)(b_rx[0].header_type));
 	TEST_ASSERT(c_log_len == 1, "multicast acknowledged");
 
 	mask[0] = BIT(NODE_NONE - 1);
-	TEST_ASSERT_NO_MSG(send_a((struct zwave_mac_tx){.mcast_mask = mask}) == 0);
+	TEST_ASSERT(send_a((struct zwave_mac_tx){.mcast_mask = mask}) == 0,
+		    "send_a((struct zwave_mac_tx){.mcast_mask = mask}) is not 0");
 	TEST_ASSERT(b_rx_len == 1, "B took a multicast without its bit");
-	TEST_ASSERT_NO_MSG(send_a((struct zwave_mac_tx){.mcast_mask = mask, .ack_req = true}) ==
-			   -EINVAL);
+	TEST_ASSERT(send_a((struct zwave_mac_tx){.mcast_mask = mask, .ack_req = true}) == -EINVAL,
+		    "send_a(...) is not -EINVAL");
 
 	after();
 	ZWAVE_TEST_PASS_AND_EXIT("multicast");
@@ -545,31 +599,38 @@ static void test_multicast(void)
 /** G.9959 8.1.5.1.3: B drops other domains and other nodes, unless promiscuous. */
 static void test_filtering(void)
 {
+	int err;
 	TEST_START("filtering");
 	before();
 
-	TEST_ASSERT_NO_MSG(zwave_mac_set_address(&mac_a, OTHER_HOME_ID, NODE_A) == 0);
+	err = zwave_mac_set_address(&mac_a, OTHER_HOME_ID, NODE_A);
+	TEST_ASSERT(err == 0, "zwave_mac_set_address failed (err %d)", err);
 	TEST_ASSERT(send_a((struct zwave_mac_tx){.dst = NODE_B, .ack_req = true}) == -ETIMEDOUT,
 		    "B acknowledged another domain");
-	TEST_ASSERT_NO_MSG(b_rx_len == 0);
+	TEST_ASSERT(b_rx_len == 0, "b_rx_len is %lld, not 0", (long long)(b_rx_len));
 
-	TEST_ASSERT_NO_MSG(zwave_mac_set_address(&mac_a, HOME_ID, NODE_A) == 0);
-	TEST_ASSERT_NO_MSG(send_a((struct zwave_mac_tx){.dst = NODE_NONE}) == 0);
+	err = zwave_mac_set_address(&mac_a, HOME_ID, NODE_A);
+	TEST_ASSERT(err == 0, "zwave_mac_set_address failed (err %d)", err);
+	TEST_ASSERT(send_a((struct zwave_mac_tx){.dst = NODE_NONE}) == 0,
+		    "send_a((struct zwave_mac_tx){.dst = NODE_NONE}) is not 0");
 	TEST_ASSERT(b_rx_len == 0, "B took a frame for another node");
 
 	/* Promiscuous: everything goes up; only frames for B on B's HomeID are acknowledged. */
 	zwave_mac_set_promiscuous(&mac_b, true);
 	c_log_len = 0;
-	TEST_ASSERT_NO_MSG(zwave_mac_set_address(&mac_a, OTHER_HOME_ID, NODE_A) == 0);
-	TEST_ASSERT_NO_MSG(send_a((struct zwave_mac_tx){.dst = NODE_B, .ack_req = true}) ==
-			   -ETIMEDOUT);
-	TEST_ASSERT_NO_MSG(b_rx_len == 1 + MAX_FRAME_RETRIES);
+	err = zwave_mac_set_address(&mac_a, OTHER_HOME_ID, NODE_A);
+	TEST_ASSERT(err == 0, "zwave_mac_set_address failed (err %d)", err);
+	TEST_ASSERT(send_a((struct zwave_mac_tx){.dst = NODE_B, .ack_req = true}) == -ETIMEDOUT,
+		    "send_a(...) is not -ETIMEDOUT");
+	TEST_ASSERT(b_rx_len == 1 + MAX_FRAME_RETRIES,
+		    "b_rx_len is %lld, not 1 + MAX_FRAME_RETRIES", (long long)(b_rx_len));
 	TEST_ASSERT(c_log_len == 1 + MAX_FRAME_RETRIES, "promiscuous B acknowledged");
 
 	/* In learn mode B acknowledges another domain too, on its own HomeID. */
 	zwave_mac_set_ack_any_home(&mac_b, true);
-	TEST_ASSERT_NO_MSG(send_a((struct zwave_mac_tx){
-				   .dst = NODE_B, .ack_req = true, .ack_home_id = HOME_ID}) == 0);
+	TEST_ASSERT(send_a((struct zwave_mac_tx){
+			    .dst = NODE_B, .ack_req = true, .ack_home_id = HOME_ID}) == 0,
+		    "send_a(...) is not 0");
 
 	after();
 	ZWAVE_TEST_PASS_AND_EXIT("filtering");
@@ -581,11 +642,12 @@ static void test_low_power(void)
 	TEST_START("low_power");
 	before();
 
-	TEST_ASSERT_NO_MSG(send_a((struct zwave_mac_tx){
-				   .dst = NODE_B, .ack_req = true, .low_power = true}) == 0);
-	TEST_ASSERT_NO_MSG(c_log_len == 2);
-	TEST_ASSERT_NO_MSG(c_log[0].f.low_power);
-	TEST_ASSERT_NO_MSG(c_log[1].f.low_power);
+	TEST_ASSERT(send_a((struct zwave_mac_tx){
+			    .dst = NODE_B, .ack_req = true, .low_power = true}) == 0,
+		    "send_a(...) is not 0");
+	TEST_ASSERT(c_log_len == 2, "c_log_len is %lld, not 2", (long long)(c_log_len));
+	TEST_ASSERT(c_log[0].f.low_power, "c_log[0].f.low_power is false");
+	TEST_ASSERT(c_log[1].f.low_power, "c_log[1].f.low_power is false");
 
 	after();
 	ZWAVE_TEST_PASS_AND_EXIT("low_power");
@@ -610,11 +672,12 @@ static void test_nop_power(void)
 
 	ARRAY_FOR_EACH(cases, i) {
 		c_log_len = 0;
-		TEST_ASSERT_NO_MSG(send_a((struct zwave_mac_tx){.dst = NODE_B,
-								.ack_req = true,
-								.payload = cases[i].payload,
-								.payload_len = cases[i].len}) == 0);
-		TEST_ASSERT_NO_MSG(c_log_len == 2);
+		TEST_ASSERT(send_a((struct zwave_mac_tx){.dst = NODE_B,
+							 .ack_req = true,
+							 .payload = cases[i].payload,
+							 .payload_len = cases[i].len}) == 0,
+			    "send_a(...) is not 0");
+		TEST_ASSERT(c_log_len == 2, "c_log_len is %lld, not 2", (long long)(c_log_len));
 		/* C hears both nodes over the same attenuation. */
 		TEST_ASSERT(c_log[0].rssi_dbm - c_log[1].rssi_dbm == cases[i].damping_db,
 			    "case %zu: data %d dBm, ACK %d dBm", i, c_log[0].rssi_dbm,
@@ -631,12 +694,18 @@ static void test_damping(void)
 	TEST_START("damping");
 	before();
 
-	TEST_ASSERT_NO_MSG(send_a((struct zwave_mac_tx){
-				   .dst = NODE_B, .ack_req = true, .damping_db = 9}) == 0);
-	TEST_ASSERT_NO_MSG(send_a((struct zwave_mac_tx){.dst = NODE_B, .ack_req = true}) == 0);
-	TEST_ASSERT_NO_MSG(c_log_len == 4);
-	TEST_ASSERT_NO_MSG(c_log[1].rssi_dbm - c_log[0].rssi_dbm == 9);
-	TEST_ASSERT_NO_MSG(c_log[1].rssi_dbm == c_log[2].rssi_dbm);
+	TEST_ASSERT(
+		send_a((struct zwave_mac_tx){.dst = NODE_B, .ack_req = true, .damping_db = 9}) == 0,
+		"send_a(...) is not 0");
+	TEST_ASSERT(send_a((struct zwave_mac_tx){.dst = NODE_B, .ack_req = true}) == 0,
+		    "send_a(...) is not 0");
+	TEST_ASSERT(c_log_len == 4, "c_log_len is %lld, not 4", (long long)(c_log_len));
+	TEST_ASSERT(c_log[1].rssi_dbm - c_log[0].rssi_dbm == 9,
+		    "c_log[1].rssi_dbm - c_log[0].rssi_dbm is %lld, not 9",
+		    (long long)(c_log[1].rssi_dbm - c_log[0].rssi_dbm));
+	TEST_ASSERT(c_log[1].rssi_dbm == c_log[2].rssi_dbm,
+		    "c_log[1].rssi_dbm is %lld, not c_log[2].rssi_dbm",
+		    (long long)(c_log[1].rssi_dbm));
 
 	after();
 	ZWAVE_TEST_PASS_AND_EXIT("damping");
@@ -645,25 +714,30 @@ static void test_damping(void)
 /** MD-DATA.confirm statuses of G.9959 8.1.2.1.1 for bad requests. */
 static void test_bad_requests(void)
 {
+	int err;
 	TEST_START("bad_requests");
 	before();
 
 	static const uint8_t big[MAX_MSDU_R2 + 1];
 
-	TEST_ASSERT_NO_MSG(send_a((struct zwave_mac_tx){.dst = NODE_B,
-							.payload = big,
-							.payload_len = sizeof(big)}) == -EMSGSIZE);
-	TEST_ASSERT_NO_MSG(send_a((struct zwave_mac_tx){.dst = NODE_B, .seq = 0x10}) == -EINVAL);
+	TEST_ASSERT(send_a((struct zwave_mac_tx){.dst = NODE_B,
+						 .payload = big,
+						 .payload_len = sizeof(big)}) == -EMSGSIZE,
+		    "send_a(...) is not -EMSGSIZE");
+	TEST_ASSERT(send_a((struct zwave_mac_tx){.dst = NODE_B, .seq = 0x10}) == -EINVAL,
+		    "send_a((struct zwave_mac_tx){.dst = NODE_B, .seq = 0x10}) is not -EINVAL");
 	TEST_ASSERT(zwave_mac_send(&mac_a, &(struct zwave_mac_tx){.dst = NODE_B,
 								  .seq = SEQ,
 								  .channel = 0,
 								  .rate = ZWAVE_RADIO_RATE_R1}) ==
 			    -EINVAL,
 		    "R1 on the EU R3 channel");
-	TEST_ASSERT_NO_MSG(c_log_len == 0);
+	TEST_ASSERT(c_log_len == 0, "c_log_len is %lld, not 0", (long long)(c_log_len));
 
-	TEST_ASSERT_NO_MSG(zwave_mac_stop(&mac_a) == 0);
-	TEST_ASSERT_NO_MSG(send_a((struct zwave_mac_tx){.dst = NODE_B}) == -ENETDOWN);
+	err = zwave_mac_stop(&mac_a);
+	TEST_ASSERT(err == 0, "zwave_mac_stop failed (err %d)", err);
+	TEST_ASSERT(send_a((struct zwave_mac_tx){.dst = NODE_B}) == -ENETDOWN,
+		    "send_a((struct zwave_mac_tx){.dst = NODE_B}) is not -ENETDOWN");
 
 	after();
 	ZWAVE_TEST_PASS_AND_EXIT("bad_requests");
@@ -672,16 +746,21 @@ static void test_bad_requests(void)
 /** 5006 Figure 4.21: a node with NodeID 0 acknowledges a frame to NodeID 0, also promiscuous. */
 static void test_node_id_0(void)
 {
+	int err;
 	TEST_START("node_id_0");
 	before();
 
-	TEST_ASSERT_NO_MSG(zwave_mac_set_address(&mac_b, HOME_ID, ZWAVE_NODE_ID_UNINIT) == 0);
+	err = zwave_mac_set_address(&mac_b, HOME_ID, ZWAVE_NODE_ID_UNINIT);
+	TEST_ASSERT(err == 0, "zwave_mac_set_address failed (err %d)", err);
 	zwave_mac_set_promiscuous(&mac_b, true);
-	TEST_ASSERT_NO_MSG(
-		send_a((struct zwave_mac_tx){.dst = ZWAVE_NODE_ID_UNINIT, .ack_req = true}) == 0);
-	TEST_ASSERT_NO_MSG(b_rx_len == 1);
+	TEST_ASSERT(send_a((struct zwave_mac_tx){.dst = ZWAVE_NODE_ID_UNINIT, .ack_req = true}) ==
+			    0,
+		    "send_a(...) is not 0");
+	TEST_ASSERT(b_rx_len == 1, "b_rx_len is %lld, not 1", (long long)(b_rx_len));
 	TEST_ASSERT(c_log_len == 2, "data and ACK, got %zu frames", c_log_len);
-	TEST_ASSERT_NO_MSG(c_log[1].f.src == ZWAVE_NODE_ID_UNINIT);
+	TEST_ASSERT(c_log[1].f.src == ZWAVE_NODE_ID_UNINIT,
+		    "c_log[1].f.src is %lld, not ZWAVE_NODE_ID_UNINIT",
+		    (long long)(c_log[1].f.src));
 
 	after();
 	ZWAVE_TEST_PASS_AND_EXIT("node_id_0");
@@ -690,16 +769,20 @@ static void test_node_id_0(void)
 /** G.9959 8.1.3.3.5: routed MPDUs on B's HomeID reach B's network layer whatever their Dst. */
 static void test_routed_up(void)
 {
+	int err;
 	TEST_START("routed_up");
 	before();
 
-	TEST_ASSERT_NO_MSG(send_a((struct zwave_mac_tx){.dst = NODE_NONE, .routed = true}) == 0);
-	TEST_ASSERT_NO_MSG(b_rx_len == 1);
-	TEST_ASSERT_NO_MSG(b_rx[0].routed);
+	TEST_ASSERT(send_a((struct zwave_mac_tx){.dst = NODE_NONE, .routed = true}) == 0,
+		    "send_a(...) is not 0");
+	TEST_ASSERT(b_rx_len == 1, "b_rx_len is %lld, not 1", (long long)(b_rx_len));
+	TEST_ASSERT(b_rx[0].routed, "b_rx[0].routed is false");
 	TEST_ASSERT(c_log_len == 1, "B acknowledged a routed frame for another node");
 
-	TEST_ASSERT_NO_MSG(zwave_mac_set_address(&mac_a, OTHER_HOME_ID, NODE_A) == 0);
-	TEST_ASSERT_NO_MSG(send_a((struct zwave_mac_tx){.dst = NODE_NONE, .routed = true}) == 0);
+	err = zwave_mac_set_address(&mac_a, OTHER_HOME_ID, NODE_A);
+	TEST_ASSERT(err == 0, "zwave_mac_set_address failed (err %d)", err);
+	TEST_ASSERT(send_a((struct zwave_mac_tx){.dst = NODE_NONE, .routed = true}) == 0,
+		    "send_a(...) is not 0");
 	TEST_ASSERT(b_rx_len == 1, "B took a routed frame of another domain");
 
 	after();
@@ -709,9 +792,13 @@ static void test_routed_up(void)
 /** Make B an FL node with this Wake Up Interval and let it fall asleep. */
 static void b_sleeps_for(uint16_t interval_ms)
 {
-	TEST_ASSERT_NO_MSG(zwave_mac_stop(&mac_b) == 0);
-	TEST_ASSERT_NO_MSG(zwave_mac_set_fl(&mac_b, interval_ms) == 0);
-	TEST_ASSERT_NO_MSG(zwave_mac_start(&mac_b) == 0);
+	int err;
+	err = zwave_mac_stop(&mac_b);
+	TEST_ASSERT(err == 0, "zwave_mac_stop failed (err %d)", err);
+	err = zwave_mac_set_fl(&mac_b, interval_ms);
+	TEST_ASSERT(err == 0, "zwave_mac_set_fl failed (err %d)", err);
+	err = zwave_mac_start(&mac_b);
+	TEST_ASSERT(err == 0, "zwave_mac_start failed (err %d)", err);
 	zwave_mac_allow_sleep(&mac_b, true);
 	k_msleep(FL_AWAKE_MS + SLACK_MS);
 }
@@ -731,10 +818,11 @@ static bool b_answers(void)
 /** Send a long beam from C, then a frame from A; whether B acknowledged it. */
 static bool b_answers_beam(uint8_t node_id, uint8_t hash)
 {
-	TEST_ASSERT_NO_MSG(zwave_radio_tx_beam(radio_c, 0,
-					       &(struct zwave_radio_beam){.node_id = node_id,
-									  .home_id_hash = hash},
-					       BEAM_LONG_MS) == 0);
+	int err;
+	err = zwave_radio_tx_beam(
+		radio_c, 0, &(struct zwave_radio_beam){.node_id = node_id, .home_id_hash = hash},
+		BEAM_LONG_MS);
+	TEST_ASSERT(err == 0, "zwave_radio_tx_beam failed (err %d)", err);
 
 	return b_answers();
 }
@@ -751,16 +839,20 @@ static void test_fl_beam(void)
 	TEST_ASSERT(!b_answers_beam(NODE_B, HOME_ID_HASH ^ 1), "woken by another domain's beam");
 
 	c_log_len = 0;
-	TEST_ASSERT_NO_MSG(b_answers_beam(NODE_B, HOME_ID_HASH));
-	TEST_ASSERT_NO_MSG(c_log[1].f.beam_info == BEAM_INFO_LONG);
+	TEST_ASSERT(b_answers_beam(NODE_B, HOME_ID_HASH),
+		    "b_answers_beam(NODE_B, HOME_ID_HASH) is false");
+	TEST_ASSERT(c_log[1].f.beam_info == BEAM_INFO_LONG,
+		    "c_log[1].f.beam_info is %lld, not BEAM_INFO_LONG",
+		    (long long)(c_log[1].f.beam_info));
 
 	/* The frame keeps it awake for 2 s more. */
 	k_msleep(FL_AWAKE_MS - MSEC_PER_SEC / 2);
-	TEST_ASSERT_NO_MSG(b_answers());
+	TEST_ASSERT(b_answers(), "b_answers() is false");
 	k_msleep(FL_AWAKE_MS);
 	TEST_ASSERT(!b_answers(), "B did not go back to sleep");
 
-	TEST_ASSERT_NO_MSG(b_answers_beam(ZWAVE_NODE_ID_BROADCAST, NO_HOME_ID_HASH));
+	TEST_ASSERT(b_answers_beam(ZWAVE_NODE_ID_BROADCAST, NO_HOME_ID_HASH),
+		    "b_answers_beam(ZWAVE_NODE_ID_BROADCAST, NO_HOME_ID_HASH) is false");
 
 	after();
 	ZWAVE_TEST_PASS_AND_EXIT("fl_beam");
@@ -769,6 +861,7 @@ static void test_fl_beam(void)
 /** 5046 8.4.8: a sleeping FL node wakes to send, stays awake for 2 s, then sleeps again. */
 static void test_fl_send(void)
 {
+	int err;
 	TEST_START("fl_send");
 	before();
 
@@ -781,11 +874,12 @@ static void test_fl_send(void)
 	};
 
 	b_sleeps();
-	TEST_ASSERT_NO_MSG(zwave_mac_send(&mac_b, &tx) == 0);
+	err = zwave_mac_send(&mac_b, &tx);
+	TEST_ASSERT(err == 0, "zwave_mac_send failed (err %d)", err);
 	k_msleep(FL_AWAKE_MS - MSEC_PER_SEC / 2);
-	TEST_ASSERT_NO_MSG(b_answers());
+	TEST_ASSERT(b_answers(), "b_answers() is false");
 	k_msleep(FL_AWAKE_MS);
-	TEST_ASSERT_NO_MSG(!b_answers());
+	TEST_ASSERT(!b_answers(), "b_answers is true");
 
 	zwave_mac_allow_sleep(&mac_b, false);
 	k_msleep(FL_AWAKE_MS * 2);
@@ -798,6 +892,7 @@ static void test_fl_send(void)
 /** 5046 8.4.7: a sleeping node is deaf, also to beams, until it sends or is kept awake. */
 static void test_sleeping(void)
 {
+	int err;
 	TEST_START("sleeping");
 	before();
 
@@ -809,16 +904,19 @@ static void test_sleeping(void)
 		.rate = ZWAVE_RADIO_RATE_R2,
 	};
 
-	TEST_ASSERT_NO_MSG(zwave_mac_stop(&mac_b) == 0);
+	err = zwave_mac_stop(&mac_b);
+	TEST_ASSERT(err == 0, "zwave_mac_stop failed (err %d)", err);
 	zwave_mac_set_sleeping(&mac_b, true);
-	TEST_ASSERT_NO_MSG(zwave_mac_start(&mac_b) == 0);
+	err = zwave_mac_start(&mac_b);
+	TEST_ASSERT(err == 0, "zwave_mac_start failed (err %d)", err);
 	zwave_mac_allow_sleep(&mac_b, true);
 	k_msleep(FL_AWAKE_MS + MSEC_PER_SEC / 2);
 	TEST_ASSERT(!b_answers(), "B is awake");
 	TEST_ASSERT(!b_answers_beam(NODE_B, HOME_ID_HASH), "a beam woke B");
 
-	TEST_ASSERT_NO_MSG(zwave_mac_send(&mac_b, &tx) == 0);
-	TEST_ASSERT_NO_MSG(b_answers());
+	err = zwave_mac_send(&mac_b, &tx);
+	TEST_ASSERT(err == 0, "zwave_mac_send failed (err %d)", err);
+	TEST_ASSERT(b_answers(), "b_answers() is false");
 	k_msleep(FL_AWAKE_MS + MSEC_PER_SEC / 2);
 	TEST_ASSERT(!b_answers(), "B did not go back to sleep");
 
@@ -826,7 +924,8 @@ static void test_sleeping(void)
 	zwave_mac_allow_sleep(&mac_b, false);
 	zwave_mac_allow_sleep(&mac_b, true);
 	zwave_mac_stay_awake(&mac_b, 3 * FL_AWAKE_MS);
-	TEST_ASSERT_NO_MSG(zwave_mac_send(&mac_b, &tx) == 0);
+	err = zwave_mac_send(&mac_b, &tx);
+	TEST_ASSERT(err == 0, "zwave_mac_send failed (err %d)", err);
 	k_msleep(2 * FL_AWAKE_MS);
 	TEST_ASSERT(b_answers(), "slept though kept awake");
 	zwave_mac_stay_awake(&mac_b, 0);
@@ -852,14 +951,16 @@ static size_t b_acks(void)
 /** Send @ref FRAGMENTS_ENOUGH beam fragments from C to sleeping node B; how many ACKs came. */
 static size_t c_fragments(uint8_t node_id, uint8_t hash)
 {
+	int err;
 	const struct zwave_radio_beam beam = {.node_id = node_id, .home_id_hash = hash};
 
 	c_log_len = 0;
 	for (uint8_t i = 0; i < FRAGMENTS_ENOUGH; i++) {
 		const k_timepoint_t next = sys_timepoint_calc(K_MSEC(PERIOD_MIN_MS));
 
-		TEST_ASSERT_NO_MSG(zwave_radio_tx_beam(radio_c, i % ZWAVE_RADIO_MAX_CHANNELS, &beam,
-						       FRAGMENT_MIN_MS) == 0);
+		err = zwave_radio_tx_beam(radio_c, i % ZWAVE_RADIO_MAX_CHANNELS, &beam,
+					  FRAGMENT_MIN_MS);
+		TEST_ASSERT(err == 0, "zwave_radio_tx_beam failed (err %d)", err);
 		k_sleep(sys_timepoint_timeout(next));
 	}
 
@@ -877,25 +978,32 @@ static void test_fl_beam_ch3(void)
 	use_ch3(ZWAVE_RADIO_REGION_JP);
 	b_sleeps();
 	TEST_ASSERT(!b_answers(), "B is awake");
-	TEST_ASSERT_NO_MSG(c_fragments(NODE_NONE, HOME_ID_HASH) == 0);
+	TEST_ASSERT(c_fragments(NODE_NONE, HOME_ID_HASH) == 0,
+		    "c_fragments(NODE_NONE, HOME_ID_HASH) is not 0");
 	TEST_ASSERT(!b_answers(), "woken by another node's beam");
-	TEST_ASSERT_NO_MSG(c_fragments(NODE_B, HOME_ID_HASH ^ 1) == 0);
+	TEST_ASSERT(c_fragments(NODE_B, HOME_ID_HASH ^ 1) == 0,
+		    "c_fragments(NODE_B, HOME_ID_HASH ^ 1) is not 0");
 	TEST_ASSERT(!b_answers(), "woken by another domain's beam");
 
-	TEST_ASSERT_NO_MSG(c_fragments(NODE_B, HOME_ID_HASH) == 1);
-	TEST_ASSERT_NO_MSG(c_log[0].f.beam_info == BEAM_INFO_FRAGMENTED);
-	TEST_ASSERT_NO_MSG(b_answers());
+	TEST_ASSERT(c_fragments(NODE_B, HOME_ID_HASH) == 1,
+		    "c_fragments(NODE_B, HOME_ID_HASH) is not 1");
+	TEST_ASSERT(c_log[0].f.beam_info == BEAM_INFO_FRAGMENTED,
+		    "c_log[0].f.beam_info is %lld, not BEAM_INFO_FRAGMENTED",
+		    (long long)(c_log[0].f.beam_info));
+	TEST_ASSERT(b_answers(), "b_answers() is false");
 
 	ARRAY_FOR_EACH(no_hash, i) {
 		k_msleep(FL_AWAKE_MS + SLACK_MS);
 		TEST_ASSERT(!b_answers(), "B did not go back to sleep");
-		TEST_ASSERT_NO_MSG(c_fragments(NODE_B, no_hash[i]) == 1);
-		TEST_ASSERT_NO_MSG(b_answers());
+		TEST_ASSERT(c_fragments(NODE_B, no_hash[i]) == 1,
+			    "c_fragments(NODE_B, no_hash[i]) is not 1");
+		TEST_ASSERT(b_answers(), "b_answers() is false");
 	}
 
 	k_msleep(FL_AWAKE_MS + SLACK_MS);
-	TEST_ASSERT_NO_MSG(c_fragments(ZWAVE_NODE_ID_BROADCAST, HOME_ID_HASH) == 0);
-	TEST_ASSERT_NO_MSG(b_answers());
+	TEST_ASSERT(c_fragments(ZWAVE_NODE_ID_BROADCAST, HOME_ID_HASH) == 0,
+		    "c_fragments(ZWAVE_NODE_ID_BROADCAST, HOME_ID_HASH) is not 0");
+	TEST_ASSERT(b_answers(), "b_answers() is false");
 
 	after();
 	ZWAVE_TEST_PASS_AND_EXIT("fl_beam_ch3");
@@ -916,16 +1024,22 @@ static void test_beam_ch3(void)
 		b_sleeps_for(intervals[i]);
 		c_log_len = 0;
 		start = k_uptime_get();
-		TEST_ASSERT_NO_MSG(send_a((struct zwave_mac_tx){.dst = NODE_B,
-								.ack_req = true,
-								.wake_up_ms = intervals[i]}) == 0);
+		TEST_ASSERT(send_a((struct zwave_mac_tx){.dst = NODE_B,
+							 .ack_req = true,
+							 .wake_up_ms = intervals[i]}) == 0,
+			    "send_a(...) is not 0");
 		TEST_ASSERT(k_uptime_get() - start < FRAGMENTED_WAKE_MS, "took %lld ms",
 			    k_uptime_get() - start);
 		TEST_ASSERT(c_log_len == 3, "ACK, data and ACK, got %zu frames", c_log_len);
-		TEST_ASSERT_NO_MSG(c_log[0].f.src == NODE_B);
-		TEST_ASSERT_NO_MSG(c_log[0].f.header_type == ZWAVE_MAC_HDR_ACK);
-		TEST_ASSERT_NO_MSG(c_log[1].f.src == NODE_A);
-		TEST_ASSERT_NO_MSG(c_log[2].f.src == NODE_B);
+		TEST_ASSERT(c_log[0].f.src == NODE_B, "c_log[0].f.src is %lld, not NODE_B",
+			    (long long)(c_log[0].f.src));
+		TEST_ASSERT(c_log[0].f.header_type == ZWAVE_MAC_HDR_ACK,
+			    "c_log[0].f.header_type is %lld, not ZWAVE_MAC_HDR_ACK",
+			    (long long)(c_log[0].f.header_type));
+		TEST_ASSERT(c_log[1].f.src == NODE_A, "c_log[1].f.src is %lld, not NODE_A",
+			    (long long)(c_log[1].f.src));
+		TEST_ASSERT(c_log[2].f.src == NODE_B, "c_log[2].f.src is %lld, not NODE_B",
+			    (long long)(c_log[2].f.src));
 	}
 
 	after();
@@ -960,6 +1074,7 @@ static K_WORK_DEFINE(beam_none_work, beam_none_fn);
 /** 5011 3.50: length, spacing and channels of the fragments of a beam nobody answers. */
 static void test_beam_ch3_timing(void)
 {
+	int err;
 	TEST_START("beam_ch3_timing");
 	before();
 
@@ -968,7 +1083,8 @@ static void test_beam_ch3_timing(void)
 	struct k_work_sync sync;
 
 	use_ch3(ZWAVE_RADIO_REGION_JP);
-	TEST_ASSERT_NO_MSG(zwave_radio_stop(radio_c) == 0);
+	err = zwave_radio_stop(radio_c);
+	TEST_ASSERT(err == 0, "zwave_radio_stop failed (err %d)", err);
 	/* On all channels, then on one: a beam that did not change channels would be whole. */
 	ARRAY_FOR_EACH_PTR(frees, free) {
 		int64_t first = 0;
@@ -984,7 +1100,9 @@ static void test_beam_ch3_timing(void)
 			int64_t now = k_uptime_get();
 
 			if (heard && !on) {
-				TEST_ASSERT_NO_MSG(beam.home_id_hash == HOME_ID_HASH);
+				TEST_ASSERT(beam.home_id_hash == HOME_ID_HASH,
+					    "beam.home_id_hash is %lld, not HOME_ID_HASH",
+					    (long long)(beam.home_id_hash));
 				first = n++ == 0 ? now : first;
 				last = now;
 			} else if (!heard && on) {
@@ -996,24 +1114,28 @@ static void test_beam_ch3_timing(void)
 
 		TEST_PRINT("free %x: %u fragments, %lld ms on air, %lld ms apart", *free, n,
 			   on_air / n, (last - first) / (n - 1));
-		TEST_ASSERT_NO_MSG(
-			IN_RANGE(on_air / n, FRAGMENT_MIN_MS - CHECK_MS, FRAGMENT_MAX_MS));
+		TEST_ASSERT(IN_RANGE(on_air / n, FRAGMENT_MIN_MS - CHECK_MS, FRAGMENT_MAX_MS),
+			    "on_air / n is out of range");
 		if (*free == BIT_MASK(ZWAVE_RADIO_MAX_CHANNELS)) {
-			TEST_ASSERT_NO_MSG(n == FRAGMENTS);
-			TEST_ASSERT_NO_MSG(
-				IN_RANGE((last - first) / (n - 1), PERIOD_MIN_MS, PERIOD_MAX_MS));
+			TEST_ASSERT(n == FRAGMENTS, "n is %lld, not FRAGMENTS", (long long)(n));
+			TEST_ASSERT(
+				IN_RANGE((last - first) / (n - 1), PERIOD_MIN_MS, PERIOD_MAX_MS),
+				"(last - first) / (n - 1) is out of range");
 			/* Only the frame, sent at the first channel. */
-			TEST_ASSERT_NO_MSG(beam_none_ret == 0);
+			TEST_ASSERT(beam_none_ret == 0, "beam_none_ret is %lld, not 0",
+				    (long long)(beam_none_ret));
 		} else {
-			TEST_ASSERT_NO_MSG(IN_RANGE(n, FRAGMENTS / ZWAVE_RADIO_MAX_CHANNELS,
-						    FRAGMENTS / ZWAVE_RADIO_MAX_CHANNELS + 1));
+			TEST_ASSERT(IN_RANGE(n, FRAGMENTS / ZWAVE_RADIO_MAX_CHANNELS,
+					     FRAGMENTS / ZWAVE_RADIO_MAX_CHANNELS + 1),
+				    "n is out of range");
 		}
 	}
 
 	free_channels = 0;
 	k_work_submit(&beam_none_work);
 	k_work_flush(&beam_none_work, &sync);
-	TEST_ASSERT_NO_MSG(beam_none_ret == -EBUSY);
+	TEST_ASSERT(beam_none_ret == -EBUSY, "beam_none_ret is %lld, not -EBUSY",
+		    (long long)(beam_none_ret));
 
 	after();
 	ZWAVE_TEST_PASS_AND_EXIT("beam_ch3_timing");
@@ -1027,13 +1149,14 @@ static int64_t noise_end;
 /** Keep the R1/R2 channel busy from C, with a beam no node listens to. */
 static void noise_fn(struct k_work *work)
 {
+	int err;
 	ARG_UNUSED(work);
 
-	TEST_ASSERT_NO_MSG(
-		zwave_radio_tx_beam(radio_c, 0,
-				    &(struct zwave_radio_beam){.node_id = NODE_NONE,
-							       .home_id_hash = NO_HOME_ID_HASH},
-				    noise_ms) == 0);
+	err = zwave_radio_tx_beam(
+		radio_c, 0,
+		&(struct zwave_radio_beam){.node_id = NODE_NONE, .home_id_hash = NO_HOME_ID_HASH},
+		noise_ms);
+	TEST_ASSERT(err == 0, "zwave_radio_tx_beam failed (err %d)", err);
 	noise_end = k_uptime_get();
 }
 
@@ -1078,8 +1201,9 @@ static void test_cca_busy(void)
 	};
 	int64_t end;
 
-	TEST_ASSERT_NO_MSG(send_a_in_noise(NOISE_MS, &tx, &end) == 0);
-	TEST_ASSERT_NO_MSG(b_rx_len == 1);
+	TEST_ASSERT(send_a_in_noise(NOISE_MS, &tx, &end) == 0,
+		    "send_a_in_noise(NOISE_MS, &tx, &end) is not 0");
+	TEST_ASSERT(b_rx_len == 1, "b_rx_len is %lld, not 1", (long long)(b_rx_len));
 	TEST_ASSERT(end >= noise_end, "sent %lld ms before the end", noise_end - end);
 	TEST_ASSERT(end <= noise_end + MAX_RETRANSMIT_DELAY_MS + FRAME_MS + SLACK_MS,
 		    "sent %lld ms after the end", end - noise_end);
@@ -1107,12 +1231,13 @@ static void test_cca_no_cca(void)
 		int64_t start = k_uptime_get() + NOISE_LEAD_MS;
 		int64_t end;
 
-		TEST_ASSERT_NO_MSG(send_a_in_noise(NOISE_LONG_MS, &tx, &end) == -EBUSY);
+		TEST_ASSERT(send_a_in_noise(NOISE_LONG_MS, &tx, &end) == -EBUSY,
+			    "send_a_in_noise(NOISE_LONG_MS, &tx, &end) is not -EBUSY");
 		TEST_ASSERT(end - start >= CCA_RETRY_DURATION_MS, "%lld ms", end - start);
 		TEST_ASSERT(end - start <=
 				    CCA_RETRY_DURATION_MS + MAX_RETRANSMIT_DELAY_MS + SLACK_MS,
 			    "%lld ms", end - start);
-		TEST_ASSERT_NO_MSG(b_rx_len == 0);
+		TEST_ASSERT(b_rx_len == 0, "b_rx_len is %lld, not 0", (long long)(b_rx_len));
 		tx.wake_up_ms = ZWAVE_MAC_FL_1000MS;
 	}
 
@@ -1123,6 +1248,7 @@ static void test_cca_no_cca(void)
 /** G.9959 7.1.2.5.4: a signal below the CCA threshold does not hold a frame back. */
 static void test_cca_threshold(void)
 {
+	int err;
 	TEST_START("cca_threshold");
 	before();
 
@@ -1135,10 +1261,12 @@ static void test_cca_threshold(void)
 	int64_t end;
 	int ret;
 
-	TEST_ASSERT_NO_MSG(zwave_radio_set_tx_power(radio_c, NOISE_WEAK_DBM) == 0);
+	err = zwave_radio_set_tx_power(radio_c, NOISE_WEAK_DBM);
+	TEST_ASSERT(err == 0, "zwave_radio_set_tx_power failed (err %d)", err);
 	ret = send_a_in_noise(NOISE_MS, &tx, &end);
-	TEST_ASSERT_NO_MSG(zwave_radio_set_tx_power(radio_c, 0) == 0);
-	TEST_ASSERT_NO_MSG(ret == 0);
+	err = zwave_radio_set_tx_power(radio_c, 0);
+	TEST_ASSERT(err == 0, "zwave_radio_set_tx_power failed (err %d)", err);
+	TEST_ASSERT(ret == 0, "ret is %lld, not 0", (long long)(ret));
 	TEST_ASSERT(end < noise_end - NOISE_MS / 2, "waited for a weak signal");
 
 	after();
@@ -1159,7 +1287,8 @@ static void test_cca_other_channel(void)
 	};
 	int64_t end;
 
-	TEST_ASSERT_NO_MSG(send_a_in_noise(NOISE_MS, &tx, &end) == 0);
+	TEST_ASSERT(send_a_in_noise(NOISE_MS, &tx, &end) == 0,
+		    "send_a_in_noise(NOISE_MS, &tx, &end) is not 0");
 	TEST_ASSERT(end < noise_end - NOISE_MS / 2, "waited for the other channel");
 
 	after();

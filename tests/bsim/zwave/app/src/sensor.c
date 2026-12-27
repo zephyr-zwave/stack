@@ -35,12 +35,15 @@ static bool asleep(void)
 /** Start the node as if S2 bootstrapping had granted S2 Authenticated, asleep. */
 static void grant(void)
 {
+	int err;
 	struct zwave_s2_stored *s = zwave_s2_stored();
 
 	s->granted = BIT(AUTH - 1);
 	memcpy(s->keys[AUTH - 1], net_key, S2_KEY_LEN);
-	TEST_ASSERT_NO_MSG(s2_network_key_expand(net_key, &cs.keys[AUTH]) == 0);
-	TEST_ASSERT_NO_MSG(zwave_app_start(HOME_ID, DUT) == 0);
+	err = s2_network_key_expand(net_key, &cs.keys[AUTH]);
+	TEST_ASSERT(err == 0, "s2_network_key_expand failed (err %d)", err);
+	err = zwave_app_start(HOME_ID, DUT);
+	TEST_ASSERT(err == 0, "zwave_app_start failed (err %d)", err);
 }
 
 /** Wake the node by hand, and take its Wake Up Notification. */
@@ -95,7 +98,7 @@ static void test_nif(void)
 	TEST_ASSERT(l != NULL, "no Node Information Frame");
 	TEST_ASSERT((l->data[2] & 0x80) == 0, "listening: %02x", l->data[2]);
 	TEST_ASSERT((l->data[3] & 0x60) == 0, "frequently listening: %02x", l->data[3]);
-	TEST_ASSERT_NO_MSG(l->data[5] == 0x07);
+	TEST_ASSERT(l->data[5] == 0x07, "l->data[5] is %lld, not 0x07", (long long)(l->data[5]));
 
 	harness_stop();
 	ZWAVE_TEST_PASS_AND_EXIT("nif");
@@ -177,6 +180,7 @@ static void test_interval(void)
 /** The interval and destination survive a restart. */
 static void test_stored(void)
 {
+	int err;
 	TEST_START("stored");
 	before();
 
@@ -184,10 +188,14 @@ static void test_stored(void)
 	/* The key, which a bootstrapping would have stored. */
 	zwave_store_s2();
 
-	TEST_ASSERT_NO_MSG(zwave_mac_stop(&zwave_app_nwk()->mac) == 0);
-	TEST_ASSERT_NO_MSG(zwave_app_init(radio_b, &info, &cb) == 0);
-	TEST_ASSERT_NO_MSG(settings_load() == 0);
-	TEST_ASSERT_NO_MSG(zwave_app_start(HOME_ID, DUT) == 0);
+	err = zwave_mac_stop(&zwave_app_nwk()->mac);
+	TEST_ASSERT(err == 0, "zwave_mac_stop failed (err %d)", err);
+	err = zwave_app_init(radio_b, &info, &cb);
+	TEST_ASSERT(err == 0, "zwave_app_init failed (err %d)", err);
+	err = settings_load();
+	TEST_ASSERT(err == 0, "settings_load failed (err %d)", err);
+	err = zwave_app_start(HOME_ID, DUT);
+	TEST_ASSERT(err == 0, "zwave_app_start failed (err %d)", err);
 	ctl.log_len = 0;
 	k_sleep(K_SECONDS(61));
 	TEST_ASSERT(find(&ctl, (const uint8_t[]){0x9F}, 1) != NULL, "no Wake Up after a restart");
@@ -264,14 +272,17 @@ static void test_notification(void)
 /** Out of a network it sleeps, also between SmartStart requests. */
 static void test_smart_start_sleeps(void)
 {
+	int err;
 	TEST_START("smart_start_sleeps");
 	before();
 
-	TEST_ASSERT_NO_MSG(zwave_app_start(0, 0) == 0);
+	err = zwave_app_start(0, 0);
+	TEST_ASSERT(err == 0, "zwave_app_start failed (err %d)", err);
 	k_sleep(ASLEEP);
 	TEST_ASSERT(asleep(), "awake in no network");
 
-	TEST_ASSERT_NO_MSG(zwave_app_smart_start() == 0);
+	err = zwave_app_smart_start();
+	TEST_ASSERT(err == 0, "zwave_app_smart_start failed (err %d)", err);
 	/* A Prime, and 4 s later an Inclusion Request, each with time to answer. */
 	k_sleep(K_SECONDS(8));
 	k_sleep(ASLEEP);

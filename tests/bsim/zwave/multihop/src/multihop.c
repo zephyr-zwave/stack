@@ -159,12 +159,14 @@ static void check_route(const uint8_t *repeaters, uint8_t hops)
 
 	TEST_ASSERT(r != NULL, "no route");
 	TEST_ASSERT(r->hops == hops, "%u repeaters", r->hops);
-	TEST_ASSERT_NO_MSG(memcmp(r->repeaters, repeaters, hops) == 0);
+	TEST_ASSERT(memcmp(r->repeaters, repeaters, hops) == 0,
+		    "r->repeaters differs from repeaters");
 }
 
 /** Routes, Routed Errors and Explore Frames over several hops (5006 clauses 4.2.3, 4.5.1). */
 static void test_four_repeaters(void)
 {
+	int err;
 	TEST_START("source");
 	node_start();
 
@@ -192,7 +194,8 @@ static void test_four_repeaters(void)
 
 	/* The third repeater loses the fourth: its Routed Error comes back over two others. */
 	stage(LINE_CUT_MS);
-	TEST_ASSERT_NO_MSG(zwave_nwk_send(&nwk, DESTINATION, req, sizeof(req)) == -ETIMEDOUT);
+	err = zwave_nwk_send(&nwk, DESTINATION, req, sizeof(req));
+	TEST_ASSERT(err == -ETIMEDOUT, "zwave_nwk_send returned %d, not -ETIMEDOUT", err);
 	TEST_ASSERT(nwk.routed_error, "no Routed Error");
 
 	/* The second one hears the fourth now. */

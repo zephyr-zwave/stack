@@ -154,10 +154,13 @@ static const struct zwave_ctl_cb ctl_cb = {.event = ctl_event, .node_info = ctl_
 /** Start the controller as after a reset, from what is stored. */
 static void restart(void)
 {
+	int err;
 	(void)zwave_radio_stop(radio);
 	k_sleep(SETTLE);
-	TEST_ASSERT_NO_MSG(zwave_ctl_init(&ctl, &nwk, radio, &ctl_info, &nwk_cb, &ctl_cb) == 0);
-	TEST_ASSERT_NO_MSG(zwave_ctl_start(&ctl) == 0);
+	err = zwave_ctl_init(&ctl, &nwk, radio, &ctl_info, &nwk_cb, &ctl_cb);
+	TEST_ASSERT(err == 0, "zwave_ctl_init failed (err %d)", err);
+	err = zwave_ctl_start(&ctl);
+	TEST_ASSERT(err == 0, "zwave_ctl_start failed (err %d)", err);
 }
 
 /** Expect one event before the light's next step, and none after it. */
@@ -174,13 +177,16 @@ static void expect(enum light_step step, enum zwave_ctl_event event, uint8_t nod
 /** Switch the light and read it back. */
 static void check_switch(uint8_t id, uint8_t value)
 {
+	int err;
 	const uint8_t set[] = {CC_SWITCH_BINARY, SWITCH_BINARY_SET, value};
 	const uint8_t get[] = {CC_SWITCH_BINARY, SWITCH_BINARY_GET};
 
 	report = -1;
-	TEST_ASSERT_NO_MSG(zwave_nwk_send(&nwk, id, set, sizeof(set)) == 0);
+	err = zwave_nwk_send(&nwk, id, set, sizeof(set));
+	TEST_ASSERT(err == 0, "zwave_nwk_send failed (err %d)", err);
 	k_sleep(SETTLE);
-	TEST_ASSERT_NO_MSG(zwave_nwk_send(&nwk, id, get, sizeof(get)) == 0);
+	err = zwave_nwk_send(&nwk, id, get, sizeof(get));
+	TEST_ASSERT(err == 0, "zwave_nwk_send failed (err %d)", err);
 	k_sleep(SETTLE);
 	TEST_ASSERT(report == value, "report %d", report);
 }
@@ -188,6 +194,7 @@ static void check_switch(uint8_t id, uint8_t value)
 /** The life of a network with one light in it (5006 clauses 4.5.3 to 4.5.6). */
 static void test_light(void)
 {
+	int err;
 	TEST_START("controller");
 
 	const uint8_t request_nif[] = {0x01, 0x02};
@@ -198,78 +205,110 @@ static void test_light(void)
 	restart();
 	home_id = zwave_nwk_home_id(&nwk);
 	TEST_ASSERT(home_id >= 0xC0000000, "HomeID %08x", home_id);
-	TEST_ASSERT_NO_MSG(zwave_nwk_node_id(&nwk) == ZWAVE_CTL_NODE_ID);
-	TEST_ASSERT_NO_MSG(zwave_ctl_node(&ctl, ZWAVE_CTL_NODE_ID, &node) == 0);
-	TEST_ASSERT_NO_MSG(node.basic == ZWAVE_NWK_BASIC_STATIC_CONTROLLER);
-	TEST_ASSERT_NO_MSG(zwave_ctl_node(&ctl, FIRST_ID, NULL) == -ENOENT);
+	TEST_ASSERT(zwave_nwk_node_id(&nwk) == ZWAVE_CTL_NODE_ID,
+		    "zwave_nwk_node_id(&nwk) is not ZWAVE_CTL_NODE_ID");
+	err = zwave_ctl_node(&ctl, ZWAVE_CTL_NODE_ID, &node);
+	TEST_ASSERT(err == 0, "zwave_ctl_node failed (err %d)", err);
+	TEST_ASSERT(node.basic == ZWAVE_NWK_BASIC_STATIC_CONTROLLER,
+		    "node.basic is %lld, not ZWAVE_NWK_BASIC_STATIC_CONTROLLER",
+		    (long long)(node.basic));
+	err = zwave_ctl_node(&ctl, FIRST_ID, NULL);
+	TEST_ASSERT(err == -ENOENT, "zwave_ctl_node returned %d, not -ENOENT", err);
 
 	/* Neither mode takes a node that does not ask; one can be left and changed. */
-	TEST_ASSERT_NO_MSG(zwave_ctl_remove_node(&ctl, ZWAVE_CTL_DIRECT) == 0);
-	TEST_ASSERT_NO_MSG(zwave_ctl_remove_node(&ctl, ZWAVE_CTL_OFF) == 0);
-	TEST_ASSERT_NO_MSG(zwave_ctl_add_node(&ctl, ZWAVE_CTL_DIRECT) == 0);
+	err = zwave_ctl_remove_node(&ctl, ZWAVE_CTL_DIRECT);
+	TEST_ASSERT(err == 0, "zwave_ctl_remove_node failed (err %d)", err);
+	err = zwave_ctl_remove_node(&ctl, ZWAVE_CTL_OFF);
+	TEST_ASSERT(err == 0, "zwave_ctl_remove_node failed (err %d)", err);
+	err = zwave_ctl_add_node(&ctl, ZWAVE_CTL_DIRECT);
+	TEST_ASSERT(err == 0, "zwave_ctl_add_node failed (err %d)", err);
 	expect(LIGHT_ADDED, ZWAVE_CTL_EVT_NODE_ADDED, FIRST_ID);
-	TEST_ASSERT_NO_MSG(nif_id == FIRST_ID);
+	TEST_ASSERT(nif_id == FIRST_ID, "nif_id is %lld, not FIRST_ID", (long long)(nif_id));
 	TEST_ASSERT(nif_switch, "no Binary Switch in the NIF");
-	TEST_ASSERT_NO_MSG(zwave_ctl_node(&ctl, FIRST_ID, &node) == 0);
-	TEST_ASSERT_NO_MSG(node.basic == ZWAVE_NWK_BASIC_END_NODE);
-	TEST_ASSERT_NO_MSG(node.generic == GENERIC_SWITCH_BINARY);
-	TEST_ASSERT_NO_MSG(zwave_ctl_node_listening(&node));
+	err = zwave_ctl_node(&ctl, FIRST_ID, &node);
+	TEST_ASSERT(err == 0, "zwave_ctl_node failed (err %d)", err);
+	TEST_ASSERT(node.basic == ZWAVE_NWK_BASIC_END_NODE,
+		    "node.basic is %lld, not ZWAVE_NWK_BASIC_END_NODE", (long long)(node.basic));
+	TEST_ASSERT(node.generic == GENERIC_SWITCH_BINARY,
+		    "node.generic is %lld, not GENERIC_SWITCH_BINARY", (long long)(node.generic));
+	TEST_ASSERT(zwave_ctl_node_listening(&node), "zwave_ctl_node_listening(&node) is false");
 	TEST_ASSERT(node.neighbours[0] == BIT(ZWAVE_CTL_NODE_ID - 1), "neighbours %02x",
 		    node.neighbours[0]);
 	check_switch(FIRST_ID, 0xFF);
 
 	/* The network outlives a reset. */
 	restart();
-	TEST_ASSERT_NO_MSG(zwave_nwk_home_id(&nwk) == home_id);
-	TEST_ASSERT_NO_MSG(zwave_ctl_node(&ctl, FIRST_ID, &node) == 0);
-	TEST_ASSERT_NO_MSG(node.generic == GENERIC_SWITCH_BINARY);
-	TEST_ASSERT_NO_MSG(node.neighbours[0] == BIT(ZWAVE_CTL_NODE_ID - 1));
+	TEST_ASSERT(zwave_nwk_home_id(&nwk) == home_id, "zwave_nwk_home_id(&nwk) is not home_id");
+	err = zwave_ctl_node(&ctl, FIRST_ID, &node);
+	TEST_ASSERT(err == 0, "zwave_ctl_node failed (err %d)", err);
+	TEST_ASSERT(node.generic == GENERIC_SWITCH_BINARY,
+		    "node.generic is %lld, not GENERIC_SWITCH_BINARY", (long long)(node.generic));
+	TEST_ASSERT(node.neighbours[0] == BIT(ZWAVE_CTL_NODE_ID - 1),
+		    "node.neighbours[0] is %lld, not BIT(ZWAVE_CTL_NODE_ID - 1)",
+		    (long long)(node.neighbours[0]));
 	check_switch(FIRST_ID, 0x00);
 
 	/* A listed node's NIF goes to the application. */
 	nif_id = 0;
-	TEST_ASSERT_NO_MSG(zwave_nwk_send(&nwk, FIRST_ID, request_nif, sizeof(request_nif)) == 0);
+	err = zwave_nwk_send(&nwk, FIRST_ID, request_nif, sizeof(request_nif));
+	TEST_ASSERT(err == 0, "zwave_nwk_send failed (err %d)", err);
 	k_sleep(SETTLE);
-	TEST_ASSERT_NO_MSG(nif_id == FIRST_ID);
+	TEST_ASSERT(nif_id == FIRST_ID, "nif_id is %lld, not FIRST_ID", (long long)(nif_id));
 
-	TEST_ASSERT_NO_MSG(zwave_ctl_remove_node(&ctl, ZWAVE_CTL_DIRECT) == 0);
+	err = zwave_ctl_remove_node(&ctl, ZWAVE_CTL_DIRECT);
+	TEST_ASSERT(err == 0, "zwave_ctl_remove_node failed (err %d)", err);
 	expect(LIGHT_REMOVED, ZWAVE_CTL_EVT_NODE_REMOVED, FIRST_ID);
-	TEST_ASSERT_NO_MSG(zwave_ctl_node(&ctl, FIRST_ID, NULL) == -ENOENT);
+	err = zwave_ctl_node(&ctl, FIRST_ID, NULL);
+	TEST_ASSERT(err == -ENOENT, "zwave_ctl_node returned %d, not -ENOENT", err);
 	restart();
 	TEST_ASSERT(zwave_ctl_node(&ctl, FIRST_ID, NULL) == -ENOENT, "still stored");
 
 	/* The next one gets another NodeID. */
-	TEST_ASSERT_NO_MSG(zwave_ctl_add_node(&ctl, ZWAVE_CTL_DIRECT) == 0);
+	err = zwave_ctl_add_node(&ctl, ZWAVE_CTL_DIRECT);
+	TEST_ASSERT(err == 0, "zwave_ctl_add_node failed (err %d)", err);
 	expect(LIGHT_ADDED_AGAIN, ZWAVE_CTL_EVT_NODE_ADDED, SECOND_ID);
 	check_switch(SECOND_ID, 0xFF);
 
 	/* A controller reset to defaults forms another network and frees the light of its own. */
-	TEST_ASSERT_NO_MSG(zwave_ctl_reset(&ctl) == 0);
-	TEST_ASSERT_NO_MSG(zwave_nwk_home_id(&nwk) != home_id);
+	err = zwave_ctl_reset(&ctl);
+	TEST_ASSERT(err == 0, "zwave_ctl_reset failed (err %d)", err);
+	TEST_ASSERT(zwave_nwk_home_id(&nwk) != home_id,
+		    "zwave_nwk_home_id(&nwk) is but must differ from home_id");
 	home_id = zwave_nwk_home_id(&nwk);
 	restart();
-	TEST_ASSERT_NO_MSG(zwave_nwk_home_id(&nwk) == home_id);
+	TEST_ASSERT(zwave_nwk_home_id(&nwk) == home_id, "zwave_nwk_home_id(&nwk) is not home_id");
 	TEST_ASSERT(zwave_ctl_node(&ctl, SECOND_ID, NULL) == -ENOENT, "still stored");
-	TEST_ASSERT_NO_MSG(zwave_ctl_remove_node(&ctl, ZWAVE_CTL_DIRECT) == 0);
+	err = zwave_ctl_remove_node(&ctl, ZWAVE_CTL_DIRECT);
+	TEST_ASSERT(err == 0, "zwave_ctl_remove_node failed (err %d)", err);
 	expect(LIGHT_REMOVED_FOREIGN, ZWAVE_CTL_EVT_NODE_REMOVED, 0);
 
-	TEST_ASSERT_NO_MSG(zwave_ctl_add_node(&ctl, ZWAVE_CTL_DIRECT) == 0);
+	err = zwave_ctl_add_node(&ctl, ZWAVE_CTL_DIRECT);
+	TEST_ASSERT(err == 0, "zwave_ctl_add_node failed (err %d)", err);
 	expect(LIGHT_ADDED_FOREIGN, ZWAVE_CTL_EVT_NODE_ADDED, FIRST_ID);
 
 	/* Only a node that does not answer can be dropped. */
-	TEST_ASSERT_NO_MSG(zwave_ctl_remove_failed(&ctl, FIRST_ID) == -EADDRINUSE);
-	TEST_ASSERT_NO_MSG(zwave_ctl_remove_failed(&ctl, SECOND_ID) == -ENOENT);
-	TEST_ASSERT_NO_MSG(zwave_ctl_remove_failed(&ctl, ZWAVE_CTL_NODE_ID) == -ENOENT);
+	err = zwave_ctl_remove_failed(&ctl, FIRST_ID);
+	TEST_ASSERT(err == -EADDRINUSE, "zwave_ctl_remove_failed returned %d, not -EADDRINUSE",
+		    err);
+	err = zwave_ctl_remove_failed(&ctl, SECOND_ID);
+	TEST_ASSERT(err == -ENOENT, "zwave_ctl_remove_failed returned %d, not -ENOENT", err);
+	err = zwave_ctl_remove_failed(&ctl, ZWAVE_CTL_NODE_ID);
+	TEST_ASSERT(err == -ENOENT, "zwave_ctl_remove_failed returned %d, not -ENOENT", err);
 	wait_step(LIGHT_DEAD);
 	k_sleep(SETTLE);
-	TEST_ASSERT_NO_MSG(zwave_ctl_remove_failed(&ctl, FIRST_ID) == 0);
-	TEST_ASSERT_NO_MSG(zwave_ctl_node(&ctl, FIRST_ID, NULL) == -ENOENT);
+	err = zwave_ctl_remove_failed(&ctl, FIRST_ID);
+	TEST_ASSERT(err == 0, "zwave_ctl_remove_failed failed (err %d)", err);
+	err = zwave_ctl_node(&ctl, FIRST_ID, NULL);
+	TEST_ASSERT(err == -ENOENT, "zwave_ctl_node returned %d, not -ENOENT", err);
 
 	/* A stored network that cannot be read is not replaced. */
-	TEST_ASSERT_NO_MSG(settings_save_one("zwave_ctl/n/7", "x", 1) == 0);
+	err = settings_save_one("zwave_ctl/n/7", "x", 1);
+	TEST_ASSERT(err == 0, "settings_save_one failed (err %d)", err);
 	(void)zwave_radio_stop(radio);
-	TEST_ASSERT_NO_MSG(zwave_ctl_init(&ctl, &nwk, radio, &ctl_info, &nwk_cb, &ctl_cb) == 0);
-	TEST_ASSERT_NO_MSG(zwave_ctl_start(&ctl) == -EIO);
+	err = zwave_ctl_init(&ctl, &nwk, radio, &ctl_info, &nwk_cb, &ctl_cb);
+	TEST_ASSERT(err == 0, "zwave_ctl_init failed (err %d)", err);
+	err = zwave_ctl_start(&ctl);
+	TEST_ASSERT(err == -EIO, "zwave_ctl_start returned %d, not -EIO", err);
 
 	ZWAVE_TEST_PASS_AND_EXIT("controller");
 }

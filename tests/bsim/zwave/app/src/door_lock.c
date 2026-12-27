@@ -36,12 +36,15 @@ static const struct zwave_app_cb cb = {.lock_set = on_lock};
 /** Start the node as if S2 bootstrapping had granted one key. */
 static void grant(uint8_t sec)
 {
+	int err;
 	struct zwave_s2_stored *s = zwave_s2_stored();
 
 	s->granted = BIT(sec - 1);
 	memcpy(s->keys[sec - 1], net_key, S2_KEY_LEN);
-	TEST_ASSERT_NO_MSG(s2_network_key_expand(net_key, &cs.keys[sec]) == 0);
-	TEST_ASSERT_NO_MSG(zwave_app_start(HOME_ID, DUT) == 0);
+	err = s2_network_key_expand(net_key, &cs.keys[sec]);
+	TEST_ASSERT(err == 0, "s2_network_key_expand failed (err %d)", err);
+	err = zwave_app_start(HOME_ID, DUT);
+	TEST_ASSERT(err == 0, "zwave_app_start failed (err %d)", err);
 }
 
 static void before(void)
@@ -65,8 +68,8 @@ static void test_operation(void)
 	CS_EXPECT(ACCESS, 0x62, 0x03, 0xFF, 0x00, 0x00, 0xFE, 0xFE, 0xFF, 0x00);
 
 	CS_SEND(ACCESS, 0x62, 0x01, 0x00);
-	TEST_ASSERT_NO_MSG(lock_cb_state == 0);
-	TEST_ASSERT_NO_MSG(!zwave_app_lock_get());
+	TEST_ASSERT(lock_cb_state == 0, "lock_cb_state is %lld, not 0", (long long)(lock_cb_state));
+	TEST_ASSERT(!zwave_app_lock_get(), "zwave_app_lock_get is true");
 	CS_SEND(ACCESS, 0x62, 0x02);
 	CS_EXPECT(ACCESS, 0x62, 0x03, 0x00, 0x00, 0x02, 0xFE, 0xFE, 0x00, 0x00);
 
@@ -74,10 +77,11 @@ static void test_operation(void)
 	lock_cb_state = -1;
 	CS_SEND(ACCESS, 0x6C, 0x01, 0x05, 0x03, 0x62, 0x01, 0x01);
 	CS_EXPECT(ACCESS, 0x6C, 0x02, 0x05, 0x02, 0x00);
-	TEST_ASSERT_NO_MSG(lock_cb_state == -1);
+	TEST_ASSERT(lock_cb_state == -1, "lock_cb_state is %lld, not -1",
+		    (long long)(lock_cb_state));
 
 	CS_SEND(ACCESS, 0x62, 0x01, 0xFF);
-	TEST_ASSERT_NO_MSG(lock_cb_state == 1);
+	TEST_ASSERT(lock_cb_state == 1, "lock_cb_state is %lld, not 1", (long long)(lock_cb_state));
 
 	harness_stop();
 	ZWAVE_TEST_PASS_AND_EXIT("operation");
@@ -111,11 +115,11 @@ static void test_basic(void)
 	grant(ACCESS);
 
 	CS_SEND(ACCESS, 0x20, 0x01, 0x00);
-	TEST_ASSERT_NO_MSG(lock_cb_state == 0);
+	TEST_ASSERT(lock_cb_state == 0, "lock_cb_state is %lld, not 0", (long long)(lock_cb_state));
 	CS_SEND(ACCESS, 0x20, 0x02);
 	CS_EXPECT(ACCESS, 0x20, 0x03, 0x00, 0x00, 0x00);
 	CS_SEND(ACCESS, 0x20, 0x01, 0xFF);
-	TEST_ASSERT_NO_MSG(lock_cb_state == 1);
+	TEST_ASSERT(lock_cb_state == 1, "lock_cb_state is %lld, not 1", (long long)(lock_cb_state));
 	CS_SEND(ACCESS, 0x20, 0x02);
 	CS_EXPECT(ACCESS, 0x20, 0x03, 0xFF, 0xFF, 0x00);
 
@@ -139,7 +143,7 @@ static void test_lifeline(void)
 	for (size_t i = 4; i + 1 < len; i += 2) {
 		found += list[i] == 0x62 && (list[i + 1] == 0x03 || list[i + 1] == 0x06);
 	}
-	TEST_ASSERT_NO_MSG(found == 2);
+	TEST_ASSERT(found == 2, "found is %lld, not 2", (long long)(found));
 
 	CS_SEND(ACCESS, 0x85, 0x01, 0x01, CTL);
 	ctl.log_len = 0;
@@ -175,17 +179,21 @@ static void test_other_keys_refused(void)
 	/* No key. */
 	CTL_SEND(0x62, 0x01, 0x00);
 	CTL_SEND(0x20, 0x01, 0x00);
-	TEST_ASSERT_NO_MSG(lock_cb_state == -1);
+	TEST_ASSERT(lock_cb_state == -1, "lock_cb_state is %lld, not -1",
+		    (long long)(lock_cb_state));
 	CTL_SEND(0x62, 0x02);
 	EXPECT_NONE(&ctl, 0x62);
 
 	/* Only S2 Authenticated: neither with it nor without encryption. */
 	grant(ZWAVE_SEC_S2_AUTH);
-	TEST_ASSERT_NO_MSG(zwave_s2_stored()->granted == KEY_AUTH);
-	TEST_ASSERT_NO_MSG(zwave_s2_highest() == ZWAVE_SEC_S2_AUTH);
+	TEST_ASSERT(zwave_s2_stored()->granted == KEY_AUTH,
+		    "zwave_s2_stored()->granted is not KEY_AUTH");
+	TEST_ASSERT(zwave_s2_highest() == ZWAVE_SEC_S2_AUTH,
+		    "zwave_s2_highest() is not ZWAVE_SEC_S2_AUTH");
 	CS_SEND(ZWAVE_SEC_S2_AUTH, 0x62, 0x01, 0x00);
 	CTL_SEND(0x62, 0x01, 0x00);
-	TEST_ASSERT_NO_MSG(lock_cb_state == -1);
+	TEST_ASSERT(lock_cb_state == -1, "lock_cb_state is %lld, not -1",
+		    (long long)(lock_cb_state));
 	/* S2 Commands Supported Get: an empty list. */
 	CS_SEND(ZWAVE_SEC_S2_AUTH, 0x9F, 0x0D);
 	CS_EXPECT(ZWAVE_SEC_S2_AUTH, 0x9F, 0x0E);
@@ -193,8 +201,9 @@ static void test_other_keys_refused(void)
 	/* S2 Access Control, but the command comes without encryption. */
 	grant(ACCESS);
 	CTL_SEND(0x62, 0x01, 0x00);
-	TEST_ASSERT_NO_MSG(lock_cb_state == -1);
-	TEST_ASSERT_NO_MSG(zwave_app_lock_get());
+	TEST_ASSERT(lock_cb_state == -1, "lock_cb_state is %lld, not -1",
+		    (long long)(lock_cb_state));
+	TEST_ASSERT(zwave_app_lock_get(), "zwave_app_lock_get() is false");
 
 	harness_stop();
 	ZWAVE_TEST_PASS_AND_EXIT("other_keys_refused");
@@ -210,9 +219,11 @@ static void test_nif(void)
 
 	CTL_SEND(0x01, 0x02); /* Request Node Information */
 	l = find(&ctl, (const uint8_t[]){0x01, 0x01}, 2);
-	TEST_ASSERT_NO_MSG(l != NULL);
-	TEST_ASSERT_NO_MSG(memchr(&l->data[8], ZWAVE_CC_DOOR_LOCK, l->len - 8) == NULL);
-	TEST_ASSERT_NO_MSG(memchr(&l->data[8], ZWAVE_CC_SECURITY_2, l->len - 8) != NULL);
+	TEST_ASSERT(l != NULL, "l is NULL");
+	TEST_ASSERT(memchr(&l->data[8], ZWAVE_CC_DOOR_LOCK, l->len - 8) == NULL,
+		    "memchr(&l->data[8], ZWAVE_CC_DOOR_LOCK, l->len - 8) is not NULL");
+	TEST_ASSERT(memchr(&l->data[8], ZWAVE_CC_SECURITY_2, l->len - 8) != NULL,
+		    "memchr(&l->data[8], ZWAVE_CC_SECURITY_2, l->len - 8) is NULL");
 
 	harness_stop();
 	ZWAVE_TEST_PASS_AND_EXIT("nif");

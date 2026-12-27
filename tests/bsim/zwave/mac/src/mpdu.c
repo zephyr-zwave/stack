@@ -47,14 +47,21 @@ static void test_mpdu_encode_singlecast(void)
 	};
 	uint8_t buf[ZWAVE_RADIO_MAX_FRAME_SIZE];
 
-	TEST_ASSERT_NO_MSG(zwave_mac_encode(&f, ZWAVE_RADIO_RATE_R2, buf, sizeof(buf)) ==
-			   sizeof(basic_set_r2));
-	TEST_ASSERT_NO_MSG(memcmp(buf, basic_set_r2, sizeof(basic_set_r2)) == 0);
+	TEST_ASSERT(zwave_mac_encode(&f, ZWAVE_RADIO_RATE_R2, buf, sizeof(buf)) ==
+			    sizeof(basic_set_r2),
+		    "zwave_mac_encode(&f, ZWAVE_RADIO_RATE_R2, buf, sizeof(buf)) is not "
+		    "sizeof(basic_set_r2)");
+	TEST_ASSERT(memcmp(buf, basic_set_r2, sizeof(basic_set_r2)) == 0,
+		    "buf differs from basic_set_r2");
 
 	/* At R3 the FCS is a 2-byte CRC, so Length is one more. */
-	TEST_ASSERT_NO_MSG(zwave_mac_encode(&f, ZWAVE_RADIO_RATE_R3, buf, sizeof(buf)) ==
-			   sizeof(basic_set_r2));
-	TEST_ASSERT_NO_MSG(buf[7] == sizeof(basic_set_r2) + ZWAVE_RADIO_FCS_SIZE_R3);
+	TEST_ASSERT(zwave_mac_encode(&f, ZWAVE_RADIO_RATE_R3, buf, sizeof(buf)) ==
+			    sizeof(basic_set_r2),
+		    "zwave_mac_encode(&f, ZWAVE_RADIO_RATE_R3, buf, sizeof(buf)) is not "
+		    "sizeof(basic_set_r2)");
+	TEST_ASSERT(buf[7] == sizeof(basic_set_r2) + ZWAVE_RADIO_FCS_SIZE_R3,
+		    "buf[7] is %lld, not sizeof(basic_set_r2) + ZWAVE_RADIO_FCS_SIZE_R3",
+		    (long long)(buf[7]));
 
 	/* Every frame control flag, beam information and sequence number. */
 	f.routed = true;
@@ -73,22 +80,28 @@ static void test_mpdu_encode_singlecast(void)
 /** Decoding reverses encoding. */
 static void test_mpdu_decode_singlecast(void)
 {
+	int err;
 	TEST_START("mpdu_decode_singlecast");
 
 	struct zwave_mac_frame f;
 
-	TEST_ASSERT_NO_MSG(zwave_mac_decode(basic_set_r2, sizeof(basic_set_r2), ZWAVE_RADIO_RATE_R2,
-					    false, &f) == 0);
-	TEST_ASSERT_NO_MSG(f.home_id == HOME_ID);
-	TEST_ASSERT_NO_MSG(f.src == 1);
-	TEST_ASSERT_NO_MSG(f.dst == 2);
-	TEST_ASSERT_NO_MSG(f.header_type == ZWAVE_MAC_HDR_SINGLECAST);
-	TEST_ASSERT_NO_MSG(f.ack_req);
-	TEST_ASSERT_NO_MSG(!(f.routed || f.low_power || f.speed_modified));
-	TEST_ASSERT_NO_MSG(f.seq == 1);
-	TEST_ASSERT_NO_MSG(f.payload_len == sizeof(basic_set));
-	TEST_ASSERT_NO_MSG(memcmp(f.payload, basic_set, sizeof(basic_set)) == 0);
-	TEST_ASSERT_NO_MSG(f.mcast_mask == NULL);
+	err = zwave_mac_decode(basic_set_r2, sizeof(basic_set_r2), ZWAVE_RADIO_RATE_R2, false, &f);
+	TEST_ASSERT(err == 0, "zwave_mac_decode failed (err %d)", err);
+	TEST_ASSERT(f.home_id == HOME_ID, "f.home_id is %lld, not HOME_ID", (long long)(f.home_id));
+	TEST_ASSERT(f.src == 1, "f.src is %lld, not 1", (long long)(f.src));
+	TEST_ASSERT(f.dst == 2, "f.dst is %lld, not 2", (long long)(f.dst));
+	TEST_ASSERT(f.header_type == ZWAVE_MAC_HDR_SINGLECAST,
+		    "f.header_type is %lld, not ZWAVE_MAC_HDR_SINGLECAST",
+		    (long long)(f.header_type));
+	TEST_ASSERT(f.ack_req, "f.ack_req is false");
+	TEST_ASSERT(!(f.routed || f.low_power || f.speed_modified),
+		    "f.routed || f.low_power || f.speed_modified is true");
+	TEST_ASSERT(f.seq == 1, "f.seq is %lld, not 1", (long long)(f.seq));
+	TEST_ASSERT(f.payload_len == sizeof(basic_set),
+		    "f.payload_len is %lld, not sizeof(basic_set)", (long long)(f.payload_len));
+	TEST_ASSERT(memcmp(f.payload, basic_set, sizeof(basic_set)) == 0,
+		    "f.payload differs from basic_set");
+	TEST_ASSERT(f.mcast_mask == NULL, "f.mcast_mask is not NULL");
 
 	ZWAVE_TEST_PASS_AND_EXIT("mpdu_decode_singlecast");
 }
@@ -96,6 +109,7 @@ static void test_mpdu_decode_singlecast(void)
 /** Length checks of clause 8.1.5.1.3.1, and a Length field that disagrees with the frame. */
 static void test_mpdu_decode_length(void)
 {
+	int err;
 	TEST_START("mpdu_decode_length");
 
 	uint8_t buf[sizeof(basic_set_r2)];
@@ -105,8 +119,8 @@ static void test_mpdu_decode_length(void)
 	TEST_ASSERT(zwave_mac_decode(buf, sizeof(buf), ZWAVE_RADIO_RATE_R3, false, &f) == -EBADMSG,
 		    "R2 Length accepted at R3");
 	buf[7]++;
-	TEST_ASSERT_NO_MSG(zwave_mac_decode(buf, sizeof(buf), ZWAVE_RADIO_RATE_R2, false, &f) ==
-			   -EBADMSG);
+	err = zwave_mac_decode(buf, sizeof(buf), ZWAVE_RADIO_RATE_R2, false, &f);
+	TEST_ASSERT(err == -EBADMSG, "zwave_mac_decode returned %d, not -EBADMSG", err);
 	TEST_ASSERT(zwave_mac_decode(buf, 8, ZWAVE_RADIO_RATE_R2, false, &f) == -EBADMSG,
 		    "short MHR");
 
@@ -164,6 +178,7 @@ static void test_mpdu_max_msdu(void)
 /** A multicast MPDU carries offset 0 and 29 mask bytes (Figure 8-14). */
 static void test_mpdu_multicast_encode(void)
 {
+	int err;
 	TEST_START("mpdu_multicast_encode");
 
 	uint8_t mask[ZWAVE_MAC_MCAST_MASK_SIZE] = {0x02};
@@ -180,12 +195,18 @@ static void test_mpdu_multicast_encode(void)
 	int len = zwave_mac_encode(&f, ZWAVE_RADIO_RATE_R2, buf, sizeof(buf));
 
 	TEST_ASSERT(buf[8] == ZWAVE_MAC_MCAST_MASK_SIZE, "multicast control %02x", buf[8]);
-	TEST_ASSERT_NO_MSG(zwave_mac_decode(buf, len, ZWAVE_RADIO_RATE_R2, false, &d) == 0);
-	TEST_ASSERT_NO_MSG(d.header_type == ZWAVE_MAC_HDR_MULTICAST);
-	TEST_ASSERT_NO_MSG(d.mcast_mask_len == ZWAVE_MAC_MCAST_MASK_SIZE);
-	TEST_ASSERT_NO_MSG(zwave_mac_mcast_has(&d, 2));
-	TEST_ASSERT_NO_MSG(!zwave_mac_mcast_has(&d, 1));
-	TEST_ASSERT_NO_MSG(d.payload_len == sizeof(basic_set));
+	err = zwave_mac_decode(buf, len, ZWAVE_RADIO_RATE_R2, false, &d);
+	TEST_ASSERT(err == 0, "zwave_mac_decode failed (err %d)", err);
+	TEST_ASSERT(d.header_type == ZWAVE_MAC_HDR_MULTICAST,
+		    "d.header_type is %lld, not ZWAVE_MAC_HDR_MULTICAST",
+		    (long long)(d.header_type));
+	TEST_ASSERT(d.mcast_mask_len == ZWAVE_MAC_MCAST_MASK_SIZE,
+		    "d.mcast_mask_len is %lld, not ZWAVE_MAC_MCAST_MASK_SIZE",
+		    (long long)(d.mcast_mask_len));
+	TEST_ASSERT(zwave_mac_mcast_has(&d, 2), "zwave_mac_mcast_has(&d, 2) is false");
+	TEST_ASSERT(!zwave_mac_mcast_has(&d, 1), "zwave_mac_mcast_has(&d, 1 is true");
+	TEST_ASSERT(d.payload_len == sizeof(basic_set),
+		    "d.payload_len is %lld, not sizeof(basic_set)", (long long)(d.payload_len));
 
 	ZWAVE_TEST_PASS_AND_EXIT("mpdu_multicast_encode");
 }
@@ -193,6 +214,7 @@ static void test_mpdu_multicast_encode(void)
 /** The clause 8.1.3.6.1 example, and the Address offset field of Table 8-16. */
 static void test_mpdu_multicast_mask(void)
 {
+	int err;
 	TEST_START("mpdu_multicast_mask");
 
 	/* Address offset 1 (32), 2 mask bytes, both 0xC5. */
@@ -202,9 +224,12 @@ static void test_mpdu_multicast_mask(void)
 	struct zwave_mac_frame f;
 	int n = 0;
 
-	TEST_ASSERT_NO_MSG(zwave_mac_decode(hdr, sizeof(hdr), ZWAVE_RADIO_RATE_R2, false, &f) == 0);
-	TEST_ASSERT_NO_MSG(f.mcast_offset == 32);
-	TEST_ASSERT_NO_MSG(f.mcast_mask_len == 2);
+	err = zwave_mac_decode(hdr, sizeof(hdr), ZWAVE_RADIO_RATE_R2, false, &f);
+	TEST_ASSERT(err == 0, "zwave_mac_decode failed (err %d)", err);
+	TEST_ASSERT(f.mcast_offset == 32, "f.mcast_offset is %lld, not 32",
+		    (long long)(f.mcast_offset));
+	TEST_ASSERT(f.mcast_mask_len == 2, "f.mcast_mask_len is %lld, not 2",
+		    (long long)(f.mcast_mask_len));
 	for (int id = 1; id <= ZWAVE_NODE_ID_MAX; id++) {
 		bool expected = false;
 
@@ -214,7 +239,7 @@ static void test_mpdu_multicast_mask(void)
 		TEST_ASSERT(zwave_mac_mcast_has(&f, id) == expected, "node %d", id);
 		n += expected;
 	}
-	TEST_ASSERT_NO_MSG(n == ARRAY_SIZE(members));
+	TEST_ASSERT(n == ARRAY_SIZE(members), "n is %lld, not ARRAY_SIZE(members)", (long long)(n));
 
 	ZWAVE_TEST_PASS_AND_EXIT("mpdu_multicast_mask");
 }
@@ -244,6 +269,7 @@ static void test_mpdu_reserved_header_type(void)
 /** Channel configuration 3 moves the flags and has a whole byte of sequence (Figure 8-12). */
 static void test_mpdu_ch3_singlecast(void)
 {
+	int err;
 	TEST_START("mpdu_ch3_singlecast");
 
 	static const uint8_t expected[] = {0xc0, 0xff, 0xee, 0x01, 0x01, 0x81, 0x00,
@@ -262,18 +288,23 @@ static void test_mpdu_ch3_singlecast(void)
 	uint8_t buf[ZWAVE_RADIO_MAX_FRAME_SIZE];
 	struct zwave_mac_frame d;
 
-	TEST_ASSERT_NO_MSG(zwave_mac_encode(&f, ZWAVE_RADIO_RATE_R3, buf, sizeof(buf)) ==
-			   sizeof(expected));
-	TEST_ASSERT_NO_MSG(memcmp(buf, expected, sizeof(expected)) == 0);
-	TEST_ASSERT_NO_MSG(zwave_mac_decode(buf, sizeof(expected), ZWAVE_RADIO_RATE_R3, true, &d) ==
-			   0);
-	TEST_ASSERT_NO_MSG(d.ch3 && d.ack_req);
-	TEST_ASSERT_NO_MSG(!(d.routed || d.low_power));
-	TEST_ASSERT_NO_MSG(d.header_type == ZWAVE_MAC_HDR_SINGLECAST);
-	TEST_ASSERT_NO_MSG(d.dst == f.dst);
-	TEST_ASSERT_NO_MSG(d.seq == f.seq);
-	TEST_ASSERT_NO_MSG(d.payload_len == sizeof(basic_set));
-	TEST_ASSERT_NO_MSG(memcmp(d.payload, basic_set, sizeof(basic_set)) == 0);
+	TEST_ASSERT(zwave_mac_encode(&f, ZWAVE_RADIO_RATE_R3, buf, sizeof(buf)) == sizeof(expected),
+		    "zwave_mac_encode(&f, ZWAVE_RADIO_RATE_R3, buf, sizeof(buf)) is not "
+		    "sizeof(expected)");
+	TEST_ASSERT(memcmp(buf, expected, sizeof(expected)) == 0, "buf differs from expected");
+	err = zwave_mac_decode(buf, sizeof(expected), ZWAVE_RADIO_RATE_R3, true, &d);
+	TEST_ASSERT(err == 0, "zwave_mac_decode failed (err %d)", err);
+	TEST_ASSERT(d.ch3 && d.ack_req, "d.ch3 && d.ack_req is false");
+	TEST_ASSERT(!(d.routed || d.low_power), "d.routed || d.low_power is true");
+	TEST_ASSERT(d.header_type == ZWAVE_MAC_HDR_SINGLECAST,
+		    "d.header_type is %lld, not ZWAVE_MAC_HDR_SINGLECAST",
+		    (long long)(d.header_type));
+	TEST_ASSERT(d.dst == f.dst, "d.dst is %lld, not f.dst", (long long)(d.dst));
+	TEST_ASSERT(d.seq == f.seq, "d.seq is %lld, not f.seq", (long long)(d.seq));
+	TEST_ASSERT(d.payload_len == sizeof(basic_set),
+		    "d.payload_len is %lld, not sizeof(basic_set)", (long long)(d.payload_len));
+	TEST_ASSERT(memcmp(d.payload, basic_set, sizeof(basic_set)) == 0,
+		    "d.payload differs from basic_set");
 	TEST_ASSERT(zwave_mac_decode(buf, 9, ZWAVE_RADIO_RATE_R3, true, &d) == -EBADMSG,
 		    "short MHR");
 
@@ -285,11 +316,13 @@ static void test_mpdu_ch3_singlecast(void)
 	zwave_mac_encode(&f, ZWAVE_RADIO_RATE_R3, buf, sizeof(buf));
 	TEST_ASSERT(buf[5] == 0x48, "frame control 0: %02x", buf[5]);
 	TEST_ASSERT(buf[6] == 0x40, "frame control 1: %02x", buf[6]);
-	TEST_ASSERT_NO_MSG(zwave_mac_decode(buf, sizeof(expected), ZWAVE_RADIO_RATE_R3, true, &d) ==
-			   0);
-	TEST_ASSERT_NO_MSG(d.routed && d.low_power);
-	TEST_ASSERT_NO_MSG(d.header_type == ZWAVE_MAC_HDR_SINGLECAST);
-	TEST_ASSERT_NO_MSG(d.beam_info == 0x4);
+	err = zwave_mac_decode(buf, sizeof(expected), ZWAVE_RADIO_RATE_R3, true, &d);
+	TEST_ASSERT(err == 0, "zwave_mac_decode failed (err %d)", err);
+	TEST_ASSERT(d.routed && d.low_power, "d.routed && d.low_power is false");
+	TEST_ASSERT(d.header_type == ZWAVE_MAC_HDR_SINGLECAST,
+		    "d.header_type is %lld, not ZWAVE_MAC_HDR_SINGLECAST",
+		    (long long)(d.header_type));
+	TEST_ASSERT(d.beam_info == 0x4, "d.beam_info is %lld, not 0x4", (long long)(d.beam_info));
 
 	ZWAVE_TEST_PASS_AND_EXIT("mpdu_ch3_singlecast");
 }
@@ -297,6 +330,7 @@ static void test_mpdu_ch3_singlecast(void)
 /** A multicast in channel configuration 3 has its control byte after the sequence number. */
 static void test_mpdu_ch3_multicast(void)
 {
+	int err;
 	TEST_START("mpdu_ch3_multicast");
 
 	uint8_t mask[ZWAVE_MAC_MCAST_MASK_SIZE] = {0x02};
@@ -314,12 +348,14 @@ static void test_mpdu_ch3_multicast(void)
 	struct zwave_mac_frame d;
 	int len = zwave_mac_encode(&f, ZWAVE_RADIO_RATE_R3, buf, sizeof(buf));
 
-	TEST_ASSERT_NO_MSG(buf[8] == f.seq);
+	TEST_ASSERT(buf[8] == f.seq, "buf[8] is %lld, not f.seq", (long long)(buf[8]));
 	TEST_ASSERT(buf[9] == ZWAVE_MAC_MCAST_MASK_SIZE, "multicast control %02x", buf[9]);
-	TEST_ASSERT_NO_MSG(zwave_mac_decode(buf, len, ZWAVE_RADIO_RATE_R3, true, &d) == 0);
-	TEST_ASSERT_NO_MSG(zwave_mac_mcast_has(&d, 2));
-	TEST_ASSERT_NO_MSG(!zwave_mac_mcast_has(&d, 1));
-	TEST_ASSERT_NO_MSG(memcmp(d.payload, basic_set, sizeof(basic_set)) == 0);
+	err = zwave_mac_decode(buf, len, ZWAVE_RADIO_RATE_R3, true, &d);
+	TEST_ASSERT(err == 0, "zwave_mac_decode failed (err %d)", err);
+	TEST_ASSERT(zwave_mac_mcast_has(&d, 2), "zwave_mac_mcast_has(&d, 2) is false");
+	TEST_ASSERT(!zwave_mac_mcast_has(&d, 1), "zwave_mac_mcast_has(&d, 1 is true");
+	TEST_ASSERT(memcmp(d.payload, basic_set, sizeof(basic_set)) == 0,
+		    "d.payload differs from basic_set");
 
 	ZWAVE_TEST_PASS_AND_EXIT("mpdu_ch3_multicast");
 }

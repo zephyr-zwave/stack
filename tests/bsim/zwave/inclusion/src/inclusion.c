@@ -152,14 +152,19 @@ static void ctl_event(struct zwave_ctl *c, enum zwave_ctl_event event, uint16_t 
 static void ctl_smart_start(struct zwave_ctl *c, uint32_t nwi_home_id,
 			    const struct zwave_ctl_nif *nif, bool lr)
 {
-	TEST_ASSERT_NO_MSG(nwi_home_id == NWI_HOME_ID);
-	TEST_ASSERT_NO_MSG(!lr);
+	int err;
+	TEST_ASSERT(nwi_home_id == NWI_HOME_ID, "nwi_home_id is %lld, not NWI_HOME_ID",
+		    (long long)(nwi_home_id));
+	TEST_ASSERT(!lr, "lr is true");
 	if (nif == NULL) {
 		k_sem_give(&included_sem);
 		return;
 	}
-	TEST_ASSERT_NO_MSG(nif->node.generic == GENERIC_SWITCH_BINARY);
-	TEST_ASSERT_NO_MSG(zwave_ctl_smart_start_add(c, nwi_home_id, AUTH_DSK_BYTES, false) == 0);
+	TEST_ASSERT(nif->node.generic == GENERIC_SWITCH_BINARY,
+		    "nif->node.generic is %lld, not GENERIC_SWITCH_BINARY",
+		    (long long)(nif->node.generic));
+	err = zwave_ctl_smart_start_add(c, nwi_home_id, AUTH_DSK_BYTES, false);
+	TEST_ASSERT(err == 0, "zwave_ctl_smart_start_add failed (err %d)", err);
 	k_sem_give(&prime_sem);
 }
 
@@ -183,19 +188,23 @@ static void expect(enum zwave_ctl_event event, uint8_t node_id)
 /** Expect that the node is behind the repeater, and that it answers. */
 static void check_node(uint8_t id)
 {
+	int err;
 	const uint8_t request[] = {CC_TEST, CMD_REQUEST};
 	struct zwave_ctl_node node;
 
-	TEST_ASSERT_NO_MSG(zwave_ctl_node(&ctl, id, &node) == 0);
+	err = zwave_ctl_node(&ctl, id, &node);
+	TEST_ASSERT(err == 0, "zwave_ctl_node failed (err %d)", err);
 	TEST_ASSERT(node.neighbours[0] == BIT(REPEATER - 1), "neighbours %02x", node.neighbours[0]);
 	k_sem_reset(&answer_sem);
-	TEST_ASSERT_NO_MSG(zwave_nwk_send(&nwk, id, request, sizeof(request)) == 0);
+	err = zwave_nwk_send(&nwk, id, request, sizeof(request));
+	TEST_ASSERT(err == 0, "zwave_nwk_send failed (err %d)", err);
 	TEST_ASSERT(k_sem_take(&answer_sem, ANSWER_WAIT) == 0, "no answer");
 }
 
 /** A node out of direct range joins, leaves and joins by SmartStart. */
 static void test_over_repeater(void)
 {
+	int err;
 	TEST_START("controller");
 
 	static const struct zwave_nwk_node_info info = {
@@ -208,25 +217,32 @@ static void test_over_repeater(void)
 		.smart_start = ctl_smart_start,
 	};
 
-	TEST_ASSERT_NO_MSG(zwave_ctl_init(&ctl, &nwk, radio, &info, &nwk_cb, &ctl_cb) == 0);
-	TEST_ASSERT_NO_MSG(zwave_ctl_start(&ctl) == 0);
+	err = zwave_ctl_init(&ctl, &nwk, radio, &info, &nwk_cb, &ctl_cb);
+	TEST_ASSERT(err == 0, "zwave_ctl_init failed (err %d)", err);
+	err = zwave_ctl_start(&ctl);
+	TEST_ASSERT(err == 0, "zwave_ctl_start failed (err %d)", err);
 
 	wait_step(STEP_ADD_REPEATER);
-	TEST_ASSERT_NO_MSG(zwave_ctl_add_node(&ctl, ZWAVE_CTL_WIDE) == 0);
+	err = zwave_ctl_add_node(&ctl, ZWAVE_CTL_WIDE);
+	TEST_ASSERT(err == 0, "zwave_ctl_add_node failed (err %d)", err);
 	expect(ZWAVE_CTL_EVT_NODE_ADDED, REPEATER);
 
 	/* Direct range alone does not reach the node. */
 	wait_step(STEP_ADD_WIDE);
-	TEST_ASSERT_NO_MSG(zwave_ctl_add_node(&ctl, ZWAVE_CTL_WIDE) == 0);
+	err = zwave_ctl_add_node(&ctl, ZWAVE_CTL_WIDE);
+	TEST_ASSERT(err == 0, "zwave_ctl_add_node failed (err %d)", err);
 	expect(ZWAVE_CTL_EVT_NODE_ADDED, NODE_WIDE);
 	check_node(NODE_WIDE);
 
 	wait_step(STEP_REMOVE_WIDE);
-	TEST_ASSERT_NO_MSG(zwave_ctl_remove_node(&ctl, ZWAVE_CTL_WIDE) == 0);
+	err = zwave_ctl_remove_node(&ctl, ZWAVE_CTL_WIDE);
+	TEST_ASSERT(err == 0, "zwave_ctl_remove_node failed (err %d)", err);
 	expect(ZWAVE_CTL_EVT_NODE_REMOVED, NODE_WIDE);
-	TEST_ASSERT_NO_MSG(zwave_ctl_node(&ctl, NODE_WIDE, NULL) == -ENOENT);
+	err = zwave_ctl_node(&ctl, NODE_WIDE, NULL);
+	TEST_ASSERT(err == -ENOENT, "zwave_ctl_node returned %d, not -ENOENT", err);
 
-	TEST_ASSERT_NO_MSG(zwave_ctl_smart_start(&ctl, true) == 0);
+	err = zwave_ctl_smart_start(&ctl, true);
+	TEST_ASSERT(err == 0, "zwave_ctl_smart_start failed (err %d)", err);
 	wait_step(STEP_SMART_START);
 	TEST_ASSERT(k_sem_take(&prime_sem, EVENT_WAIT) == 0, "no Prime");
 	expect(ZWAVE_CTL_EVT_NODE_ADDED, NODE_SMART);
@@ -234,10 +250,12 @@ static void test_over_repeater(void)
 
 	wait_step(STEP_INCLUDED);
 	TEST_ASSERT(k_sem_take(&included_sem, EVENT_WAIT) == 0, "not told that it is included");
-	TEST_ASSERT_NO_MSG(zwave_ctl_smart_start(&ctl, false) == 0);
+	err = zwave_ctl_smart_start(&ctl, false);
+	TEST_ASSERT(err == 0, "zwave_ctl_smart_start failed (err %d)", err);
 
 	/* A node that does not come: the wait ends by itself. */
-	TEST_ASSERT_NO_MSG(zwave_ctl_smart_start_add(&ctl, NWI_HOME_ID, AUTH_HOME_ID, false) == 0);
+	err = zwave_ctl_smart_start_add(&ctl, NWI_HOME_ID, AUTH_HOME_ID, false);
+	TEST_ASSERT(err == 0, "zwave_ctl_smart_start_add failed (err %d)", err);
 	expect(ZWAVE_CTL_EVT_NODE_FAILED, ZWAVE_NODE_ID_UNINIT);
 	TEST_ASSERT(zwave_ctl_update_neighbours(&ctl, REPEATER, false) == 0, "still waiting");
 	expect(ZWAVE_CTL_EVT_NEIGHBOURS_UPDATED, REPEATER);

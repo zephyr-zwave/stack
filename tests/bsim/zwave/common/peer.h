@@ -85,19 +85,27 @@ static inline void peer_rx(struct zwave_mac *mac, const struct zwave_mac_frame *
 static inline void peer_start(struct peer *p, const struct device *radio, uint32_t home_id,
 			      uint16_t node_id)
 {
+	int err;
 	p->log_len = 0;
 	p->hook = NULL;
-	TEST_ASSERT_NO_MSG(zwave_mac_init(&p->mac, radio, peer_rx, p) == 0);
-	TEST_ASSERT_NO_MSG(zwave_mac_set_address(&p->mac, home_id, node_id) == 0);
-	TEST_ASSERT_NO_MSG(zwave_mac_start(&p->mac) == 0);
+	err = zwave_mac_init(&p->mac, radio, peer_rx, p);
+	TEST_ASSERT(err == 0, "zwave_mac_init failed (err %d)", err);
+	err = zwave_mac_set_address(&p->mac, home_id, node_id);
+	TEST_ASSERT(err == 0, "zwave_mac_set_address failed (err %d)", err);
+	err = zwave_mac_start(&p->mac);
+	TEST_ASSERT(err == 0, "zwave_mac_start failed (err %d)", err);
 }
 
 /** Put a scripted node on a frequency plan. */
 static inline void peer_region(struct peer *p, enum zwave_radio_region region)
 {
-	TEST_ASSERT_NO_MSG(zwave_mac_stop(&p->mac) == 0);
-	TEST_ASSERT_NO_MSG(zwave_mac_set_region(&p->mac, region) == 0);
-	TEST_ASSERT_NO_MSG(zwave_mac_start(&p->mac) == 0);
+	int err;
+	err = zwave_mac_stop(&p->mac);
+	TEST_ASSERT(err == 0, "zwave_mac_stop failed (err %d)", err);
+	err = zwave_mac_set_region(&p->mac, region);
+	TEST_ASSERT(err == 0, "zwave_mac_set_region failed (err %d)", err);
+	err = zwave_mac_start(&p->mac);
+	TEST_ASSERT(err == 0, "zwave_mac_start failed (err %d)", err);
 }
 
 #endif /* ZWAVE_TESTS_PEER_H_ */

@@ -51,13 +51,16 @@ static const uint8_t ctl_nonce[S0_LEN] = {0xA1, 0xA2, 0xA3, 0xA4, 0xA5, 0xA6, 0x
 /** The controller's own implementation of OFB, one block at a time. */
 static void s0_ofb(const uint8_t *net, const uint8_t *iv, uint8_t *data, size_t len)
 {
+	int err;
 	uint8_t fill[S2_KEY_LEN], key[S2_KEY_LEN], in[S2_KEY_LEN], out[S2_KEY_LEN];
 
 	memset(fill, 0xAA, sizeof(fill));
-	TEST_ASSERT_NO_MSG(s2_aes(net, fill, key) == 0);
+	err = s2_aes(net, fill, key);
+	TEST_ASSERT(err == 0, "s2_aes failed (err %d)", err);
 	memcpy(in, iv, sizeof(in));
 	for (size_t i = 0; i < len; i += S2_KEY_LEN) {
-		TEST_ASSERT_NO_MSG(s2_aes(key, in, out) == 0);
+		err = s2_aes(key, in, out);
+		TEST_ASSERT(err == 0, "s2_aes failed (err %d)", err);
 		for (size_t j = 0; j < MIN(len - i, S2_KEY_LEN); j++) {
 			data[i + j] ^= out[j];
 		}
@@ -69,11 +72,13 @@ static void s0_ofb(const uint8_t *net, const uint8_t *iv, uint8_t *data, size_t 
 static void s0_mac(const uint8_t *net, const uint8_t *iv, uint8_t cmd, uint8_t src, uint8_t dst,
 		   const uint8_t *enc, uint8_t len, uint8_t *mac)
 {
+	int err;
 	uint8_t msg[128] = {0};
 	uint8_t fill[S2_KEY_LEN], key[S2_KEY_LEN], in[S2_KEY_LEN], state[S2_KEY_LEN] = {0};
 
 	memset(fill, 0x55, sizeof(fill));
-	TEST_ASSERT_NO_MSG(s2_aes(net, fill, key) == 0);
+	err = s2_aes(net, fill, key);
+	TEST_ASSERT(err == 0, "s2_aes failed (err %d)", err);
 	memcpy(msg, iv, S2_KEY_LEN);
 	msg[16] = cmd;
 	msg[17] = src;
@@ -84,7 +89,8 @@ static void s0_mac(const uint8_t *net, const uint8_t *iv, uint8_t cmd, uint8_t s
 		for (size_t j = 0; j < S2_KEY_LEN; j++) {
 			in[j] = state[j] ^ msg[i + j];
 		}
-		TEST_ASSERT_NO_MSG(s2_aes(key, in, state) == 0);
+		err = s2_aes(key, in, state);
+		TEST_ASSERT(err == 0, "s2_aes failed (err %d)", err);
 	}
 	memcpy(mac, state, S0_LEN);
 }
@@ -98,7 +104,8 @@ static bool take_nonce(void)
 	const struct logged *l = find(&ctl, (const uint8_t[]){0x98, 0x80}, 2);
 
 	if (l != NULL) {
-		TEST_ASSERT_NO_MSG(l->len == 2 + S0_LEN);
+		TEST_ASSERT(l->len == 2 + S0_LEN, "l->len is %lld, not 2 + S0_LEN",
+			    (long long)(l->len));
 		memcpy(dut_nonce, &l->data[2], S0_LEN);
 	}
 
@@ -169,17 +176,22 @@ static size_t s0_receive(const uint8_t *net, uint8_t *out)
 			l = find(&ctl, (const uint8_t[]){0x98, 0x81}, 2);
 		}
 		TEST_ASSERT(l != NULL, "no S0 frame");
-		TEST_ASSERT_NO_MSG(l->len <= FRAME_MAX);
+		TEST_ASSERT(l->len <= FRAME_MAX, "l->len is %lld, above FRAME_MAX",
+			    (long long)(l->len));
 		len = l->len - 19;
 		memcpy(iv, &l->data[2], S0_LEN);
 		memcpy(&iv[S0_LEN], ctl_nonce, S0_LEN);
-		TEST_ASSERT_NO_MSG(l->data[10 + len] == ctl_nonce[0]);
+		TEST_ASSERT(l->data[10 + len] == ctl_nonce[0],
+			    "l->data[10 + len] is %lld, not ctl_nonce[0]",
+			    (long long)(l->data[10 + len]));
 		s0_mac(net, iv, l->data[1], DUT, CTL, &l->data[10], len, mac);
 		TEST_ASSERT(memcmp(mac, &l->data[11 + len], S0_LEN) == 0, "not authentic");
 		memcpy(part, &l->data[10], len);
 		s0_ofb(net, iv, part, len);
-		TEST_ASSERT_NO_MSG((part[0] & 0xF0) ==
-				   (more ? SEQUENCED : (n > 0 ? SEQUENCED | SECOND : 0)));
+		TEST_ASSERT((part[0] & 0xF0) ==
+				    (more ? SEQUENCED : (n > 0 ? SEQUENCED | SECOND : 0)),
+			    "(part[0] & 0xF0) is not (more ? SEQUENCED : (n > 0 ? SEQUENCED | "
+			    "SECOND : 0))");
 		memcpy(&out[n], &part[1], len - 1);
 		n += len - 1;
 	}
@@ -191,18 +203,21 @@ static size_t s0_receive(const uint8_t *net, uint8_t *out)
 	do {                                                                                       \
 		const uint8_t exp_[] = {__VA_ARGS__};                                              \
 		uint8_t pt_[ZWAVE_RADIO_MAX_FRAME_SIZE];                                           \
-		TEST_ASSERT_NO_MSG(s0_receive(net, pt_) == sizeof(exp_));                          \
-		TEST_ASSERT_NO_MSG(memcmp(pt_, exp_, sizeof(exp_)) == 0);                          \
+		TEST_ASSERT(s0_receive(net, pt_) == sizeof(exp_),                                  \
+			    "s0_receive(net, pt_) is not sizeof(exp_)");                           \
+		TEST_ASSERT(memcmp(pt_, exp_, sizeof(exp_)) == 0, "pt_ differs from exp_");        \
 	} while (0)
 
 /** Start the node as if S0 bootstrapping had succeeded. */
 static void grant(void)
 {
+	int err;
 	struct zwave_s0_stored *s = zwave_s0_stored();
 
 	s->granted = 1;
 	memcpy(s->key, net_key, S2_KEY_LEN);
-	TEST_ASSERT_NO_MSG(zwave_app_start(HOME_ID, DUT) == 0);
+	err = zwave_app_start(HOME_ID, DUT);
+	TEST_ASSERT(err == 0, "zwave_app_start failed (err %d)", err);
 }
 
 static void before(void)
@@ -216,6 +231,7 @@ static void before(void)
 /** S0 bootstrapping, then the lock works with S0; S2 can no longer start. */
 static void test_s0_bootstrapping(void)
 {
+	int err;
 	TEST_START("s0_bootstrapping");
 	before();
 
@@ -231,15 +247,16 @@ static void test_s0_bootstrapping(void)
 
 	/* The temporary key is good for nothing but the network key. */
 	S0_SEND(zero_key, 0x62, 0x01, 0x00);
-	TEST_ASSERT_NO_MSG(lock_cb_state == -1);
-	TEST_ASSERT_NO_MSG(!zwave_s0_granted());
+	TEST_ASSERT(lock_cb_state == -1, "lock_cb_state is %lld, not -1",
+		    (long long)(lock_cb_state));
+	TEST_ASSERT(!zwave_s0_granted(), "zwave_s0_granted is true");
 
 	s0_send(zero_key, set, sizeof(set));
 	S0_EXPECT(net_key, 0x98, 0x07);
-	TEST_ASSERT_NO_MSG(zwave_s0_granted());
+	TEST_ASSERT(zwave_s0_granted(), "zwave_s0_granted() is false");
 
 	S0_SEND(net_key, 0x62, 0x01, 0x00);
-	TEST_ASSERT_NO_MSG(lock_cb_state == 0);
+	TEST_ASSERT(lock_cb_state == 0, "lock_cb_state is %lld, not 0", (long long)(lock_cb_state));
 	S0_SEND(net_key, 0x62, 0x02);
 	S0_EXPECT(net_key, 0x62, 0x03, 0x00, 0x00, 0x02, 0xFE, 0xFE, 0x00, 0x00);
 
@@ -250,11 +267,14 @@ static void test_s0_bootstrapping(void)
 
 	/* It is stored, and gone after a reset. */
 	memset(zwave_s0_stored(), 0, sizeof(struct zwave_s0_stored));
-	TEST_ASSERT_NO_MSG(settings_load_subtree("zwave") == 0);
-	TEST_ASSERT_NO_MSG(zwave_s0_granted());
-	TEST_ASSERT_NO_MSG(memcmp(zwave_s0_stored()->key, net_key, S2_KEY_LEN) == 0);
-	TEST_ASSERT_NO_MSG(zwave_app_reset_locally() == 0);
-	TEST_ASSERT_NO_MSG(!zwave_s0_granted());
+	err = settings_load_subtree("zwave");
+	TEST_ASSERT(err == 0, "settings_load_subtree failed (err %d)", err);
+	TEST_ASSERT(zwave_s0_granted(), "zwave_s0_granted() is false");
+	TEST_ASSERT(memcmp(zwave_s0_stored()->key, net_key, S2_KEY_LEN) == 0,
+		    "zwave_s0_stored()->key differs from net_key");
+	err = zwave_app_reset_locally();
+	TEST_ASSERT(err == 0, "zwave_app_reset_locally failed (err %d)", err);
+	TEST_ASSERT(!zwave_s0_granted(), "zwave_s0_granted is true");
 
 	harness_stop();
 	ZWAVE_TEST_PASS_AND_EXIT("s0_bootstrapping");
@@ -306,13 +326,13 @@ static void test_s0_authenticity(void)
 
 	grant();
 	s0_send(net_key, unlock, sizeof(unlock));
-	TEST_ASSERT_NO_MSG(lock_cb_state == 0);
+	TEST_ASSERT(lock_cb_state == 0, "lock_cb_state is %lld, not 0", (long long)(lock_cb_state));
 	lock_cb_state = -1;
 	send_from(&ctl, DUT, last, last_len);
 	TEST_ASSERT(lock_cb_state == -1, "replayed");
 
 	CTL_SEND(0x98, 0x40);
-	TEST_ASSERT_NO_MSG(take_nonce());
+	TEST_ASSERT(take_nonce(), "take_nonce() is false");
 	build(net_key, 0x81, 0, unlock, sizeof(unlock));
 	last[last_len - 1] ^= 1;
 	send_from(&ctl, DUT, last, last_len);
@@ -321,7 +341,7 @@ static void test_s0_authenticity(void)
 	TEST_ASSERT(lock_cb_state == -1, "nonce used after a wrong MAC");
 
 	CTL_SEND(0x98, 0x40);
-	TEST_ASSERT_NO_MSG(take_nonce());
+	TEST_ASSERT(take_nonce(), "take_nonce() is false");
 	build(net_key, 0x81, 0, unlock, sizeof(unlock));
 	k_sleep(TOO_LATE);
 	send_from(&ctl, DUT, last, last_len);
@@ -329,10 +349,11 @@ static void test_s0_authenticity(void)
 
 	/* Another node cannot use the controller's nonce. */
 	CTL_SEND(0x98, 0x40);
-	TEST_ASSERT_NO_MSG(take_nonce());
+	TEST_ASSERT(take_nonce(), "take_nonce() is false");
 	build(net_key, 0x81, 0, unlock, sizeof(unlock));
 	send_from(&other, DUT, last, last_len);
-	TEST_ASSERT_NO_MSG(lock_cb_state == -1);
+	TEST_ASSERT(lock_cb_state == -1, "lock_cb_state is %lld, not -1",
+		    (long long)(lock_cb_state));
 
 	/* No nonce by broadcast. */
 	{
@@ -349,6 +370,7 @@ static void test_s0_authenticity(void)
 /** A command in two frames, and one that comes back in two. */
 static void test_s0_two_frames(void)
 {
+	int err;
 	TEST_START("s0_two_frames");
 	before();
 
@@ -362,7 +384,7 @@ static void test_s0_two_frames(void)
 		cmd[i] = CTL;
 	}
 	CTL_SEND(0x98, 0x40);
-	TEST_ASSERT_NO_MSG(take_nonce());
+	TEST_ASSERT(take_nonce(), "take_nonce() is false");
 	build(net_key, 0xC1, SEQUENCED | 3, cmd, PART);
 	send_from(&ctl, DUT, last, last_len);
 	TEST_ASSERT(take_nonce(), "no nonce for the second frame");
@@ -374,17 +396,19 @@ static void test_s0_two_frames(void)
 	for (size_t i = 0; i < sizeof(report); i++) {
 		report[i] = i;
 	}
-	TEST_ASSERT_NO_MSG(zwave_cc_send(CTL, ZWAVE_SEC_S0, report, ZWAVE_S0_CMD_MAX + 1) ==
-			   -EMSGSIZE);
+	err = zwave_cc_send(CTL, ZWAVE_SEC_S0, report, ZWAVE_S0_CMD_MAX + 1);
+	TEST_ASSERT(err == -EMSGSIZE, "zwave_cc_send returned %d, not -EMSGSIZE", err);
 	ctl.log_len = 0;
-	TEST_ASSERT_NO_MSG(zwave_cc_send(CTL, ZWAVE_SEC_S0, report, ZWAVE_S0_CMD_MAX) == 0);
+	err = zwave_cc_send(CTL, ZWAVE_SEC_S0, report, ZWAVE_S0_CMD_MAX);
+	TEST_ASSERT(err == 0, "zwave_cc_send failed (err %d)", err);
 	k_sleep(SETTLE);
 	{
 		uint8_t got[2 * ZWAVE_S0_CMD_MAX];
 
 		len = s0_receive(net_key, got);
-		TEST_ASSERT_NO_MSG(len == ZWAVE_S0_CMD_MAX);
-		TEST_ASSERT_NO_MSG(memcmp(got, report, len) == 0);
+		TEST_ASSERT(len == ZWAVE_S0_CMD_MAX, "len is %lld, not ZWAVE_S0_CMD_MAX",
+			    (long long)(len));
+		TEST_ASSERT(memcmp(got, report, len) == 0, "got differs from report");
 	}
 
 	harness_stop();
@@ -394,6 +418,7 @@ static void test_s0_two_frames(void)
 /** Commands wait for each other; one without a nonce does not hold up the next for ever. */
 static void test_s0_queue(void)
 {
+	int err;
 	TEST_START("s0_queue");
 	before();
 
@@ -402,18 +427,23 @@ static void test_s0_queue(void)
 
 	grant();
 	ctl.log_len = 0;
-	TEST_ASSERT_NO_MSG(zwave_cc_send(CTL, ZWAVE_SEC_S0, a, sizeof(a)) == 0);
-	TEST_ASSERT_NO_MSG(zwave_cc_send(CTL, ZWAVE_SEC_S0, b, sizeof(b)) == 0);
-	TEST_ASSERT_NO_MSG(zwave_cc_send(CTL, ZWAVE_SEC_S0, c, sizeof(c)) == 0);
+	err = zwave_cc_send(CTL, ZWAVE_SEC_S0, a, sizeof(a));
+	TEST_ASSERT(err == 0, "zwave_cc_send failed (err %d)", err);
+	err = zwave_cc_send(CTL, ZWAVE_SEC_S0, b, sizeof(b));
+	TEST_ASSERT(err == 0, "zwave_cc_send failed (err %d)", err);
+	err = zwave_cc_send(CTL, ZWAVE_SEC_S0, c, sizeof(c));
+	TEST_ASSERT(err == 0, "zwave_cc_send failed (err %d)", err);
 	k_sleep(SETTLE);
 	/* a gets no nonce. */
 	ctl.log_len = 0;
 	k_sleep(K_SECONDS(3));
-	TEST_ASSERT_NO_MSG(s0_receive(net_key, got) == sizeof(b));
-	TEST_ASSERT_NO_MSG(memcmp(got, b, sizeof(b)) == 0);
+	TEST_ASSERT(s0_receive(net_key, got) == sizeof(b),
+		    "s0_receive(net_key, got) is not sizeof(b)");
+	TEST_ASSERT(memcmp(got, b, sizeof(b)) == 0, "got differs from b");
 	/* The Nonce Get for c came right after b. */
-	TEST_ASSERT_NO_MSG(s0_receive(net_key, got) == sizeof(c));
-	TEST_ASSERT_NO_MSG(memcmp(got, c, sizeof(c)) == 0);
+	TEST_ASSERT(s0_receive(net_key, got) == sizeof(c),
+		    "s0_receive(net_key, got) is not sizeof(c)");
+	TEST_ASSERT(memcmp(got, c, sizeof(c)) == 0, "got differs from c");
 
 	harness_stop();
 	ZWAVE_TEST_PASS_AND_EXIT("s0_queue");
@@ -432,8 +462,9 @@ static void test_s0_supported(void)
 	/* Listed before inclusion, and still after S0 bootstrapping. */
 	CTL_SEND(0x01, 0x02);
 	l = find(&ctl, (const uint8_t[]){0x01, 0x01}, 2);
-	TEST_ASSERT_NO_MSG(l != NULL);
-	TEST_ASSERT_NO_MSG(memchr(&l->data[8], ZWAVE_CC_SECURITY_0, l->len - 8) != NULL);
+	TEST_ASSERT(l != NULL, "l is NULL");
+	TEST_ASSERT(memchr(&l->data[8], ZWAVE_CC_SECURITY_0, l->len - 8) != NULL,
+		    "memchr(&l->data[8], ZWAVE_CC_SECURITY_0, l->len - 8) is NULL");
 
 	/* No key: nothing without encryption. */
 	CTL_SEND(0x72, 0x04);
@@ -442,22 +473,29 @@ static void test_s0_supported(void)
 	grant();
 	CTL_SEND(0x01, 0x02);
 	l = find(&ctl, (const uint8_t[]){0x01, 0x01}, 2);
-	TEST_ASSERT_NO_MSG(l != NULL);
-	TEST_ASSERT_NO_MSG(memchr(&l->data[8], ZWAVE_CC_SECURITY_0, l->len - 8) != NULL);
-	TEST_ASSERT_NO_MSG(memchr(&l->data[8], ZWAVE_CC_DOOR_LOCK, l->len - 8) == NULL);
+	TEST_ASSERT(l != NULL, "l is NULL");
+	TEST_ASSERT(memchr(&l->data[8], ZWAVE_CC_SECURITY_0, l->len - 8) != NULL,
+		    "memchr(&l->data[8], ZWAVE_CC_SECURITY_0, l->len - 8) is NULL");
+	TEST_ASSERT(memchr(&l->data[8], ZWAVE_CC_DOOR_LOCK, l->len - 8) == NULL,
+		    "memchr(&l->data[8], ZWAVE_CC_DOOR_LOCK, l->len - 8) is not NULL");
 
 	S0_SEND(net_key, 0x98, 0x02);
 	len = s0_receive(net_key, list);
-	TEST_ASSERT_NO_MSG(memcmp(list, ((uint8_t[]){0x98, 0x03, 0x00}), 3) == 0);
-	TEST_ASSERT_NO_MSG(memchr(&list[3], ZWAVE_CC_DOOR_LOCK, len - 3) != NULL);
-	TEST_ASSERT_NO_MSG(memchr(&list[3], ZWAVE_CC_SECURITY_0, len - 3) == NULL);
-	TEST_ASSERT_NO_MSG(memchr(&list[3], ZWAVE_CC_SECURITY_2, len - 3) == NULL);
+	TEST_ASSERT(memcmp(list, ((uint8_t[]){0x98, 0x03, 0x00}), 3) == 0,
+		    "list differs from ((uint8_t[]){0x98, 0x03, 0x00})");
+	TEST_ASSERT(memchr(&list[3], ZWAVE_CC_DOOR_LOCK, len - 3) != NULL,
+		    "memchr(&list[3], ZWAVE_CC_DOOR_LOCK, len - 3) is NULL");
+	TEST_ASSERT(memchr(&list[3], ZWAVE_CC_SECURITY_0, len - 3) == NULL,
+		    "memchr(&list[3], ZWAVE_CC_SECURITY_0, len - 3) is not NULL");
+	TEST_ASSERT(memchr(&list[3], ZWAVE_CC_SECURITY_2, len - 3) == NULL,
+		    "memchr(&list[3], ZWAVE_CC_SECURITY_2, len - 3) is not NULL");
 
 	/* Of the secure commands only the Manufacturer Specific Get (5046 3.2.30.1). */
 	CTL_SEND(0x72, 0x04);
 	EXPECT(&ctl, 0x72, 0x05, 0x12, 0x34, 0x00, 0x01, 0x00, 0x02);
 	CTL_SEND(0x62, 0x01, 0x00);
-	TEST_ASSERT_NO_MSG(lock_cb_state == -1);
+	TEST_ASSERT(lock_cb_state == -1, "lock_cb_state is %lld, not -1",
+		    (long long)(lock_cb_state));
 	CTL_SEND(0x98, 0x02);
 	EXPECT_NONE(&ctl, 0x98);
 
@@ -466,7 +504,8 @@ static void test_s0_supported(void)
 	S0_SEND(net_key, 0x98, 0x02);
 	S0_EXPECT(net_key, 0x98, 0x03, 0x00);
 	S0_SEND(net_key, 0x62, 0x01, 0x00);
-	TEST_ASSERT_NO_MSG(lock_cb_state == -1);
+	TEST_ASSERT(lock_cb_state == -1, "lock_cb_state is %lld, not -1",
+		    (long long)(lock_cb_state));
 
 	harness_stop();
 	ZWAVE_TEST_PASS_AND_EXIT("s0_supported");

@@ -58,6 +58,7 @@ static bool on_lr;
  */
 static inline void send_from(struct peer *p, uint16_t dst, const uint8_t *data, uint8_t len)
 {
+	int err;
 	const struct zwave_mac_tx tx = {
 		.dst = dst,
 		.seq = (p->seq++ % 0xF) + 1,
@@ -69,7 +70,8 @@ static inline void send_from(struct peer *p, uint16_t dst, const uint8_t *data, 
 	};
 
 	p->log_len = 0;
-	TEST_ASSERT_NO_MSG(zwave_mac_send(&p->mac, &tx) == 0);
+	err = zwave_mac_send(&p->mac, &tx);
+	TEST_ASSERT(err == 0, "zwave_mac_send failed (err %d)", err);
 	k_sleep(SETTLE);
 }
 
@@ -114,7 +116,8 @@ static inline const struct logged *find(const struct peer *p, const uint8_t *dat
 #define EXPECT_NONE(p, ...)                                                                        \
 	do {                                                                                       \
 		const uint8_t exp_[] = {__VA_ARGS__};                                              \
-		TEST_ASSERT_NO_MSG(find(p, exp_, sizeof(exp_)) == NULL);                           \
+		TEST_ASSERT(find(p, exp_, sizeof(exp_)) == NULL,                                   \
+			    "find(p, exp_, sizeof(exp_)) is not NULL");                            \
 	} while (0)
 
 /** What the node under test stores. */
@@ -130,17 +133,20 @@ static const char *const stored_keys[] = {"zwave/id", "zwave/routes", "zwave/lif
  */
 static inline void harness_start(const struct zwave_app_info *info, const struct zwave_app_cb *cb)
 {
+	int err;
 	zwave_radio_stop(radio_a);
 	zwave_radio_stop(radio_b);
 	zwave_radio_stop(radio_c);
 	k_sleep(SETTLE);
 	peer_start(&ctl, radio_a, HOME_ID, CTL);
 	peer_start(&other, radio_c, HOME_ID, OTHER);
-	TEST_ASSERT_NO_MSG(zwave_app_init(radio_b, info, cb) == 0);
+	err = zwave_app_init(radio_b, info, cb);
+	TEST_ASSERT(err == 0, "zwave_app_init failed (err %d)", err);
 	for (size_t i = 0; i < ARRAY_SIZE(stored_keys); i++) {
 		(void)settings_delete(stored_keys[i]);
 	}
-	TEST_ASSERT_NO_MSG(zwave_app_start(HOME_ID, DUT) == 0);
+	err = zwave_app_start(HOME_ID, DUT);
+	TEST_ASSERT(err == 0, "zwave_app_start failed (err %d)", err);
 }
 
 /** Stop the node, whose work must not outlive a test. */
@@ -215,6 +221,7 @@ static inline void cs_nonce_report(void)
  */
 static inline size_t cs_decrypt(uint8_t sec, uint8_t *out)
 {
+	int err;
 	const struct logged *l = find(&ctl, (const uint8_t[]){0x9F, 0x03}, 2);
 	uint8_t aad[64], nonce[S2_KEY_LEN];
 	uint8_t hdr = 4;
@@ -227,14 +234,17 @@ static inline size_t cs_decrypt(uint8_t sec, uint8_t *out)
 			uint8_t mei[S2_SEED_LEN];
 
 			TEST_ASSERT(l->data[hdr] == 18, "bad SPAN Extension");
-			TEST_ASSERT_NO_MSG(s2_mei(&l->data[hdr + 2], cs.rei, mei) == 0);
-			TEST_ASSERT_NO_MSG(s2_drbg_init(&cs.span, mei, cs.keys[sec].pers) == 0);
+			err = s2_mei(&l->data[hdr + 2], cs.rei, mei);
+			TEST_ASSERT(err == 0, "s2_mei failed (err %d)", err);
+			err = s2_drbg_init(&cs.span, mei, cs.keys[sec].pers);
+			TEST_ASSERT(err == 0, "s2_drbg_init failed (err %d)", err);
 			cs.span_sec = sec;
 		}
 	}
 	TEST_ASSERT(cs.span_sec == sec, "no SPAN for this class");
 	aad_len = cs_aad(aad, dut, CTL, l->data, l->len, hdr);
-	TEST_ASSERT_NO_MSG(s2_drbg_generate(&cs.span, nonce) == 0);
+	err = s2_drbg_generate(&cs.span, nonce);
+	TEST_ASSERT(err == 0, "s2_drbg_generate failed (err %d)", err);
 	TEST_ASSERT(s2_ccm_decrypt(cs.keys[sec].ccm, nonce, aad, aad_len, &l->data[hdr],
 				   l->len - hdr, out) == 0,
 		    "not authentic");
@@ -247,8 +257,9 @@ static inline size_t cs_decrypt(uint8_t sec, uint8_t *out)
 	do {                                                                                       \
 		const uint8_t exp_[] = {__VA_ARGS__};                                              \
 		uint8_t pt_[ZWAVE_RADIO_MAX_FRAME_SIZE];                                           \
-		TEST_ASSERT_NO_MSG(cs_decrypt(sec, pt_) == sizeof(exp_));                          \
-		TEST_ASSERT_NO_MSG(memcmp(pt_, exp_, sizeof(exp_)) == 0);                          \
+		TEST_ASSERT(cs_decrypt(sec, pt_) == sizeof(exp_),                                  \
+			    "cs_decrypt(sec, pt_) is not sizeof(exp_)");                           \
+		TEST_ASSERT(memcmp(pt_, exp_, sizeof(exp_)) == 0, "pt_ differs from exp_");        \
 	} while (0)
 
 /**
@@ -263,12 +274,12 @@ static inline uint8_t cs_supervised(uint8_t sec, const uint8_t *cmd, uint8_t len
 {
 	uint8_t pt[ZWAVE_RADIO_MAX_FRAME_SIZE];
 
-	TEST_ASSERT_NO_MSG(cs_decrypt(sec, pt) == 4 + len);
-	TEST_ASSERT_NO_MSG(pt[0] == 0x6C);
-	TEST_ASSERT_NO_MSG(pt[1] == 0x01);
+	TEST_ASSERT(cs_decrypt(sec, pt) == 4 + len, "cs_decrypt(sec, pt) is not 4 + len");
+	TEST_ASSERT(pt[0] == 0x6C, "pt[0] is %lld, not 0x6C", (long long)(pt[0]));
+	TEST_ASSERT(pt[1] == 0x01, "pt[1] is %lld, not 0x01", (long long)(pt[1]));
 	TEST_ASSERT((pt[2] & 0xC0) == 0, "no status updates, reserved bit clear");
-	TEST_ASSERT_NO_MSG(pt[3] == len);
-	TEST_ASSERT_NO_MSG(memcmp(&pt[4], cmd, len) == 0);
+	TEST_ASSERT(pt[3] == len, "pt[3] is %lld, not len", (long long)(pt[3]));
+	TEST_ASSERT(memcmp(&pt[4], cmd, len) == 0, "&pt[4] differs from cmd");
 
 	return pt[2];
 }
@@ -291,6 +302,7 @@ static inline uint8_t cs_supervised(uint8_t sec, const uint8_t *cmd, uint8_t len
 static inline void cs_send_ext(uint8_t sec, const uint8_t *uext, uint8_t ulen, const uint8_t *eext,
 			       uint8_t elen, const uint8_t *cmd, uint8_t len)
 {
+	int err;
 	uint8_t f[ZWAVE_RADIO_MAX_FRAME_SIZE] = {0x9F, 0x03};
 	uint8_t aad[64], nonce[S2_KEY_LEN];
 	uint8_t n = 4;
@@ -305,8 +317,10 @@ static inline void cs_send_ext(uint8_t sec, const uint8_t *uext, uint8_t ulen, c
 		l = find(&ctl, (const uint8_t[]){0x9F, 0x02}, 2);
 		TEST_ASSERT(l != NULL, "no Nonce Report");
 		TEST_ASSERT(l->data[3] == 0x01, "no SOS");
-		TEST_ASSERT_NO_MSG(s2_mei(sei, &l->data[4], mei) == 0);
-		TEST_ASSERT_NO_MSG(s2_drbg_init(&cs.span, mei, cs.keys[sec].pers) == 0);
+		err = s2_mei(sei, &l->data[4], mei);
+		TEST_ASSERT(err == 0, "s2_mei failed (err %d)", err);
+		err = s2_drbg_init(&cs.span, mei, cs.keys[sec].pers);
+		TEST_ASSERT(err == 0, "s2_drbg_init failed (err %d)", err);
 		cs.span_sec = sec;
 		f[3] = 0x01;
 		f[n++] = 18;
@@ -326,10 +340,11 @@ static inline void cs_send_ext(uint8_t sec, const uint8_t *uext, uint8_t ulen, c
 	}
 	memcpy(&f[n + elen], cmd, len);
 	len += elen;
-	TEST_ASSERT_NO_MSG(s2_drbg_generate(&cs.span, nonce) == 0);
-	TEST_ASSERT_NO_MSG(s2_ccm_encrypt(cs.keys[sec].ccm, nonce, aad,
-					  cs_aad(aad, CTL, dut, f, n + len + S2_TAG_LEN, n), &f[n],
-					  len) == 0);
+	err = s2_drbg_generate(&cs.span, nonce);
+	TEST_ASSERT(err == 0, "s2_drbg_generate failed (err %d)", err);
+	err = s2_ccm_encrypt(cs.keys[sec].ccm, nonce, aad,
+			     cs_aad(aad, CTL, dut, f, n + len + S2_TAG_LEN, n), &f[n], len);
+	TEST_ASSERT(err == 0, "s2_ccm_encrypt failed (err %d)", err);
 	cs.last_len = n + len + S2_TAG_LEN;
 	memcpy(cs.last, f, cs.last_len);
 	send_from(&ctl, dut, f, cs.last_len);
@@ -359,6 +374,7 @@ static uint8_t requested = 0x03;
 /** Ask for the KEX Report and grant @p granted, up to the node's public key @p pub_b. */
 static inline void s2_grant(uint8_t granted, uint8_t pub_b[S2_X25519_LEN])
 {
+	int err;
 	const struct logged *l;
 	uint8_t dsk[ZWAVE_DSK_LEN];
 
@@ -371,9 +387,11 @@ static inline void s2_grant(uint8_t granted, uint8_t pub_b[S2_X25519_LEN])
 	CTL_SEND(0x9F, 0x06, 0x00, 0x02, 0x01, granted);       /* KEX Set */
 	l = find(&ctl, (const uint8_t[]){0x9F, 0x08, 0x00}, 3);
 	TEST_ASSERT(l != NULL, "no Public Key Report");
-	TEST_ASSERT_NO_MSG(l->len == 3 + S2_X25519_LEN);
+	TEST_ASSERT(l->len == 3 + S2_X25519_LEN, "l->len is %lld, not 3 + S2_X25519_LEN",
+		    (long long)(l->len));
 	memcpy(pub_b, &l->data[3], S2_X25519_LEN);
-	TEST_ASSERT_NO_MSG(zwave_app_dsk(dsk) == 0);
+	err = zwave_app_dsk(dsk);
+	TEST_ASSERT(err == 0, "zwave_app_dsk failed (err %d)", err);
 	if (granted & 0x06) {
 		/* The user enters the PIN. */
 		TEST_ASSERT(sys_get_be16(pub_b) == 0, "the PIN is not obfuscated");
@@ -385,15 +403,19 @@ static inline void s2_grant(uint8_t granted, uint8_t pub_b[S2_X25519_LEN])
 /** Send the controller's public key for that of the node, @p pub_b. */
 static inline void s2_public_key(const uint8_t pub_b[S2_X25519_LEN])
 {
+	int err;
 	uint8_t priv_a[S2_X25519_LEN], pub_a[S2_X25519_LEN], shared[S2_X25519_LEN];
 	uint8_t pkr[3 + S2_X25519_LEN] = {0x9F, 0x08, 0x01};
 
 	for (size_t i = 0; i < sizeof(priv_a); i++) {
 		priv_a[i] = i + 1;
 	}
-	TEST_ASSERT_NO_MSG(s2_x25519_public(priv_a, pub_a) == 0);
-	TEST_ASSERT_NO_MSG(s2_x25519_shared(priv_a, pub_b, shared) == 0);
-	TEST_ASSERT_NO_MSG(s2_temp_keys(shared, pub_a, pub_b, &cs.keys[ZWAVE_SEC_TEMP]) == 0);
+	err = s2_x25519_public(priv_a, pub_a);
+	TEST_ASSERT(err == 0, "s2_x25519_public failed (err %d)", err);
+	err = s2_x25519_shared(priv_a, pub_b, shared);
+	TEST_ASSERT(err == 0, "s2_x25519_shared failed (err %d)", err);
+	err = s2_temp_keys(shared, pub_a, pub_b, &cs.keys[ZWAVE_SEC_TEMP]);
+	TEST_ASSERT(err == 0, "s2_temp_keys failed (err %d)", err);
 	memcpy(&pkr[3], pub_a, S2_X25519_LEN);
 	send_from(&ctl, dut, pkr, sizeof(pkr));
 }
@@ -414,10 +436,12 @@ static inline void s2_temp_channel(uint8_t granted)
 /** Send the network key of @p sec, up to the node's Network Key Verify. */
 static inline void s2_send_key(uint8_t sec)
 {
+	int err;
 	uint8_t nkr[3 + S2_KEY_LEN] = {0x9F, 0x0A, BIT(sec - ZWAVE_SEC_S2_UNAUTH)};
 
 	s2_net_key(sec, &nkr[3]);
-	TEST_ASSERT_NO_MSG(s2_network_key_expand(&nkr[3], &cs.keys[sec]) == 0);
+	err = s2_network_key_expand(&nkr[3], &cs.keys[sec]);
+	TEST_ASSERT(err == 0, "s2_network_key_expand failed (err %d)", err);
 	cs_send(ZWAVE_SEC_TEMP, nkr, sizeof(nkr));
 	/* Network Key Verify with the new key, after a nonce for it. */
 	TEST_ASSERT(find(&ctl, (const uint8_t[]){0x9F, 0x01}, 2) != NULL, "no Nonce Get");
