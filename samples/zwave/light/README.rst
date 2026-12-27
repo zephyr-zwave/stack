@@ -180,8 +180,8 @@ Built for the US or Europe, the light supports Z-Wave Long Range too. It joins s
 SmartStart only, with S2 Authenticated, and has the same command classes there. Its
 capabilities never change.
 
-The European limits on transmitting in Long Range (EN 300 220) are not applied yet. Turn
-``CONFIG_ZWAVE_NWK_LR`` off in a product for Europe until they are.
+On the European plans the radio keeps the duty cycle and power limit of EN 300 220, see
+``docs/5009.md``.
 
 With S2, the light also controls Supervision: it sends each Lifeline report in a Supervision Get and
 repeats it up to three times until it is confirmed.
