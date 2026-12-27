@@ -59,8 +59,8 @@ Silicon Labs' end device demo.
 | 5006 chapter 4, 5012 | Classic network layer | Partial | End nodes and controllers; see the network layer table, and [docs/5006.md](docs/5006.md) for each clause. Some of the 5012 test cases ran on boards, with `tests/boards/zwave/conformance`; the others were checked against the code by reading. |
 | 5009, 5007, 5010 | Z-Wave Long Range PHY and MAC | Partial | Radio and MAC for the US and Europe, in simulation, with tests after the 5007 cases, and between two boards: frames with ACK, both channels, beams, dynamic power. The European duty cycle and power limit (EN 300 220) are applied; its measurements and 5010 need RF equipment. [docs/5009.md](docs/5009.md) has each requirement. |
 | 5006 chapter 6, 5008 | Z-Wave Long Range network layer | Partial | Always listening and FLiRS (1000 ms) end nodes: SmartStart in both networks at once, S2, exclusion, in simulation after the 5008 cases. A controller runs both networks at once: SmartStart, exclusion, failed nodes, also in simulation after the 5008 cases. On hardware the light works with Silicon Labs' controller and with this one, on the US and European plans, and this controller also with Silicon Labs' end node on the US plan. FLiRS nodes were tried in simulation only. [docs/5006.md](docs/5006.md) has each requirement. |
-| 5046 chapters 2 to 6 | Command classes | Partial | 21 of 137 in part or in full, the No Operation and Z-Wave Protocol classes included; see the command class table. |
-| 5046 chapter 7 | Z-Wave Plus v2 device types | Partial | Binary Switch, always listening (`samples/zwave/light`) or battery powered (`samples/zwave/siren`), and Door Lock (`samples/zwave/door_lock`), with S2 Access Control or S0. Every command class Z-Wave Plus v2 requires is there, some in part. |
+| 5046 chapters 2 to 6 | Command classes | Partial | 23 of 137 in part or in full, the No Operation and Z-Wave Protocol classes included; see the command class table. |
+| 5046 chapter 7 | Z-Wave Plus v2 device types | Partial | Binary Switch, always listening (`samples/zwave/light`) or battery powered (`samples/zwave/siren`), Door Lock (`samples/zwave/door_lock`), with S2 Access Control or S0, and Notification Sensor, a sleeping door sensor (`samples/zwave/door_sensor`). Every command class Z-Wave Plus v2 requires is there, some in part. |
 | 5046 clauses 4.2.5 to 4.2.7 | Security | Partial | S2 version 2 and S0 for a joining node; see the security table. |
 | 5044, 5043 | SmartStart QR code, provisioning information | Partial | QR code version 1 with the ProductType, ProductID and, with Long Range, Supported Protocols TLVs; none of the other 5043 types. |
 | 5023 | Host API (Serial API) | Partial | Every command for a static controller, Long Range and 16-bit NodeIDs included (`samples/zwave/serial_api`), firmware updates by the host included; [docs/5023.md](docs/5023.md) lists each, and what was left out: raw backups, bridge and end node commands. Tested with zwave-js on hardware, also over a route. |
@@ -92,7 +92,7 @@ tried in simulation only.
 | Routing table | N/A | Yes |
 | SUC and SIS, inclusion controller, primary shift, controller replication, network updates | N/A | Yes; an update always sends the whole node list. A new primary controller for a SIS that lost its own: simulation only |
 | Frequently listening (FLiRS) nodes: sleep, wake-up beam detection | Yes; waking others too, also as the last repeater of a route | Waking them: yes. It never sleeps itself |
-| Sleeping nodes that wake up by themselves (Wake Up) | No | No |
+| Sleeping nodes that wake up by themselves (Wake Up) | Yes, with the radio off in between (`samples/zwave/door_sensor`); simulation only | A host holds back frames until the node wakes (zwave-js, in simulation) |
 
 ### Security (5046 clauses 4.2.5 to 4.2.7)
 
@@ -127,7 +127,7 @@ and one per optional command class.
 
 ### Release and debug builds
 
-The light, siren, door lock and Serial API controller samples build as a release: no shell,
+The light, siren, door lock, door sensor and Serial API controller samples build as a release: no shell,
 logging, console or bootloader messages. The battery powered ones then use deep sleep (EM2).
 Adding `debug.conf` turns the shell, logging and console on:
 
@@ -246,7 +246,7 @@ cannot be changed by a firmware update over Z-Wave, only by programming the chip
 | 0x6E | Humidity Control Operating State | v1 | — | No |  |
 | 0x6F | Entry Control | v1 | — | No |  |
 | 0x70 | Configuration | v4 | — | No |  |
-| 0x71 | Notification | v8 | — | No |  |
+| 0x71 | Notification | v8 | v8 | Partial | Access Control only: door open and closed, pushed to the Lifeline. In the door sensor |
 | 0x72 | Manufacturer Specific | v2 | v2 | Yes | **Required for Z-Wave Plus v2.** Device Specific Report: serial number from hwinfo |
 | 0x73 | Powerlevel | v1 | v1 | Partial | **Required for Z-Wave Plus v2.** Test frames go out at the level asked for; Powerlevel Set is reported but does not lower the radio power, which 5046 allows |
 | 0x74 | Inclusion Controller | v1 | — | No |  |
@@ -264,7 +264,7 @@ cannot be changed by a firmware update over Z-Wave, only by programming the chip
 | 0x81 | Clock | v1 | — | No | Spec: deprecated. |
 | 0x82 | Hail | v1 | — | No | Spec: obsoleted. |
 | 0x83 | User Credential | v2 | — | No |  |
-| 0x84 | Wake Up | v3 | — | No |  |
+| 0x84 | Wake Up | v3 | v3 | Yes | Required for sleeping nodes that are not FLiRS. No Wake Up on Demand. Without a destination or SUC nothing is told |
 | 0x85 | Association | v4 | v2 | Yes | **Required for Z-Wave Plus v2.** Lifeline group, 5 destinations by default |
 | 0x86 | Version | v4 | v3 | Yes | **Required for Z-Wave Plus v2.** |
 | 0x87 | Indicator | v4 | v3 | Partial | **Required for Z-Wave Plus v2.** Identify indicator (0x50) only |
