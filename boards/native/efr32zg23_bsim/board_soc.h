@@ -12,7 +12,7 @@
 
 #include <zephyr/irq.h>
 
-#include "NHW_config.h"
+#include "RHW_config.h"
 
 /** Interrupt of the system timer. */
 #define TIMER_TICK_IRQ RHW_TIMER_IRQ

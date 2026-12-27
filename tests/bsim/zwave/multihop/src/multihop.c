@@ -13,7 +13,6 @@
 
 #include <string.h>
 #include <bsim_args_runner.h>
-#include <bstests.h>
 #include <zephyr/device.h>
 #include <zephyr/drivers/zwave_radio.h>
 #include <zephyr/kernel.h>

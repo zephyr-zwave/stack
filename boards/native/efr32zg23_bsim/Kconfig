@@ -19,6 +19,4 @@ config NATIVE_SIM_TIMER
 	select TIMER_HAS_64BIT_CYCLE_COUNTER
 	select SYSTEM_TIMER_HAS_DISABLE_SUPPORT
 
-source "boards/native/common/extra_args/Kconfig"
-
 endif # BOARD_EFR32ZG23_BSIM

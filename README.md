@@ -314,8 +314,8 @@ west config manifest.group-filter -- +babblesim
 west update
 ```
 
-They run in an x86-64 Linux container (`tools/docker`) and are 32-bit programs, like those of
-Zephyr's simulated nRF boards; other hosts emulate it. The workspace is mounted and build output
+They run in an x86-64 Linux container (`tools/docker`) and are 32-bit programs, as BabbleSim is;
+other hosts emulate it. The workspace is mounted and build output
 goes to a Docker volume. From the workspace root, build BabbleSim once, and
 again when one of its components changes; then run the tests:
 
