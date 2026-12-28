@@ -5,27 +5,22 @@ application, so this list is what reading the specifications and the code shows.
 
 ## Gaps by application
 
-| Application | Device type | Code | Tests | User documentation (7.2.10) |
-|-------------|-------------|------|-------|------------------------------|
-| Light | Binary Switch, always on | none found | own suite | done, as a template |
-| Siren | Binary Switch, FLiRS | none found | no suite of its own | missing |
-| Door lock | Lock, FLiRS | no bolt sensor | own suite | missing |
-| Door sensor | Notification Sensor, sleeping | Wake Up period (8.2.8.2) | own suite | missing |
-| Serial API controller | half of a gateway | host's part is zwave-js | own suites | not reviewed |
+| Application | Device type | Open |
+|-------------|-------------|------|
+| Light | Binary Switch, always on | none found |
+| Siren | Binary Switch, FLiRS | none found |
+| Door lock | Lock, FLiRS | a real bolt and its sensor (`sw0` stands in) |
+| Door sensor | Notification Sensor, sleeping | Long Range not tried |
+| Serial API controller | half of a gateway | host's part is zwave-js |
 
 ## Steps
 
-### 1. Code and tests, no one else needed
+### 1. Code, tests and documentation (done)
 
-1. Door sensor: restart the Wake Up period on a NOP, a Request Node Information and a frame sent
-   (8.2.8.2). Done when a test sends each late in the period and the sensor still answers.
-2. Siren: a test suite with its configuration (Binary Switch, Battery, FLiRS).
-3. Door lock: a bolt sensor input in the sample, with the mode
-   "unknown" until it is read. Needs a choice of input on the board.
-4. User documentation for the siren, door lock and door sensor, after the light's: Add and Remove,
-   SmartStart, DSK, reset, other manufacturers, association groups, command classes with their
-   security class, Supervision failures, Basic, Identify, Long Range, and for the sensor Wake Up and
-   Notification types.
+1. Door sensor: a NOP, a Request Node Information and a frame sent restart the Wake Up period.
+2. Siren: a test of its configuration.
+3. Door lock: the bolt sensor.
+4. User documentation for the siren, door lock and door sensor.
 
 ### 2. Boards
 
