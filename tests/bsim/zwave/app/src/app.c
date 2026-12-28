@@ -318,6 +318,61 @@ static void test_listening_sleeping(void)
 	ZWAVE_TEST_PASS_AND_EXIT("listening_sleeping");
 }
 
+/**
+ * The siren sample: a Binary Switch and Listening Sleeping End Node on a battery. A beam wakes it,
+ * it takes commands and reports its state and battery, and it sleeps again.
+ */
+static void test_siren(void)
+{
+	int err;
+	TEST_START("siren");
+	before();
+
+	struct zwave_app_info fl = info;
+
+	fl.role_type = ZWAVE_PLUS_ROLE_END_NODE_LISTENING_SLEEPING;
+	fl.fl_interval_ms = ZWAVE_MAC_FL_1000MS;
+	err = zwave_mac_stop(&zwave_app_nwk()->mac);
+	TEST_ASSERT(err == 0, "zwave_mac_stop failed (err %d)", err);
+	err = zwave_app_init(radio_b, &fl, &cb);
+	TEST_ASSERT(err == 0, "zwave_app_init failed (err %d)", err);
+	err = zwave_app_start(HOME_ID, DUT);
+	TEST_ASSERT(err == 0, "zwave_app_start failed (err %d)", err);
+	k_msleep(FL_AWAKE_MS + 100);
+	TEST_ASSERT(zwave_app_nwk()->mac.asleep, "awake");
+
+	err = zwave_radio_tx_beam(
+		radio_c, 0,
+		&(struct zwave_radio_beam){.node_id = DUT, .home_id_hash = HOME_ID_HASH},
+		BEAM_LONG_MS);
+	TEST_ASSERT(err == 0, "zwave_radio_tx_beam failed (err %d)", err);
+	CTL_SEND(0x85, 0x01, 0x01, CTL);
+	CTL_SEND(0x25, 0x01, 0xFF);
+	TEST_ASSERT(switch_cb_state == 1, "switch_cb_state is %lld, not 1",
+		    (long long)(switch_cb_state));
+	zwave_app_battery_update(42);
+	k_sleep(SETTLE);
+	EXPECT(&ctl, 0x80, 0x03, 42, 0x00, 0x00);
+	CTL_SEND(0x80, 0x02);
+	EXPECT(&ctl, 0x80, 0x03, 42, 0x00, 0x00);
+	CTL_SEND(0x01, 0x02);
+	TEST_ASSERT(find(&ctl, (const uint8_t[]){0x01, 0x01, 0x1B, 0xDC}, 4) != NULL, "not FL");
+	k_msleep(FL_AWAKE_MS + 100);
+	TEST_ASSERT(zwave_app_nwk()->mac.asleep, "awake after communicating");
+
+	/* Switched by hand while asleep: it wakes to report. */
+	ctl.log_len = 0;
+	zwave_app_switch_update(false);
+	k_sleep(SETTLE);
+	EXPECT(&ctl, 0x25, 0x03, 0x00, 0x00, 0x00);
+	zwave_app_battery_update(100);
+	err = zwave_mac_stop(&zwave_app_nwk()->mac);
+	TEST_ASSERT(err == 0, "zwave_mac_stop failed (err %d)", err);
+
+	harness_stop();
+	ZWAVE_TEST_PASS_AND_EXIT("siren");
+}
+
 static void test_multi_channel_association(void)
 {
 	TEST_START("multi_channel_association");
@@ -643,6 +698,7 @@ static void test_device_reset_locally(void)
 static const struct bst_test_instance app_tests[] = {
 	{.test_id = "nif", .test_main_f = test_nif},
 	{.test_id = "zwave_plus_info", .test_main_f = test_zwave_plus_info},
+	{.test_id = "siren", .test_main_f = test_siren},
 	{.test_id = "version", .test_main_f = test_version},
 	{.test_id = "manufacturer_specific", .test_main_f = test_manufacturer_specific},
 	{.test_id = "binary_switch_and_basic", .test_main_f = test_binary_switch_and_basic},
