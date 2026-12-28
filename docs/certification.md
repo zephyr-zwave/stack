@@ -22,11 +22,23 @@ application, so this list is what reading the specifications and the code shows.
 3. Door lock: the bolt sensor.
 4. User documentation for the siren, door lock and door sensor.
 
-### 2. Boards
+### 2. Boards (done but for a low battery)
 
-5. Run each application, release build, through inclusion, its commands, exclusion and a factory
-   reset with zwave-js. For the siren and lock also a low battery and SmartStart.
-6. Measure the current of the three battery applications. Not a clause, but it decides the product.
+Release builds on a `zgm230_rb4205b`, with the Serial API sample as controller and zwave-js, EU:
+
+| Application | SmartStart | Commands | Buttons | Exclusion | Factory reset | Current asleep |
+|-------------|------------|----------|---------|-----------|---------------|----------------|
+| Light | S2 Authenticated | switch | switches | by `sw1` | by `sw1` | always on |
+| Siren | S2 Authenticated | switch, by beam | switches | by `sw1` | by `sw1` | 36 uA |
+| Door lock | S2 Access Control | lock, by beam | bolt | by `sw1` | by `sw1` | 36 uA |
+| Door sensor | S2 Authenticated | wake-up | door, wake-up | by `sw1` | by `sw1` | 13 uA |
+
+- The buttons were driven through the debugger, not by hand.
+- Each current is one 20 s average of the development kit's energy monitor. The lock was unlocked:
+  its LED for "locked" alone takes about 0.5 mA.
+- Once, after an exclusion that did not happen, the siren stopped acknowledging until it was reset.
+  Not reproduced in two further tries, and the cause is not known.
+- Not done: a low battery (only simulated), Long Range with the siren and door sensor.
 
 ### 3. Needs the product's owner
 
