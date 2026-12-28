@@ -147,14 +147,6 @@ enum sapi_cmd {
 #define LIBRARY_STATIC_CONTROLLER 0x01
 /** Library Version: its text, zero padded. */
 #define LIBRARY_VERSION_LEN       12
-/**
- * Protocol version told to the host. Hosts take it for that of Silicon Labs' protocol and enable
- * their features by it: this is the first one whose answer to Get Supported Setup Commands
- * zwave-js reads as 5023 has it. Nodes are not told this one.
- */
-#define HOST_VERSION              7
-#define HOST_SUB_VERSION          19
-#define HOST_REVISION             1
 /** Protocol Type: Z-Wave. */
 #define PROTOCOL_TYPE_ZWAVE       0
 
@@ -1153,7 +1145,12 @@ static void get_protocol_version(const uint8_t *p, uint8_t len)
 {
 	/* Build number: none. */
 	static const uint8_t res[] = {
-		PROTOCOL_TYPE_ZWAVE, HOST_VERSION, HOST_SUB_VERSION, HOST_REVISION, 0, 0,
+		PROTOCOL_TYPE_ZWAVE,
+		CONFIG_ZWAVE_SERIAL_API_VERSION_MAJOR,
+		CONFIG_ZWAVE_SERIAL_API_VERSION_MINOR,
+		CONFIG_ZWAVE_SERIAL_API_VERSION_PATCH,
+		0,
+		0,
 	};
 
 	ARG_UNUSED(p);
@@ -1772,8 +1769,9 @@ static void get_library_version(const uint8_t *p, uint8_t len)
 	ARG_UNUSED(p);
 	ARG_UNUSED(len);
 
-	snprintf((char *)res, LIBRARY_VERSION_LEN, "Z-Wave %u.%02u", HOST_VERSION,
-		 HOST_SUB_VERSION);
+	/* The NUL after a text that fills the field is overwritten by the type. */
+	snprintf((char *)res, sizeof(res), "Z-Wave %u.%02u", CONFIG_ZWAVE_SERIAL_API_VERSION_MAJOR,
+		 CONFIG_ZWAVE_SERIAL_API_VERSION_MINOR);
 	res[LIBRARY_VERSION_LEN] = LIBRARY_STATIC_CONTROLLER;
 	respond(CMD_GET_LIBRARY_VERSION, res, sizeof(res));
 }

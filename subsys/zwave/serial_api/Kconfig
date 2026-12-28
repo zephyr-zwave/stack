@@ -31,6 +31,25 @@ config ZWAVE_SERIAL_API_CMD_PRIORITY
 	int "Priority of the thread that runs the commands"
 	default 8
 
+config ZWAVE_SERIAL_API_VERSION_MAJOR
+	int "Protocol version told to the host: major"
+	default 1
+	range 0 99
+	help
+	  The version of this implementation. zwave-js takes it for that of
+	  Silicon Labs' protocol and enables its features by it: below 7.19.1
+	  it misreads which commands the device supports.
+
+config ZWAVE_SERIAL_API_VERSION_MINOR
+	int "Protocol version told to the host: minor"
+	default 0
+	range 0 99
+
+config ZWAVE_SERIAL_API_VERSION_PATCH
+	int "Protocol version told to the host: patch"
+	default 0
+	range 0 255
+
 config ZWAVE_SERIAL_API_AES
 	bool "Encrypt Data With AES command"
 	depends on PSA_CRYPTO
