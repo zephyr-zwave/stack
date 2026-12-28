@@ -43,7 +43,8 @@ Twister needs it in the environment instead: `ZEPHYR_EXTRA_MODULES=<path>/zwave 
 the test of each; [docs/5006.md](docs/5006.md) those of 5006 chapters 4 and 6 for an end node;
 [docs/5009.md](docs/5009.md) those of Long Range, radio and MAC;
 [docs/5046.md](docs/5046.md) those of the light's command classes, security and device type; [docs/5023.md](docs/5023.md) the
-commands of the Serial API.
+commands of the Serial API. [docs/certification.md](docs/certification.md) is the plan
+for what certification still needs.
 
 What the stack implements against the 2026A specification package and ITU-T G.9959. Status:
 **Yes** done, **Partial** done with the gaps listed, **No** not started, **N/A** does not
