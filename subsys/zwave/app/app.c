@@ -303,6 +303,9 @@ void zwave_cc_lifeline_report(const struct zwave_cc_ctx *ctx, const uint8_t *dat
 
 int zwave_cc_send(uint8_t dst, uint8_t sec, const uint8_t *data, uint8_t len)
 {
+	/* What the node sends keeps a Wake Up period going too (5046 clause 8.2.8.2). */
+	zwave_wake_up_heard();
+
 	if (sec == ZWAVE_SEC_NONE) {
 		return zwave_ts_send(dst, data, len);
 	}
@@ -513,10 +516,19 @@ static int secure_send(struct zwave_nwk *n, uint16_t dst, const uint8_t *data, u
 	return zwave_s2_send(dst, zwave_s2_highest(), data, len);
 }
 
+/** A NOP or a Request Node Information, which the network layer answers. */
+static void on_heard(struct zwave_nwk *n)
+{
+	ARG_UNUSED(n);
+
+	zwave_wake_up_heard();
+}
+
 static const struct zwave_nwk_cb nwk_cb = {
 	.rx = on_rx,
 	.event = on_event,
 	.secure_send = secure_send,
+	.heard = on_heard,
 };
 
 /** Network commands that came S2 encrypted go to the network layer (5046 clause 4.2.7). */

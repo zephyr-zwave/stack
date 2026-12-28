@@ -161,6 +161,11 @@ struct zwave_nwk_cb {
 	 * comes in this thread or through zwave_nwk_send(). Optional.
 	 */
 	int (*secure_send)(struct zwave_nwk *nwk, uint16_t dst, const uint8_t *data, uint8_t len);
+	/**
+	 * A NOP or a Request Node Information for this node arrived, which the network layer
+	 * answers itself: they keep a Wake Up period going (5046 clause 8.2.8.2). Optional.
+	 */
+	void (*heard)(struct zwave_nwk *nwk);
 };
 
 /** A controller assigned this return route; it may be direct range. */

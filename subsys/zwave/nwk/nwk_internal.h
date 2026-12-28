@@ -443,6 +443,14 @@ int zwave_nwk_send_nif(struct zwave_nwk *nwk, uint8_t dst, enum zwave_radio_rate
 /** Whether Network Layer Security covers a network command (5046 clause 4.2.7.5). */
 bool zwave_nwk_nls_covered(uint8_t cmd);
 
+/** Tell the application of a NOP or a Request Node Information for this node. */
+static inline void zwave_nwk_heard(struct zwave_nwk *nwk)
+{
+	if (nwk->cb->heard != NULL) {
+		nwk->cb->heard(nwk);
+	}
+}
+
 /** Tell the network to turn NWI mode on for @p minutes, or off with 0 (5006 clause 4.3.2.29). */
 int zwave_nwk_send_nwi_mode(struct zwave_nwk *nwk, uint8_t minutes);
 

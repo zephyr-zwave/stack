@@ -149,7 +149,11 @@ void zwave_nwk_lr_rx(struct zwave_nwk *nwk, const struct zwave_mac_frame *f, con
 	}
 	if (len >= DL_PARAM && p[DL_CC] == ZWAVE_CC_LONG_RANGE) {
 		switch (p[DL_CMD]) {
+		case ZWAVE_LR_CMD_NO_OPERATION:
+			zwave_nwk_heard(nwk);
+			break;
 		case ZWAVE_LR_CMD_REQUEST_NODE_INFO:
+			zwave_nwk_heard(nwk);
 			nif_len = zwave_nwk_lr_nif_encode(nwk->info, ZWAVE_LR_CMD_NODE_INFO, nif,
 							  sizeof(nif));
 			if (nif_len > 0) {

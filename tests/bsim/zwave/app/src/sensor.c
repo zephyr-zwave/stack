@@ -139,6 +139,24 @@ static void test_wake_up_period(void)
 	CS_SEND(AUTH, 0x84, 0x08);
 	TEST_ASSERT(asleep(), "awake after No More Information");
 
+	/* So do a NOP, a Request Node Information and what the sensor sends. */
+	press();
+	/* No interval: the periodic wake-up would get in the way. */
+	CS_SEND(AUTH, 0x84, 0x04, 0x00, 0x00, 0x00, CTL);
+	k_sleep(K_SECONDS(9));
+	CTL_SEND(0x00);
+	k_sleep(K_SECONDS(9));
+	TEST_ASSERT(!asleep(), "asleep within 10 s of a NOP");
+	CTL_SEND(0x01, 0x02);
+	k_sleep(K_SECONDS(9));
+	TEST_ASSERT(!asleep(), "asleep within 10 s of a Request Node Information");
+	/* Nothing S2 is read after this: the report and its repeats are left unread. */
+	zwave_app_battery_update(50);
+	k_sleep(K_SECONDS(9));
+	TEST_ASSERT(!asleep(), "asleep within 10 s of a report");
+	k_sleep(K_SECONDS(30));
+	TEST_ASSERT(asleep(), "awake long after the last frame");
+
 	harness_stop();
 	ZWAVE_TEST_PASS_AND_EXIT("wake_up_period");
 }

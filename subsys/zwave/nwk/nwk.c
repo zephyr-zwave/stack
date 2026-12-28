@@ -952,6 +952,7 @@ static void handle_dlpdu(struct zwave_nwk *nwk, const struct zwave_mac_frame *f,
 		return;
 	}
 	if (len == 0 || p[DL_CC] == ZWAVE_CC_NO_OPERATION) {
+		zwave_nwk_heard(nwk);
 		return;
 	}
 	if (p[DL_CC] >= ZWAVE_CC_FIRST_APP) {
@@ -1032,6 +1033,7 @@ static void handle_dlpdu(struct zwave_nwk *nwk, const struct zwave_mac_frame *f,
 			int nif_len = zwave_nwk_nif_encode(nwk->info, zwave_mac_ch3(&nwk->mac), nif,
 							   sizeof(nif));
 
+			zwave_nwk_heard(nwk);
 			if (nwk->learning && !nwk->learn_included) {
 				(void)zwave_nwk_send_nif(nwk, f->src, f->rate);
 			} else if (nif_len > 0) {
