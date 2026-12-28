@@ -51,6 +51,7 @@ static void before(void)
 {
 	memset(&cs, 0, sizeof(cs));
 	harness_start(&info, &cb);
+	zwave_app_lock_bolt(true);
 	zwave_app_lock_update(true);
 	k_sleep(SETTLE);
 	lock_cb_state = -1;
@@ -229,8 +230,45 @@ static void test_nif(void)
 	ZWAVE_TEST_PASS_AND_EXIT("nif");
 }
 
+/** While the bolt is not out the door is unsecured; a bolt that comes out secures it. */
+static void test_bolt(void)
+{
+	TEST_START("bolt");
+	before();
+
+	grant(ACCESS);
+
+	zwave_app_lock_bolt(false);
+	k_sleep(SETTLE);
+	TEST_ASSERT(!zwave_app_lock_get(), "locked with the bolt in");
+	CS_SEND(ACCESS, 0x62, 0x02);
+	CS_EXPECT(ACCESS, 0x62, 0x03, 0x00, 0x00, 0x02, 0xFE, 0xFE, 0xFF, 0x00);
+
+	/* Secured by command: still not, until the bolt is out. */
+	CS_SEND(ACCESS, 0x62, 0x01, 0xFF);
+	CS_SEND(ACCESS, 0x20, 0x02);
+	CS_EXPECT(ACCESS, 0x20, 0x03, 0x00, 0xFF, 0x00);
+
+	zwave_app_lock_bolt(true);
+	k_sleep(SETTLE);
+	TEST_ASSERT(zwave_app_lock_get(), "not locked with the bolt out");
+	CS_SEND(ACCESS, 0x62, 0x02);
+	CS_EXPECT(ACCESS, 0x62, 0x03, 0xFF, 0x00, 0x00, 0xFE, 0xFE, 0xFF, 0x00);
+
+	/* Unsecured by command: a bolt pushed in and out again secures it. */
+	CS_SEND(ACCESS, 0x62, 0x01, 0x00);
+	zwave_app_lock_bolt(false);
+	zwave_app_lock_bolt(true);
+	k_sleep(SETTLE);
+	TEST_ASSERT(zwave_app_lock_get(), "a bolt that came out did not lock");
+
+	harness_stop();
+	ZWAVE_TEST_PASS_AND_EXIT("bolt");
+}
+
 static const struct bst_test_instance door_lock_tests[] = {
 	{.test_id = "operation", .test_main_f = test_operation},
+	{.test_id = "bolt", .test_main_f = test_bolt},
 	{.test_id = "configuration_and_capabilities",
 	 .test_main_f = test_configuration_and_capabilities},
 	{.test_id = "basic", .test_main_f = test_basic},

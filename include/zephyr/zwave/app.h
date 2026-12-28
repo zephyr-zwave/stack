@@ -164,9 +164,20 @@ void zwave_app_lock_update(bool locked);
 /**
  * @brief State of the lock; locked until told otherwise.
  *
- * @return Whether it is locked.
+ * @return Whether it is locked: set so, with the bolt out.
  */
 bool zwave_app_lock_get(void);
+
+/**
+ * @brief The bolt sensor changed: report it to the Lifeline.
+ *
+ * While the bolt is not out the door is reported unsecured, whatever the lock was set to; a bolt
+ * that comes out secures it. Call it at boot, after zwave_app_resume(), if the bolt is not out.
+ * Needs CONFIG_ZWAVE_APP_DOOR_LOCK.
+ *
+ * @param out Whether the bolt is out.
+ */
+void zwave_app_lock_bolt(bool out);
 
 /**
  * @brief The door opened or closed: report it to the Lifeline. A sleeping node wakes to send.

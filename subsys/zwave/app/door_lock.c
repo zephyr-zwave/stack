@@ -53,14 +53,17 @@
 /** Supported Door Components: the bolt. */
 #define COMPONENT_BOLT          BIT(1)
 
-/**
- * Whether the bolt is out.
- * shortcut: taken as locked at boot, call zwave_app_lock_update() with the bolt's sensor first
- * in a lock that has one.
- */
-static bool locked = true;
+/** Whether the lock was last set to secured. */
+static bool target = true;
+/** Whether the bolt sensor says it is not out. */
+static bool bolt_in;
 
-static uint8_t mode(void)
+static bool secured(void)
+{
+	return target && !bolt_in;
+}
+
+static uint8_t mode(bool locked)
 {
 	return locked ? MODE_SECURED : MODE_UNSECURED;
 }
@@ -68,15 +71,15 @@ static uint8_t mode(void)
 /** Send the Operation Report as the response to @p ctx, or to the Lifeline. */
 static void operation_report(const struct zwave_cc_ctx *ctx, bool lifeline)
 {
-	/* Changes are instant: the target is the current mode and the duration 0. */
+	/* The duration is 0: nothing tells when a bolt that is not out will be. */
 	const uint8_t buf[] = {ZWAVE_CC_DOOR_LOCK,
 			       OPERATION_REPORT,
-			       mode(),
+			       mode(secured()),
 			       NO_HANDLES,
-			       locked ? 0 : CONDITION_BOLT_UNLOCKED,
+			       secured() ? 0 : CONDITION_BOLT_UNLOCKED,
 			       NO_TIMEOUT,
 			       NO_TIMEOUT,
-			       mode(),
+			       mode(target),
 			       0};
 
 	if (lifeline) {
@@ -94,9 +97,9 @@ static enum zwave_cc_status set(const struct zwave_cc_ctx *ctx, const uint8_t *d
 	if (len < 3 || (data[2] != MODE_UNSECURED && data[2] != MODE_SECURED)) {
 		return ZWAVE_CC_FAIL;
 	}
-	locked = data[2] == MODE_SECURED;
+	target = data[2] == MODE_SECURED;
 	if (cb->lock_set != NULL) {
-		cb->lock_set(locked);
+		cb->lock_set(target);
 	}
 	operation_report(ctx, true);
 
@@ -147,7 +150,7 @@ static enum zwave_cc_status handle(const struct zwave_cc_ctx *ctx, const uint8_t
 static enum zwave_cc_status basic_handle(const struct zwave_cc_ctx *ctx, const uint8_t *data,
 					 uint8_t len)
 {
-	const uint8_t report[] = {ZWAVE_CC_BASIC, BASIC_REPORT, mode(), mode(), 0};
+	const uint8_t report[] = {ZWAVE_CC_BASIC, BASIC_REPORT, mode(secured()), mode(target), 0};
 
 	switch (data[1]) {
 	case BASIC_SET:
@@ -170,15 +173,22 @@ static void local_report(struct k_work *work)
 
 static K_WORK_DEFINE(local_report_work, local_report);
 
-void zwave_app_lock_update(bool lock)
+void zwave_app_lock_update(bool locked)
 {
-	locked = lock;
+	target = locked;
+	k_work_submit_to_queue(&zwave_app_workq, &local_report_work);
+}
+
+void zwave_app_lock_bolt(bool out)
+{
+	bolt_in = !out;
+	target = target || out;
 	k_work_submit_to_queue(&zwave_app_workq, &local_report_work);
 }
 
 bool zwave_app_lock_get(void)
 {
-	return locked;
+	return secured();
 }
 
 ZWAVE_CC_DEFINE(zwave_cc_door_lock, .cc = ZWAVE_CC_DOOR_LOCK, .version = 4, .in_nif = true,

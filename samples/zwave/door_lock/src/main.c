@@ -4,7 +4,7 @@
 
 /**
  * @file
- * @brief Z-Wave Plus v2 battery door lock: a frequently listening Door Lock whose bolt is led0.
+ * @brief Z-Wave Plus v2 battery door lock: a FLiRS Door Lock on led0, its bolt sensor on sw0.
  */
 
 #include <zephyr/app_version.h>
@@ -26,6 +26,7 @@
 /** Firmware ID; prj.conf puts it in the image, after the Manufacturer ID. */
 #define FIRMWARE_ID           0x0003
 
+static const struct gpio_dt_spec bolt_sensor = GPIO_DT_SPEC_GET(DT_ALIAS(sw0), gpios);
 /** On while the door is locked. */
 static const struct gpio_dt_spec bolt_led = GPIO_DT_SPEC_GET(DT_ALIAS(led0), gpios);
 
@@ -45,10 +46,19 @@ static const struct zwave_app_info info = {
 	.hw_version = 1,
 };
 
-static void on_lock(bool locked)
+/** Show what the lock is now, which needs the bolt out to be locked. */
+static void show(void)
 {
+	bool locked = zwave_app_lock_get();
+
 	gpio_pin_set_dt(&bolt_led, locked);
 	printk("door %s\n", locked ? "locked" : "unlocked");
+}
+
+static void on_lock(bool locked)
+{
+	ARG_UNUSED(locked);
+	show();
 }
 
 static const struct zwave_app_cb cb = {
@@ -57,27 +67,17 @@ static const struct zwave_app_cb cb = {
 	.identify = node_identify,
 };
 
-/** Turn the lock by hand. */
-static void turn(void)
+/** sw0 stands in for the bolt sensor: held, the bolt is not out. */
+static void bolt(bool out)
 {
-	bool locked = !zwave_app_lock_get();
-
-	on_lock(locked);
-	zwave_app_lock_update(locked);
+	zwave_app_lock_bolt(out);
+	show();
 }
-
-/** Button work: the stack sends, so not from the input thread. */
-static void turn_work_fn(struct k_work *work)
-{
-	turn();
-}
-
-static K_WORK_DEFINE(turn_work, turn_work_fn);
 
 static void on_input(struct input_event *evt, void *user_data)
 {
-	if (evt->type == INPUT_EV_KEY && evt->code == INPUT_KEY_0 && evt->value) {
-		k_work_submit(&turn_work);
+	if (evt->type == INPUT_EV_KEY && evt->code == INPUT_KEY_0) {
+		bolt(!evt->value);
 	}
 }
 
@@ -86,7 +86,8 @@ INPUT_CALLBACK_DEFINE(NULL, on_input, NULL);
 #if defined(CONFIG_SHELL)
 static int cmd_turn(const struct shell *sh, size_t argc, char **argv)
 {
-	turn();
+	zwave_app_lock_update(!zwave_app_lock_get());
+	show();
 	return 0;
 }
 
@@ -106,6 +107,10 @@ int main(void)
 
 	ret = node_start(&info, &cb);
 	if (ret == 0) {
+		/* An edge tells of later changes only. */
+		if (gpio_pin_get_dt(&bolt_sensor) > 0) {
+			bolt(false);
+		}
 		battery_start();
 	}
 
