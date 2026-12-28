@@ -248,6 +248,117 @@ static void test_presentation_included(void)
 	ZWAVE_TEST_PASS_AND_EXIT("presentation_included");
 }
 
+/**
+ * 5012 3.55: in learn mode, a multicast Assign IDs and one with a NodeID above 232 are ignored.
+ */
+static void test_assign_id_invalid(void)
+{
+	int err;
+	TEST_START("assign_id_invalid");
+	before();
+
+	uint8_t assign[] = {ZWAVE_CC_PROTOCOL, ZWAVE_CMD_ASSIGN_ID, NODE_B, 0xC0, 0xFF, 0xEE, 0x01};
+	uint32_t random_home;
+
+	err = zwave_nwk_learn_mode(&nwk_b, true);
+	TEST_ASSERT(err == 0, "zwave_nwk_learn_mode failed (err %d)", err);
+	k_sleep(SETTLE);
+	random_home = zwave_nwk_home_id(&nwk_b);
+	err = zwave_mac_set_address(&ctl, random_home, CTL);
+	TEST_ASSERT(err == 0, "zwave_mac_set_address failed (err %d)", err);
+
+	/* A multicast has no NodeID 0 in its mask: to all of them, then. */
+	TEST_ASSERT(ctl_send(ZWAVE_NODE_ID_BROADCAST, assign, sizeof(assign), false) == 0,
+		    "not sent");
+	k_sleep(SETTLE);
+	TEST_ASSERT(zwave_nwk_node_id(&nwk_b) == 0, "a broadcast Assign IDs was taken");
+	assign[DL_PARAM] = ZWAVE_NODE_ID_MAX + 1;
+	TEST_ASSERT(ctl_send(0, assign, sizeof(assign), true) == 0, "not acknowledged");
+	k_sleep(SETTLE);
+	TEST_ASSERT(zwave_nwk_node_id(&nwk_b) == 0, "NodeID 233 was taken");
+
+	/* It was in learn mode all along. */
+	assign[DL_PARAM] = NODE_B;
+	TEST_ASSERT(ctl_send(0, assign, sizeof(assign), true) == 0, "not acknowledged");
+	k_sleep(SETTLE);
+	TEST_ASSERT(zwave_nwk_node_id(&nwk_b) == NODE_B, "not taken");
+
+	after();
+	ZWAVE_TEST_PASS_AND_EXIT("assign_id_invalid");
+}
+
+/**
+ * 5012 3.56, 3.57, 3.60, 3.61, 3.64: an end node ignores a multicast Find or Get Nodes in Range
+ * and Request NIF, and the commands that are for controllers.
+ */
+static void test_group_ignored(void)
+{
+	int err;
+	TEST_START("group_ignored");
+	before();
+
+	static const uint8_t find[] = {
+		ZWAVE_CC_PROTOCOL, ZWAVE_CMD_FIND_NODES_IN_RANGE, 0x81, 0x01, 0x00, 0x02};
+	static const uint8_t get[] = {ZWAVE_CC_PROTOCOL, ZWAVE_CMD_GET_NODES_IN_RANGE, 0x00};
+	static const uint8_t request[] = {ZWAVE_CC_PROTOCOL, ZWAVE_CMD_REQUEST_NODE_INFO};
+	/* Transfer Node Information and Range Information, and New Range Registered. */
+	static const uint8_t node_info[] = {
+		ZWAVE_CC_PROTOCOL, ZWAVE_CMD_TRANSFER_NODE_INFO, 1, 5, 0xD3, 0x1C, 0, 0x10, 0x01};
+	static const uint8_t range[] = {
+		ZWAVE_CC_PROTOCOL, ZWAVE_CMD_TRANSFER_RANGE_INFO, 2, 5, 1, 0x01};
+	static const uint8_t registered[] = {ZWAVE_CC_PROTOCOL, ZWAVE_CMD_NEW_RANGE_REGISTERED, 5,
+					     1, 0x01};
+	static const struct {
+		const uint8_t *data;
+		uint8_t len;
+	} group[] =
+		{
+			{find, sizeof(find)},
+			{get, sizeof(get)},
+			{request, sizeof(request)},
+		},
+	  controllers[] = {
+		  {node_info, sizeof(node_info)},
+		  {range, sizeof(range)},
+		  {registered, sizeof(registered)},
+	  };
+	const uint8_t mask[ZWAVE_MAC_MCAST_MASK_SIZE] = {BIT(NODE_C - 1)};
+
+	ctl_log_len = 0;
+	for (size_t i = 0; i < ARRAY_SIZE(group); i++) {
+		const struct zwave_mac_tx tx = {
+			.seq = i + 1,
+			.channel = EU_CH_R3,
+			.rate = ZWAVE_RADIO_RATE_R3,
+			.mcast_mask = mask,
+			.payload = group[i].data,
+			.payload_len = group[i].len,
+		};
+
+		err = zwave_mac_send(&ctl, &tx);
+		TEST_ASSERT(err == 0, "zwave_mac_send failed (err %d)", err);
+		k_sleep(SETTLE);
+		TEST_ASSERT(ctl_send(ZWAVE_NODE_ID_BROADCAST, group[i].data, group[i].len, false) ==
+				    0,
+			    "case %zu", i);
+		k_sleep(SETTLE);
+	}
+	for (size_t i = 0; i < ARRAY_SIZE(controllers); i++) {
+		TEST_ASSERT(ctl_send(NODE_C, controllers[i].data, controllers[i].len, true) == 0,
+			    "case %zu", i);
+		k_sleep(SETTLE);
+	}
+	TEST_ASSERT(ctl_log_len == 0, "%zu frames from the node", ctl_log_len);
+
+	/* It hears, and answers what is for it alone. */
+	TEST_ASSERT(ctl_send(NODE_C, get, sizeof(get), true) == 0, "not acknowledged");
+	k_sleep(SETTLE);
+	TEST_ASSERT(ctl_count(ZWAVE_CMD_NODE_RANGE_INFO) == 1, "no Range Info");
+
+	after();
+	ZWAVE_TEST_PASS_AND_EXIT("group_ignored");
+}
+
 /** 5012 3.56: a malformed Find Nodes in Range is ignored. */
 static void test_find_nodes_invalid(void)
 {
@@ -578,6 +689,8 @@ static const struct bst_test_instance nwk_inclusion_tests[] = {
 	{.test_id = "half_exclusion", .test_main_f = test_half_exclusion},
 	{.test_id = "presentation_included", .test_main_f = test_presentation_included},
 	{.test_id = "find_nodes_invalid", .test_main_f = test_find_nodes_invalid},
+	{.test_id = "assign_id_invalid", .test_main_f = test_assign_id_invalid},
+	{.test_id = "group_ignored", .test_main_f = test_group_ignored},
 	{.test_id = "learn_timeout", .test_main_f = test_learn_timeout},
 	{.test_id = "learn_restart", .test_main_f = test_learn_restart},
 	{.test_id = "inclusion_interrupted", .test_main_f = test_inclusion_interrupted},

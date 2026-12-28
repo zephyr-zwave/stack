@@ -1,0 +1,236 @@
+/*
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+/**
+ * @file
+ * @brief What the controller must ignore or take no for an answer from (5012 3.55 to 3.66).
+ *
+ * Device 0 is the controller and the test. Device 1 is another controller, played by the test: the
+ * network layer of an end node with the Node Information Frame of a controller is added, then a
+ * bare MAC in its place sends what a real one would not.
+ */
+
+#include <string.h>
+#include <bsim_args_runner.h>
+#include <zephyr/drivers/zwave_radio.h>
+#include <zephyr/kernel.h>
+#include <zephyr/zwave/controller.h>
+#include <zephyr/zwave/nwk.h>
+#include "nwk_internal.h"
+#include "zwave_test.h"
+
+/** NodeID of the controller, and of the other one. */
+#define CTL                1
+#define PEER               2
+/** NodeIDs it registers: with a broadcast, then to the controller alone. */
+#define BY_BROADCAST       5
+#define BY_SINGLECAST      6
+/** When the other controller joins, and when it sends, in s. */
+#define JOIN_S             2
+#define REGISTER_S         30
+#define RESERVE_S          34
+#define SET_SUC_S          38
+/** Time for a command and what it brings about. */
+#define SETTLE             K_MSEC(500)
+/** Offset of a command's first parameter. */
+#define PARAM              2
+/** Generic Device Classes. */
+#define GENERIC_CONTROLLER 0x02
+#define GENERIC_SWITCH     0x10
+
+static const struct device *const radio = DEVICE_DT_GET(DT_CHOSEN(zephyr_zwave_radio));
+
+/** What both controllers advertise. */
+static const struct zwave_nwk_node_info ctl_info = {
+	.basic = ZWAVE_NWK_BASIC_STATIC_CONTROLLER,
+	.generic = GENERIC_CONTROLLER,
+};
+
+static struct zwave_nwk nwk;
+static struct zwave_ctl ctl;
+
+/** Controller events, and the NodeIDs it was told of. */
+static int added, refused, registered_count;
+static uint16_t registered_id;
+
+static void ctl_event(struct zwave_ctl *c, enum zwave_ctl_event event, uint16_t node_id)
+{
+	ARG_UNUSED(c);
+
+	added += event == ZWAVE_CTL_EVT_NODE_ADDED && node_id == PEER;
+	refused += event == ZWAVE_CTL_EVT_SUC_REFUSED && node_id == PEER;
+}
+
+static void ctl_registered(struct zwave_ctl *c, uint16_t node_id, const struct zwave_ctl_nif *nif)
+{
+	ARG_UNUSED(c);
+	ARG_UNUSED(nif);
+
+	registered_count++;
+	registered_id = node_id;
+}
+
+static void nwk_rx(struct zwave_nwk *n, const struct zwave_nwk_rx *rx)
+{
+	ARG_UNUSED(n);
+	ARG_UNUSED(rx);
+}
+
+static void nwk_event(struct zwave_nwk *n, enum zwave_nwk_event event)
+{
+	ARG_UNUSED(n);
+	ARG_UNUSED(event);
+}
+
+static const struct zwave_nwk_cb nwk_cb = {.rx = nwk_rx, .event = nwk_event};
+static const struct zwave_ctl_cb ctl_cb = {.event = ctl_event, .registered = ctl_registered};
+
+static void sleep_until(uint32_t s)
+{
+	k_sleep(K_TIMEOUT_ABS_MS(s * MSEC_PER_SEC));
+}
+
+static void test_negative(void)
+{
+	struct zwave_ctl_role role;
+	int err;
+
+	TEST_START("negative");
+	err = zwave_ctl_init(&ctl, &nwk, radio, &ctl_info, &nwk_cb, &ctl_cb);
+	TEST_ASSERT(err == 0, "zwave_ctl_init failed (err %d)", err);
+	err = zwave_ctl_start(&ctl);
+	TEST_ASSERT(err == 0, "zwave_ctl_start failed (err %d)", err);
+	sleep_until(JOIN_S);
+	err = zwave_ctl_add_node(&ctl, ZWAVE_CTL_DIRECT);
+	TEST_ASSERT(err == 0, "zwave_ctl_add_node failed (err %d)", err);
+
+	/* 3.63: New Node Registered counts to the controller alone. */
+	sleep_until(RESERVE_S - 1);
+	TEST_ASSERT(added == 1, "the other controller was not added");
+	TEST_ASSERT(registered_count == 1, "%d registered", registered_count);
+	TEST_ASSERT(registered_id == BY_SINGLECAST, "NodeID %u", registered_id);
+	TEST_ASSERT(zwave_ctl_node(&ctl, BY_BROADCAST, NULL) == -ENOENT, "a broadcast was taken");
+
+	/* 3.65: the other controller says no to the SUC role. */
+	sleep_until(SET_SUC_S - 1);
+	err = zwave_ctl_set_suc(&ctl, CTL, false);
+	TEST_ASSERT(err == 0, "zwave_ctl_set_suc failed (err %d)", err);
+	err = zwave_ctl_set_suc(&ctl, PEER, true);
+	TEST_ASSERT(err == 0, "zwave_ctl_set_suc failed (err %d)", err);
+	sleep_until(SET_SUC_S + 2);
+	TEST_ASSERT(refused == 1, "no refusal told");
+	zwave_ctl_get_role(&ctl, &role);
+	TEST_ASSERT(role.suc_id == 0, "SUC %u", role.suc_id);
+	ZWAVE_TEST_PASS_AND_EXIT("negative");
+}
+
+/** The other controller's MAC, once it is in the network. */
+static struct zwave_mac mac;
+
+/** How often each of these commands came in. */
+static atomic_t reserved_ids, set_suc;
+
+static void peer_rx(struct zwave_mac *m, const struct zwave_mac_frame *f, void *user_data)
+{
+	ARG_UNUSED(m);
+	ARG_UNUSED(user_data);
+
+	if (f->payload_len >= PARAM && f->payload[0] == ZWAVE_CC_PROTOCOL) {
+		if (f->payload[1] == ZWAVE_CMD_RESERVED_IDS) {
+			atomic_inc(&reserved_ids);
+		} else if (f->payload[1] == ZWAVE_CMD_SET_SUC) {
+			atomic_inc(&set_suc);
+		}
+	}
+}
+
+/** Send to the controller, or to all. */
+static void peer_send(uint8_t dst, const uint8_t *data, uint8_t len)
+{
+	static uint8_t seq;
+	const struct zwave_mac_tx tx = {
+		.dst = dst,
+		.seq = ++seq,
+		.ack_req = dst != ZWAVE_NODE_ID_BROADCAST,
+		.channel = 1,
+		.rate = ZWAVE_RADIO_RATE_R2,
+		.payload = data,
+		.payload_len = len,
+	};
+	int err = zwave_mac_send(&mac, &tx);
+
+	TEST_ASSERT(err == 0, "zwave_mac_send failed (err %d)", err);
+	k_sleep(SETTLE);
+}
+
+/** Register a switch, with New Node Registered. */
+static void peer_register(uint8_t dst, uint8_t id)
+{
+	static const struct zwave_nwk_node_info info = {.generic = GENERIC_SWITCH};
+	uint8_t nif[ZWAVE_RADIO_MAX_FRAME_SIZE];
+	uint8_t cmd[ZWAVE_RADIO_MAX_FRAME_SIZE] = {ZWAVE_CC_PROTOCOL, ZWAVE_CMD_NEW_NODE_REGISTERED,
+						   id};
+	int len = zwave_nwk_nif_encode(&info, false, nif, sizeof(nif));
+
+	TEST_ASSERT(len > PARAM, "zwave_nwk_nif_encode failed (%d)", len);
+	/* The NodeID, then what follows the command in a Node Information Frame. */
+	memcpy(&cmd[PARAM + 1], &nif[PARAM], len - PARAM);
+	peer_send(dst, cmd, len + 1);
+}
+
+static void test_peer(void)
+{
+	static const uint8_t reserve[] = {ZWAVE_CC_PROTOCOL, ZWAVE_CMD_RESERVE_NODE_IDS, 1};
+	static const uint8_t refuse[] = {ZWAVE_CC_PROTOCOL, ZWAVE_CMD_SET_SUC_ACK, 0, 0};
+	uint32_t home;
+	int err;
+
+	err = zwave_nwk_init(&nwk, radio, &ctl_info, &nwk_cb);
+	TEST_ASSERT(err == 0, "zwave_nwk_init failed (err %d)", err);
+	err = zwave_nwk_start(&nwk, 0, 0);
+	TEST_ASSERT(err == 0, "zwave_nwk_start failed (err %d)", err);
+	sleep_until(JOIN_S + 1);
+	err = zwave_nwk_learn_mode(&nwk, true);
+	TEST_ASSERT(err == 0, "zwave_nwk_learn_mode failed (err %d)", err);
+
+	/* The node list it does not take has timed out by now. */
+	sleep_until(REGISTER_S - 1);
+	TEST_ASSERT(zwave_nwk_node_id(&nwk) == PEER, "not added");
+	home = zwave_nwk_home_id(&nwk);
+	(void)zwave_radio_stop(radio);
+	err = zwave_mac_init(&mac, radio, peer_rx, NULL);
+	TEST_ASSERT(err == 0, "zwave_mac_init failed (err %d)", err);
+	err = zwave_mac_set_address(&mac, home, PEER);
+	TEST_ASSERT(err == 0, "zwave_mac_set_address failed (err %d)", err);
+	err = zwave_mac_start(&mac);
+	TEST_ASSERT(err == 0, "zwave_mac_start failed (err %d)", err);
+
+	sleep_until(REGISTER_S);
+	peer_register(ZWAVE_NODE_ID_BROADCAST, BY_BROADCAST);
+	peer_register(CTL, BY_SINGLECAST);
+
+	/* 3.59: and so do the other commands between controllers. */
+	sleep_until(RESERVE_S);
+	peer_send(ZWAVE_NODE_ID_BROADCAST, reserve, sizeof(reserve));
+	TEST_ASSERT(atomic_get(&reserved_ids) == 0, "a broadcast was answered");
+	peer_send(CTL, reserve, sizeof(reserve));
+	TEST_ASSERT(atomic_get(&reserved_ids) == 1, "no Reserved IDs");
+
+	while (atomic_get(&set_suc) == 0) {
+		k_sleep(SETTLE);
+	}
+	peer_send(CTL, refuse, sizeof(refuse));
+	TEST_PASS("peer");
+}
+
+static const struct bst_test_instance negative_tests[] = {
+	{.test_id = "negative", .test_main_f = test_negative},
+	{.test_id = "peer", .test_main_f = test_peer},
+	BSTEST_END_MARKER,
+};
+
+struct bst_test_list *test_negative_install(struct bst_test_list *tests)
+{
+	return bst_add_tests(tests, negative_tests);
+}
