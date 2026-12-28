@@ -40,18 +40,37 @@ Release builds on a `zgm230_rb4205b`, with the Serial API sample as controller a
   Not reproduced in two further tries, and the cause is not known.
 - Not done: a low battery (only simulated), Long Range with the siren and door sensor.
 
-### 3. Needs the product's owner
+### 3. Protocol certification of the stack
 
-7. Z-Wave Alliance membership, Manufacturer ID, access to the certification tool, a test lab.
-8. Hardware: bolt and its sensor, siren, door contact, batteries; own firmware signing key.
-9. Label with DSK and QR code (7.2.6.8.7).
+From the Alliance's [Certification Overview](https://z-wavealliance.org/certification-overview/),
+version 0.9.5 of January 2024: check the current one. Since December 2024 a consumer product on an
+800 series chip, which the ZG23 is, has to be built on a certified protocol version. So this comes
+before any of the applications.
 
-### 4. After 7
+7. Z-Wave Alliance membership and Manufacturer ID.
+8. Ask for access to the Z-Wave Test System, which tests the MAC and network layers. Run it against
+   the stack and fix what it finds.
+9. Submit the stack as a protocol product, verified by a test lab: 39600 USD with the full test
+   suite, 27600 USD for one region (guide prices of 2024). Long Range costs extra.
 
-10. Run the certification tool against each application and fix what it finds. Do this first for the
+A later change of a protocol that is not the Alliance's own source code is a new certification.
+
+The controller sample alone would then be a "hardware platform" (1600 USD): it may do nothing but
+radio and Serial API, and may not be sold with uncertified software.
+
+### 4. Needs the product's owner
+
+10. Access to the certification tool (CTT), a test lab.
+11. Hardware: bolt and its sensor, siren, door contact, batteries; own firmware signing key.
+12. Label with DSK and QR code (7.2.6.8.7).
+
+### 5. After 10, and certified only after 9
+
+13. Run the certification tool against each application and fix what it finds. Do this first for the
     light: what it finds in the shared stack concerns all.
 
 ## The controller
 
-Certifying it means certifying the module with a host that meets the gateway or generic controller
-device type. Decide whether that is a goal: the module alone has no more 5046 work known.
+On its own it is a hardware platform (step 3). A whole controller is the module with a host that
+meets the gateway or generic controller device type (6600 USD). Decide whether either is a goal: the
+module has no more 5046 work known.
