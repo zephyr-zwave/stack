@@ -202,6 +202,10 @@ struct zwave_ctl {
 	uint8_t nls[ZWAVE_NWK_NODE_MASK_SIZE];
 	uint8_t peer;
 	uint8_t copy_seq;
+	/** Sequence number of the last Command Complete from @ref peer, or 0. */
+	uint8_t done_seq;
+	/** Command and sequence number of the last node or range transferred to this one. */
+	uint16_t taken;
 	uint16_t copy_at;
 	uint8_t seen[ZWAVE_NWK_NODE_MASK_SIZE];
 	uint8_t ccs[ZWAVE_NWK_MAX_NIF_CCS];

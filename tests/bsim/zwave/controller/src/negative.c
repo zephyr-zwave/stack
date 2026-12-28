@@ -15,6 +15,7 @@
 #include <bsim_args_runner.h>
 #include <zephyr/drivers/zwave_radio.h>
 #include <zephyr/kernel.h>
+#include <zephyr/sys/byteorder.h>
 #include <zephyr/zwave/controller.h>
 #include <zephyr/zwave/nwk.h>
 #include "nwk_internal.h"
@@ -30,7 +31,9 @@
 #define JOIN_S             2
 #define REGISTER_S         30
 #define RESERVE_S          34
-#define SET_SUC_S          38
+#define UPDATE_S           38
+/* Once the node list that is not taken to its end has timed out. */
+#define SET_SUC_S          54
 /** Time for a command and what it brings about. */
 #define SETTLE             K_MSEC(500)
 /** Offset of a command's first parameter. */
@@ -128,8 +131,10 @@ static void test_negative(void)
 /** The other controller's MAC, once it is in the network. */
 static struct zwave_mac mac;
 
-/** How often each of these commands came in. */
-static atomic_t reserved_ids, set_suc;
+/** How often each of these commands came in, and any from the controller. */
+static atomic_t reserved_ids, set_suc, completes, commands;
+/** The last NodeID and HomeID a Node Information Frame came from. */
+static uint32_t nif_home;
 
 static void peer_rx(struct zwave_mac *m, const struct zwave_mac_frame *f, void *user_data)
 {
@@ -137,6 +142,12 @@ static void peer_rx(struct zwave_mac *m, const struct zwave_mac_frame *f, void *
 	ARG_UNUSED(user_data);
 
 	if (f->payload_len >= PARAM && f->payload[0] == ZWAVE_CC_PROTOCOL) {
+		atomic_inc(&commands);
+		if (f->payload[1] == ZWAVE_CMD_NODE_INFO) {
+			nif_home = f->home_id;
+		} else if (f->payload[1] == ZWAVE_CMD_COMMAND_COMPLETE) {
+			atomic_inc(&completes);
+		}
 		if (f->payload[1] == ZWAVE_CMD_RESERVED_IDS) {
 			atomic_inc(&reserved_ids);
 		} else if (f->payload[1] == ZWAVE_CMD_SET_SUC) {
@@ -183,6 +194,8 @@ static void test_peer(void)
 {
 	static const uint8_t reserve[] = {ZWAVE_CC_PROTOCOL, ZWAVE_CMD_RESERVE_NODE_IDS, 1};
 	static const uint8_t refuse[] = {ZWAVE_CC_PROTOCOL, ZWAVE_CMD_SET_SUC_ACK, 0, 0};
+	static const uint8_t update[] = {ZWAVE_CC_PROTOCOL, ZWAVE_CMD_UPDATE_START};
+	uint8_t complete[] = {ZWAVE_CC_PROTOCOL, ZWAVE_CMD_COMMAND_COMPLETE, 7};
 	uint32_t home;
 	int err;
 
@@ -217,6 +230,19 @@ static void test_peer(void)
 	peer_send(CTL, reserve, sizeof(reserve));
 	TEST_ASSERT(atomic_get(&reserved_ids) == 1, "no Reserved IDs");
 
+	/* 3.59: a Command Complete sent twice moves the node list on once. */
+	sleep_until(UPDATE_S);
+	atomic_set(&commands, 0);
+	peer_send(CTL, update, sizeof(update));
+	TEST_ASSERT(atomic_get(&commands) == 1, "no node list");
+	peer_send(CTL, complete, sizeof(complete));
+	TEST_ASSERT(atomic_get(&commands) == 2, "not moved on");
+	peer_send(CTL, complete, sizeof(complete));
+	TEST_ASSERT(atomic_get(&commands) == 2, "moved on twice");
+	complete[PARAM]++;
+	peer_send(CTL, complete, sizeof(complete));
+	TEST_ASSERT(atomic_get(&commands) == 3, "not moved on");
+
 	while (atomic_get(&set_suc) == 0) {
 		k_sleep(SETTLE);
 	}
@@ -224,7 +250,72 @@ static void test_peer(void)
 	TEST_PASS("peer");
 }
 
+/** The controller and the test: it joins the network of the other one, which sends it nodes. */
+static void test_learner(void)
+{
+	int err;
+
+	TEST_START("learner");
+	err = zwave_ctl_init(&ctl, &nwk, radio, &ctl_info, &nwk_cb, &ctl_cb);
+	TEST_ASSERT(err == 0, "zwave_ctl_init failed (err %d)", err);
+	err = zwave_ctl_start(&ctl);
+	TEST_ASSERT(err == 0, "zwave_ctl_start failed (err %d)", err);
+	sleep_until(JOIN_S);
+	err = zwave_ctl_learn_mode(&ctl, ZWAVE_CTL_LEARN_JOIN);
+	TEST_ASSERT(err == 0, "zwave_ctl_learn_mode failed (err %d)", err);
+	TEST_PASS("learner");
+}
+
+/** Send a switch with Transfer Node Information. */
+static void peer_transfer(uint8_t seq, uint8_t id)
+{
+	static const struct zwave_nwk_node_info info = {.generic = GENERIC_SWITCH};
+	uint8_t nif[ZWAVE_RADIO_MAX_FRAME_SIZE];
+	uint8_t cmd[ZWAVE_RADIO_MAX_FRAME_SIZE] = {ZWAVE_CC_PROTOCOL, ZWAVE_CMD_TRANSFER_NODE_INFO,
+						   seq, id};
+	int len = zwave_nwk_nif_encode(&info, false, nif, sizeof(nif));
+
+	TEST_ASSERT(len > PARAM, "zwave_nwk_nif_encode failed (%d)", len);
+	memcpy(&cmd[PARAM + 2], &nif[PARAM], len - PARAM);
+	peer_send(PEER, cmd, len + 2);
+}
+
+/** 3.60, 3.61: a transfer sent twice is taken, and answered, once. */
+static void test_giver(void)
+{
+	/* Assign IDs: NodeID 2 in the HomeID that follows. */
+	static const uint8_t assign[] = {
+		ZWAVE_CC_PROTOCOL, ZWAVE_CMD_ASSIGN_ID, PEER, 0xC0, 0xFF, 0xEE, 0x01};
+	static const uint8_t get[] = {ZWAVE_CC_PROTOCOL, ZWAVE_CMD_GET_NODES_IN_RANGE, 0x00};
+	int err;
+
+	err = zwave_mac_init(&mac, radio, peer_rx, NULL);
+	TEST_ASSERT(err == 0, "zwave_mac_init failed (err %d)", err);
+	zwave_mac_set_promiscuous(&mac, true);
+	err = zwave_mac_start(&mac);
+	TEST_ASSERT(err == 0, "zwave_mac_start failed (err %d)", err);
+	sleep_until(JOIN_S + 1);
+	TEST_ASSERT(nif_home != 0, "no Node Information Frame");
+	err = zwave_mac_set_address(&mac, nif_home, CTL);
+	TEST_ASSERT(err == 0, "zwave_mac_set_address failed (err %d)", err);
+	peer_send(0, assign, sizeof(assign));
+	err = zwave_mac_set_address(&mac, sys_get_be32(&assign[PARAM + 1]), CTL);
+	TEST_ASSERT(err == 0, "zwave_mac_set_address failed (err %d)", err);
+	/* With this, it is included. */
+	peer_send(PEER, get, sizeof(get));
+
+	peer_transfer(7, BY_BROADCAST);
+	TEST_ASSERT(atomic_get(&completes) == 1, "no Command Complete");
+	peer_transfer(7, BY_BROADCAST);
+	TEST_ASSERT(atomic_get(&completes) == 1, "a duplicate was answered");
+	peer_transfer(8, BY_SINGLECAST);
+	TEST_ASSERT(atomic_get(&completes) == 2, "no Command Complete");
+	TEST_PASS("giver");
+}
+
 static const struct bst_test_instance negative_tests[] = {
+	{.test_id = "learner", .test_main_f = test_learner},
+	{.test_id = "giver", .test_main_f = test_giver},
 	{.test_id = "negative", .test_main_f = test_negative},
 	{.test_id = "peer", .test_main_f = test_peer},
 	BSTEST_END_MARKER,

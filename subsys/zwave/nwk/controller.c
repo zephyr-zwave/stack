@@ -1083,6 +1083,7 @@ static void copy_start(struct zwave_ctl *ctl, uint8_t peer)
 	ctl->peer = peer;
 	ctl->copy_at = 0;
 	ctl->copy_seq = sys_rand32_get();
+	ctl->done_seq = 0;
 	copy_next(ctl);
 }
 
@@ -1798,6 +1799,16 @@ static void learn_rx(struct zwave_ctl *ctl, uint8_t src, const uint8_t *p, uint8
 		/* From now on, only this. */
 		(void)zwave_nwk_learn(ctl->nwk, false);
 	}
+	if (p[DL_CMD] == ZWAVE_CMD_TRANSFER_NODE_INFO ||
+	    p[DL_CMD] == ZWAVE_CMD_TRANSFER_RANGE_INFO) {
+		/* The same number again is the same command (5006 clause 4.3.2.9.1). */
+		const uint16_t taken = sys_get_be16(&p[DL_CMD]);
+
+		if (taken == ctl->taken) {
+			return;
+		}
+		ctl->taken = taken;
+	}
 	enter_step(ctl, STEP_TAKE, PEER_TIMEOUT);
 	switch (p[DL_CMD]) {
 	case ZWAVE_CMD_TRANSFER_NODE_INFO:
@@ -2028,7 +2039,10 @@ static void own_rx(struct zwave_ctl *ctl, uint8_t src, const uint8_t *p, uint8_t
 
 	switch (p[DL_CMD]) {
 	case ZWAVE_CMD_COMMAND_COMPLETE:
-		if (ctl->step == STEP_COPY && src == ctl->peer) {
+		/* A number seen before tells of what is done already (5006 clause 4.3.2.7). */
+		if (ctl->step == STEP_COPY && src == ctl->peer &&
+		    (param == 0 || param != ctl->done_seq)) {
+			ctl->done_seq = param;
 			ctl->copy_at++;
 			copy_next(ctl);
 		}
@@ -2206,6 +2220,7 @@ int zwave_ctl_learn_mode(struct zwave_ctl *ctl, enum zwave_ctl_learn learn)
 		ctl->step = STEP_WAIT;
 		ctl->joined = false;
 		memset(ctl->seen, 0, sizeof(ctl->seen));
+		ctl->taken = 0;
 		if (learn == ZWAVE_CTL_LEARN_JOIN && alone) {
 			/* As a node in no network, until it is in another. */
 			zwave_nwk_set_address(ctl->nwk, zwave_nwk_random_home_id(),
