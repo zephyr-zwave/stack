@@ -405,7 +405,47 @@ static void test_beam_ch3_timing(void)
 	ZWAVE_TEST_PASS_AND_EXIT("beam_ch3_timing");
 }
 
+/** 5011 3.51: a continuous beam lasts 300 to 1160 ms, and the frame follows it. */
+static void test_tc5011_3_51(void)
+{
+	int64_t start;
+
+	TEST_START("tc5011_3_51");
+	before();
+
+	start = k_uptime_get();
+	(void)send_a((struct zwave_mac_tx){.dst = NODE_NONE, .wake_up_ms = ZWAVE_MAC_FL_1000MS});
+	TEST_ASSERT(c_log_len > 0, "no frame after the beam");
+	start = c_log[c_log_len - 1].time_ms - start;
+	TEST_ASSERT(start >= 300 && start <= 1160 + FRAME_MS + SLACK_MS, "beam of %lld ms", start);
+
+	after();
+	ZWAVE_TEST_PASS_AND_EXIT("tc5011_3_51");
+}
+
+/** 5011 3.62: a beam with one of the reserved HomeID hashes wakes the node too. */
+static void test_tc5011_3_62(void)
+{
+	static const uint8_t no_hash[] = {0x0A, 0x4A, 0x55};
+
+	TEST_START("tc5011_3_62");
+	before();
+
+	b_sleeps();
+	ARRAY_FOR_EACH(no_hash, i) {
+		TEST_ASSERT(b_answers_beam(NODE_B, no_hash[i]), "not woken by hash 0x%02x",
+			    no_hash[i]);
+		k_msleep(FL_AWAKE_MS + SLACK_MS);
+	}
+	TEST_ASSERT(!b_answers_beam(NODE_B, HOME_ID_HASH ^ 1), "woken by another domain's beam");
+
+	after();
+	ZWAVE_TEST_PASS_AND_EXIT("tc5011_3_62");
+}
+
 static const struct bst_test_instance mac_beam_tests[] = {
+	{.test_id = "tc5011_3_51", .test_main_f = test_tc5011_3_51},
+	{.test_id = "tc5011_3_62", .test_main_f = test_tc5011_3_62},
 	{.test_id = "fl_beam", .test_main_f = test_fl_beam},
 	{.test_id = "fl_send", .test_main_f = test_fl_send},
 	{.test_id = "sleeping", .test_main_f = test_sleeping},

@@ -17,6 +17,8 @@ enum c_mode c_mode;
 
 bool c_ch3;
 
+uint8_t c_ack_type;
+
 struct logged c_log[MAX_LOG];
 
 size_t c_log_len;
@@ -72,6 +74,9 @@ void c_rx(const struct device *dev, const struct zwave_radio_rx_frame *rx, void 
 
 	ack.seq = c_mode == C_ACK_SEQ0 ? 0 : c_mode == C_ACK_WRONG_SEQ ? OTHER_SEQ : f.seq;
 	ack.home_id = c_mode == C_ACK_WRONG_HOME ? OTHER_HOME_ID : HOME_ID;
+	if (c_mode == C_ACK_TYPE) {
+		ack.header_type = c_ack_type;
+	}
 	len = zwave_mac_encode(&ack, rx->rate, psdu, sizeof(psdu));
 	if (c_mode == C_ACK_LATE) {
 		memcpy(late_ack_psdu, psdu, len);
