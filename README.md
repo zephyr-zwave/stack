@@ -6,6 +6,8 @@ ITU-T G.9959. It is a Zephyr module laid out like the Zephyr tree (`include/zeph
 
 ## Workspace
 
+On a fresh Ubuntu 24.04, follow [docs/getting_started.md](docs/getting_started.md). In short:
+
 This repository is a west manifest, laid out like
 [example-application](https://github.com/zephyrproject-rtos/example-application). For a new
 workspace, with SSH access to the private repositories:
