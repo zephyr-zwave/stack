@@ -50,4 +50,11 @@ void zwave_radio_remote_set_deaf(const struct device *dev, uint8_t rates);
  */
 void zwave_radio_remote_set_noise(const struct device *dev, int8_t dbm);
 
+/**
+ * @brief Send the next frame of a remote radio with a wrong FCS.
+ *
+ * @param dev The radio.
+ */
+void zwave_radio_remote_corrupt_fcs(const struct device *dev);
+
 #endif /* ZWAVE_TESTS_BSIM_ZWAVE_RADIO_REMOTE_H_ */

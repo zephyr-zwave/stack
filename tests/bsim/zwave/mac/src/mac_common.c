@@ -86,6 +86,9 @@ void c_rx(const struct device *dev, const struct zwave_radio_rx_frame *rx, void 
 				       CONFIG_ZWAVE_MAC_ACK_WAIT_MARGIN_US / USEC_PER_MSEC + 2));
 		return;
 	}
+	if (c_mode == C_ACK_BAD_FCS) {
+		zwave_radio_remote_corrupt_fcs(radio_c);
+	}
 	err = zwave_radio_tx(radio_c, rx->channel, rx->rate, psdu, len, 0);
 	TEST_ASSERT(err == 0, "zwave_radio_tx failed (err %d)", err);
 }

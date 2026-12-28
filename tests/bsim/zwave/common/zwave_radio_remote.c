@@ -63,6 +63,8 @@ struct remote_data {
 	uint8_t busy;
 	/** Data rates it cannot hear, as a bit mask. */
 	uint8_t deaf;
+	/** The next frame it sends is to have a wrong FCS. */
+	bool bad_fcs;
 	/** Noise it measures, in dBm, or 0 if it cannot. */
 	int8_t noise_dbm;
 };
@@ -224,6 +226,8 @@ static int remote_tx(const struct device *dev, uint8_t channel, enum zwave_radio
 	memcpy(msg.psdu, psdu, MIN(len, sizeof(msg.psdu)));
 
 	k_mutex_lock(&data->lock, K_FOREVER);
+	msg.bad_fcs = data->bad_fcs;
+	data->bad_fcs = false;
 	data->last_tx = msg;
 	ret = remote_request(data, &msg);
 	k_mutex_unlock(&data->lock);
@@ -288,6 +292,13 @@ void zwave_radio_remote_set_noise(const struct device *dev, int8_t dbm)
 	struct remote_data *data = dev->data;
 
 	data->noise_dbm = dbm;
+}
+
+void zwave_radio_remote_corrupt_fcs(const struct device *dev)
+{
+	struct remote_data *data = dev->data;
+
+	data->bad_fcs = true;
 }
 
 void zwave_radio_remote_set_busy(const struct device *dev, uint8_t channels)

@@ -199,6 +199,88 @@ static void test_tc5011_3_17(void)
 	ZWAVE_TEST_PASS_AND_EXIT("tc5011_3_17");
 }
 
+/**
+ * A singlecast and a multicast with a wrong FCS reach nothing and get no ACK, however often; a
+ * good frame then does both.
+ */
+static void bad_fcs(void)
+{
+	static const uint8_t mask[ZWAVE_MAC_MCAST_MASK_SIZE] = {BIT(NODE_B - 1)};
+	struct zwave_mac_frame multicast = to_b();
+
+	multicast.header_type = ZWAVE_MAC_HDR_MULTICAST;
+	multicast.mcast_mask = mask;
+	multicast.mcast_mask_len = sizeof(mask);
+	multicast.ack_req = false;
+
+	encode(to_b());
+	for (int i = 0; i < 3; i++) {
+		zwave_radio_remote_corrupt_fcs(radio_c);
+		generate();
+		k_sleep(SETTLE);
+	}
+	encode(multicast);
+	zwave_radio_remote_corrupt_fcs(radio_c);
+	generate();
+	k_sleep(SETTLE);
+	TEST_ASSERT(c_log_len == 0, "%zu frames from B", c_log_len);
+	TEST_ASSERT(b_rx_len == 0, "B got %zu frames", b_rx_len);
+
+	inject(to_b());
+	TEST_ASSERT(c_log_len == 1 && c_log[0].f.header_type == ZWAVE_MAC_HDR_ACK,
+		    "not acknowledged");
+	TEST_ASSERT(b_rx_len == 1, "B got %zu frames", b_rx_len);
+}
+
+/** 3.21: an 8-bit FCS that is wrong. */
+static void test_tc5011_3_21(void)
+{
+	TEST_START("tc5011_3_21");
+	before();
+	bad_fcs();
+	after();
+	ZWAVE_TEST_PASS_AND_EXIT("tc5011_3_21");
+}
+
+/** 3.22: an ACK with a wrong CRC is no ACK, so the frame is sent again. */
+static void test_tc5011_3_22(void)
+{
+	static const uint8_t nop[] = {0x00};
+
+	TEST_START("tc5011_3_22");
+	before();
+	use_ch3(ZWAVE_RADIO_REGION_JP);
+	c_mode = C_ACK_BAD_FCS;
+	TEST_ASSERT(send_a((struct zwave_mac_tx){.dst = NODE_NONE,
+						 .ack_req = true,
+						 .payload = nop,
+						 .payload_len = sizeof(nop)}) != 0,
+		    "taken as acknowledged");
+	TEST_ASSERT(c_log_len == 3, "%zu transmissions", c_log_len);
+	after();
+	ZWAVE_TEST_PASS_AND_EXIT("tc5011_3_22");
+}
+
+static void test_tc5011_3_46(void)
+{
+	TEST_START("tc5011_3_46");
+	before();
+	bad_fcs();
+	after();
+	ZWAVE_TEST_PASS_AND_EXIT("tc5011_3_46");
+}
+
+/** 3.47: a 16-bit CRC that is wrong. */
+static void test_tc5011_3_47(void)
+{
+	TEST_START("tc5011_3_47");
+	before();
+	use_ch3(ZWAVE_RADIO_REGION_JP);
+	bad_fcs();
+	after();
+	ZWAVE_TEST_PASS_AND_EXIT("tc5011_3_47");
+}
+
 /** 3.25: neither a singlecast nor a multicast of another HomeID is answered or taken. */
 static void test_tc5011_3_25(void)
 {
@@ -494,9 +576,9 @@ static void test_tc5011_3_60(void)
 #define TC(n) {.test_id = "tc5011_" #n, .test_main_f = test_tc5011_##n}
 
 static const struct bst_test_instance test_tc5011[] = {
-	TC(3_09), TC(3_12), TC(3_13), TC(3_15), TC(3_16), TC(3_17),          TC(3_25),
-	TC(3_26), TC(3_29), TC(3_30), TC(3_31), TC(3_32), TC(3_33),          TC(3_35),
-	TC(3_52), TC(3_53), TC(3_54), TC(3_59), TC(3_60), BSTEST_END_MARKER,
+	TC(3_09), TC(3_12), TC(3_13), TC(3_15), TC(3_16), TC(3_17), TC(3_21), TC(3_22),
+	TC(3_46), TC(3_47), TC(3_25), TC(3_26), TC(3_29), TC(3_30), TC(3_31), TC(3_32),
+	TC(3_33), TC(3_35), TC(3_52), TC(3_53), TC(3_54), TC(3_59), TC(3_60), BSTEST_END_MARKER,
 };
 
 struct bst_test_list *test_tc5011_install(struct bst_test_list *tests)

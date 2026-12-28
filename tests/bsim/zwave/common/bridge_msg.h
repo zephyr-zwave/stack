@@ -66,6 +66,8 @@ struct bridge_msg {
 	uint8_t rate;
 	/** Signal strength of the frame. */
 	int8_t rssi_dbm;
+	/** Send the frame with a wrong FCS. */
+	bool bad_fcs;
 	/** Length of @ref psdu. */
 	uint8_t len;
 	/** The frame. */

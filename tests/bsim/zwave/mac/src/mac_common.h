@@ -85,6 +85,8 @@ enum c_mode {
 	C_ACK_WRONG_HOME,
 	/** A frame of header type @ref c_ack_type instead of an ACK. */
 	C_ACK_TYPE,
+	/** ACK with a wrong FCS. */
+	C_ACK_BAD_FCS,
 	/** ACK late: after the ACK wait, during A's backoff (errata 5004 clause 3.3). */
 	C_ACK_LATE,
 };

@@ -72,7 +72,7 @@ manifest:
         - babblesim
     - name: ext_rail_hw_models
       remote: yagoor
-      revision: 7f79c24df94d5396419836350f358a1e711f9991
+      revision: 8afc4a7b1b2a34c15a4a779ebba2406c71039e7d
       path: modules/bsim_hw_models/rail_hw_models
       groups:
         - babblesim

@@ -21,6 +21,7 @@
 #include <bs_tracing.h>
 #include <bsim_args_runner.h>
 
+#include "sl_rail_model.h"
 #include "bridge_msg.h"
 #include "zwave_bridge.h"
 #include "zwave_test.h"
@@ -104,6 +105,9 @@ static int bridge_handle(const struct bridge_msg *msg, struct zwave_radio_beam *
 	case BRIDGE_STOP:
 		return zwave_radio_stop(radio);
 	case BRIDGE_TX:
+		if (msg->bad_fcs) {
+			sl_rail_model_corrupt_fcs();
+		}
 		return zwave_radio_tx(radio, msg->channel, msg->rate, msg->psdu, msg->len,
 				      msg->arg);
 	case BRIDGE_RECEIVE_BEAM:
