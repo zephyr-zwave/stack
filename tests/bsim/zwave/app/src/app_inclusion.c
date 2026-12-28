@@ -124,8 +124,9 @@ static const struct logged *find_explore(uint8_t cmd)
 		const struct logged *l = &ctl.log[i];
 
 		/* Explore header: Version 1, Inclusion Request; HomeID 0; then the DLPDU. */
-		if (l->src == 0 && l->len > 14 && l->data[0] == 0x21 && l->data[12] == 0x01 &&
-		    l->data[13] == cmd) {
+		/* Only Included Node Information, 0x26, is from a node that has a NodeID. */
+		if (l->src == (cmd == 0x26 ? DUT : 0) && l->len > 14 && l->data[0] == 0x21 &&
+		    l->data[12] == 0x01 && l->data[13] == cmd) {
 			/* TTL 4 and no repeater yet: the controller ignores other counts. */
 			TEST_ASSERT(l->data[3] == 0x40, "TTL or Repeater Count");
 			return l;
@@ -217,6 +218,7 @@ static void test_smart_start(void)
 	k_sleep(SETTLE);
 	zwave_mac_set_promiscuous(&ctl.mac, false);
 	TEST_ASSERT(find(&ctl, (const uint8_t[]){0x21}, 1) != NULL, "no Explore Frame");
+	TEST_ASSERT(find_explore(0x26) != NULL, "no Included Node Information");
 	TEST_ASSERT(find_explore(0x27) == NULL, "Prime while included");
 
 	harness_stop();

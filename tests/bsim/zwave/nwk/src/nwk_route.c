@@ -18,6 +18,72 @@
 #include "nwk_common.h"
 
 /**
+ * 5011 3.19 and 3.20: what a source and a repeater send to a node that is off. C is the source,
+ * B the repeater, and NodeID 4 the node that does not answer; the controller listens in.
+ */
+static void route_retries(bool ch3)
+{
+	static const uint8_t nop[] = {ZWAVE_CC_NO_OPERATION};
+	const uint8_t arr[] = {
+		ZWAVE_CC_PROTOCOL, ZWAVE_CMD_ASSIGN_RETURN_ROUTE, 4, 0x01, NODE_B, 0, 0, 0, 0x10};
+
+	include_b();
+	TEST_ASSERT(ctl_send(NODE_C, arr, sizeof(arr), true) == 0, "route not taken");
+	k_sleep(SETTLE);
+	zwave_mac_set_promiscuous(&ctl, true);
+	ctl_log_len = 0;
+	TEST_ASSERT(zwave_nwk_send(&nwk_c, 4, nop, sizeof(nop)) != 0, "delivered to no node");
+	k_sleep(SETTLE);
+	zwave_mac_set_promiscuous(&ctl, false);
+
+	/* Three direct attempts with one number, then the routed frame with another. */
+	TEST_ASSERT(ctl_log_len > 7, "%zu frames", ctl_log_len);
+	for (int i = 0; i < 3; i++) {
+		const struct zwave_mac_frame *f = &ctl_log[i].f;
+
+		TEST_ASSERT(f->src == NODE_C && f->dst == 4 && !f->routed && f->ack_req, "%d", i);
+		TEST_ASSERT(f->seq == ctl_log[0].f.seq, "%d: sequence number %u", i, f->seq);
+	}
+	/* From the source once, as the repeater sending it on tells; from the repeater 3 times. */
+	for (int i = 3; i < 7; i++) {
+		const struct zwave_mac_frame *f = &ctl_log[i].f;
+		struct zwave_nwk_rhdr h;
+		int len = zwave_nwk_rhdr_decode(f->payload, f->payload_len, ch3, &h);
+
+		TEST_ASSERT(f->routed && f->src == NODE_C && f->dst == 4 && !f->ack_req, "%d", i);
+		TEST_ASSERT(len > 0 && !h.reply && h.repeaters == 1, "%d: header", i);
+		TEST_ASSERT(h.hops == (i > 3), "%d: Hops %u", i, h.hops);
+		TEST_ASSERT(f->payload_len == len + sizeof(nop), "%d: DLPDU", i);
+		TEST_ASSERT(f->seq == ctl_log[3].f.seq && f->seq != ctl_log[0].f.seq,
+			    "%d: sequence number %u", i, f->seq);
+	}
+	/* Then the Routed Error, so no fourth time. */
+	TEST_ASSERT(ctl_log[7].f.routed && ctl_log[7].f.src == 4, "no Routed Error");
+}
+
+static void test_route_retries(void)
+{
+	TEST_START("route_retries");
+	before();
+	route_retries(false);
+	after();
+	ZWAVE_TEST_PASS_AND_EXIT("route_retries");
+}
+
+static void test_route_retries_ch3(void)
+{
+	TEST_START("route_retries_ch3");
+	before();
+	after();
+	start_nodes(ZWAVE_RADIO_REGION_JP);
+	ctl_channel = 0;
+	ctl_rate = ZWAVE_RADIO_RATE_R3;
+	route_retries(true);
+	after();
+	ZWAVE_TEST_PASS_AND_EXIT("route_retries_ch3");
+}
+
+/**
  * 5006 4.3.2.12 and 4.5.1.1: an end node out of the controller's range reaches it over its
  * assigned return route once direct transmission fails.
  */
@@ -449,6 +515,8 @@ static void test_slower_route(void)
 
 static const struct bst_test_instance nwk_route_tests[] = {
 	{.test_id = "return_route", .test_main_f = test_return_route},
+	{.test_id = "route_retries", .test_main_f = test_route_retries},
+	{.test_id = "route_retries_ch3", .test_main_f = test_route_retries_ch3},
 	{.test_id = "return_route_forms", .test_main_f = test_return_route_forms},
 	{.test_id = "priority_route", .test_main_f = test_priority_route},
 	{.test_id = "lost", .test_main_f = test_lost},
