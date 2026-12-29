@@ -836,6 +836,14 @@ def lr_send(h):
         # The noise at both ends: the simulated radio cannot measure it
         assert report[20] == report[23] == 0x7F, report.hex()
         h.expect(REQ, 0x04, 0x00, *light, None, 0x20, 0x03, timeout=2000)
+    # Basic Set to it by multicast and to all nodes of Long Range, and what it reports then
+    for value, command in ((0xFF, (0x14, 1, *light)), (0x00, (0x13, *wide(0xFFF)))):
+        assert h.ask(*command, 3, 0x20, 0x01, value, ACK_ONLY, SEND) == b"\1"
+        h.expect(REQ, command[0], SEND, 0x00, timeout=2000)
+        assert h.ask(0x13, *light, 2, 0x20, 0x02, ACK_ONLY, SEND) == b"\1"
+        h.expect(REQ, 0x13, SEND, 0x00, timeout=2000)
+        report = h.expect(REQ, 0x04, 0x00, *light, None, 0x20, 0x03, timeout=2000)
+        assert report[6] == value, report.hex()
     # As long as it may be, and longer
     data = [0x20, 0x01, 0xFF] + [0] * (LR_MAX_DATA - 3)
     assert h.ask(0x13, *light, LR_MAX_DATA, *data, ACK_ONLY, SEND) == b"\1"

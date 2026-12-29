@@ -1357,13 +1357,13 @@ static void send_data_multicast(const uint8_t *p, uint8_t len)
 	const size_t length_at = 1 + count * id_len;
 	const uint8_t *data = &p[length_at + 1];
 	uint8_t data_len;
-	int ret;
+	bool classic = false;
+	int ret = 0;
 
-	/* shortcut: none of Long Range, which has no multicast in 5009; send one by one if asked.
-	 */
 	for (size_t i = 1; i < length_at && i + id_len <= len; i += id_len) {
 		if (IN_RANGE(take_id(&p[i]), 1, ZWAVE_NODE_ID_MAX)) {
 			mask_write(mask, take_id(&p[i]), true);
+			classic = true;
 		}
 	}
 	data_len = len > length_at ? p[length_at] : 0;
@@ -1374,12 +1374,30 @@ static void send_data_multicast(const uint8_t *p, uint8_t len)
 	}
 	respond_byte(CMD_SEND_DATA_MULTICAST, STATUS_OK);
 	atomic_clear(&tx_abort);
-	ret = zwave_nwk_send_tx(&nwk, &(const struct zwave_nwk_tx){
-					      .mcast_mask = mask,
-					      .data = data,
-					      .len = data_len,
-					      .cancel = &tx_abort,
-				      });
+	if (classic) {
+		ret = zwave_nwk_send_tx(&nwk, &(const struct zwave_nwk_tx){
+						      .mcast_mask = mask,
+						      .data = data,
+						      .len = data_len,
+						      .cancel = &tx_abort,
+					      });
+	}
+	/* Long Range has no multicast (5009): its nodes get the frame one by one. */
+	for (size_t i = 1; i < length_at; i += id_len) {
+		const uint16_t dst = take_id(&p[i]);
+
+		if (is_lr(dst)) {
+			const int err = zwave_nwk_send_tx(&nwk, &(const struct zwave_nwk_tx){
+									.dst = dst,
+									.data = data,
+									.len = data_len,
+									.ack = true,
+									.cancel = &tx_abort,
+								});
+
+			ret = ret != 0 ? ret : err;
+		}
+	}
 	call_back(CMD_SEND_DATA_MULTICAST, data[data_len + 1], ret == 0 ? TX_OK : TX_FAIL);
 }
 
