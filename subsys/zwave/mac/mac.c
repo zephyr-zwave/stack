@@ -41,6 +41,9 @@ LOG_MODULE_REGISTER(zwave_mac, CONFIG_ZWAVE_MAC_LOG_LEVEL);
  */
 #define CHANNEL_BUSY_MS       100
 
+/* Longer than a retransmission takes to follow, also with a beam before it. */
+#define DUPLICATE_MS 2000
+
 /** aMacLRMaxFrameRetriesSecondary: retries on the other channel, after the usual ones (5009). */
 #define LR_MAX_FRAME_RETRIES_SECONDARY 1
 /** aMacLRMinCCARetryDuration, in ms, which is also the default of macLRCCARetryDuration. */
@@ -551,6 +554,31 @@ void zwave_mac_silent_ack(struct zwave_mac *mac)
 	}
 }
 
+/**
+ * Whether @p f is the singlecast taken last, sent again because its ACK got lost (5007 clause
+ * 3.31). The same payload too: a new frame may come with the number of an old one.
+ *
+ * shortcut: one frame is remembered, so a retransmission is taken again if another node's frame
+ * came in between; keep one per source if that is seen.
+ */
+static bool is_duplicate(struct zwave_mac *mac, const struct zwave_mac_frame *f)
+{
+	const int64_t now = k_uptime_get();
+	const bool again = now < mac->rx_dup_until && f->home_id == mac->rx_home_id &&
+			   f->src == mac->rx_src && f->seq == mac->rx_seq &&
+			   f->payload_len == mac->rx_len &&
+			   memcmp(f->payload, mac->rx_payload, f->payload_len) == 0;
+
+	mac->rx_dup_until = now + DUPLICATE_MS;
+	mac->rx_home_id = f->home_id;
+	mac->rx_src = f->src;
+	mac->rx_seq = f->seq;
+	mac->rx_len = f->payload_len;
+	memcpy(mac->rx_payload, f->payload, f->payload_len);
+
+	return again;
+}
+
 /** Radio receive callback: filter, acknowledge and pass up (G.9959 clause 8.1.5.1.3). */
 static void radio_rx(const struct device *dev, const struct zwave_radio_rx_frame *rx,
 		     void *user_data)
@@ -618,6 +646,12 @@ static void radio_rx(const struct device *dev, const struct zwave_radio_rx_frame
 	    f.header_type == ZWAVE_MAC_HDR_SINGLECAST && f.ack_req && f.dst == mac->node_id &&
 	    (!lr || f.src <= ZWAVE_NODE_ID_LR_VIRTUAL_MAX)) {
 		send_ack(mac, &f);
+	}
+
+	/* Routed frames are the network layer's to tell apart. */
+	if (for_us && f.header_type == ZWAVE_MAC_HDR_SINGLECAST && f.ack_req && !f.routed &&
+	    f.dst == mac->node_id && is_duplicate(mac, &f)) {
+		return;
 	}
 
 	/* Routed and Explore MPDUs go up to be repeated (G.9959 clause 8.1.3.3.5). */

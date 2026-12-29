@@ -190,6 +190,8 @@ static void test_lr_classic_too(void)
 	TEST_ASSERT(err == 0, "zwave_mac_start failed (err %d)", err);
 	err = zwave_mac_send(&lr_mac_a, &tx);
 	TEST_ASSERT(err == 0, "zwave_mac_send failed (err %d)", err);
+	/* A frame of its own, not the first one sent again. */
+	tx.seq++;
 	tx.channel = 0;
 	tx.rate = ZWAVE_RADIO_RATE_R3;
 	err = zwave_mac_send(&lr_mac_a, &tx);
@@ -696,7 +698,31 @@ static void test_lr_wrong_ack(void)
 	ZWAVE_TEST_PASS_AND_EXIT("lr_wrong_ack");
 }
 
+/** 5007 3.31: a frame sent again is acknowledged again, but passed up once. */
+static void test_lr_duplicate(void)
+{
+	const struct zwave_mac_frame f = {
+		.src = ZWAVE_NODE_ID_CONTROLLER, .dst = NODE_B, .ack_req = true};
+	struct zwave_mac_frame other = f;
+
+	TEST_START("lr_duplicate");
+	lr_before();
+	other.src = NODE_NONE;
+
+	TEST_ASSERT(c_sends_frame(f) == 1 && lr_b_rx_len == 1, "not taken");
+	TEST_ASSERT(c_sends_frame(f) == 1, "not acknowledged again");
+	TEST_ASSERT(lr_b_rx_len == 0, "passed up twice");
+	TEST_ASSERT(c_sends_frame(other) == 1 && lr_b_rx_len == 1, "not taken from another");
+	/* Long after any retransmission, the number is that of a new frame. */
+	k_sleep(K_SECONDS(3));
+	TEST_ASSERT(c_sends_frame(other) == 1 && lr_b_rx_len == 1, "not taken later");
+
+	lr_after();
+	ZWAVE_TEST_PASS_AND_EXIT("lr_duplicate");
+}
+
 static const struct bst_test_instance lr_tests[] = {
+	{.test_id = "lr_duplicate", .test_main_f = test_lr_duplicate},
 	{.test_id = "lr_not_acked", .test_main_f = test_lr_not_acked},
 	{.test_id = "lr_header_types", .test_main_f = test_lr_header_types},
 	{.test_id = "lr_wrong_ack", .test_main_f = test_lr_wrong_ack},

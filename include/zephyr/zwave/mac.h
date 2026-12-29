@@ -279,6 +279,13 @@ struct zwave_mac {
 	int16_t lr_loss_db;
 	int8_t lr_peer_noise_dbm;
 	int16_t lr_peer_seq;
+	/* The singlecast taken last, and until when the same one is a retransmission. */
+	int64_t rx_dup_until;
+	uint32_t rx_home_id;
+	uint16_t rx_src;
+	uint8_t rx_seq;
+	uint8_t rx_len;
+	uint8_t rx_payload[ZWAVE_RADIO_MAX_FRAME_SIZE];
 	bool lr_heard;
 	int8_t lr_noise_sample[ZWAVE_RADIO_MAX_CHANNELS];
 	int16_t lr_noise[ZWAVE_RADIO_MAX_CHANNELS];
