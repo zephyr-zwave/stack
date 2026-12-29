@@ -62,6 +62,10 @@
 
 #define NOISE_AVERAGE_MS 25000
 
+/** Byte of the MPDU with the Frame Control, and its Header Type bits (5009 Table 6.19). */
+#define OFF_FC        8
+#define HDR_TYPE_MASK 0x07
+
 /** Send a crafted MPDU from C on its channel 0; how many frames it brought about. */
 static size_t c_sends(const uint8_t *psdu, size_t len)
 {
@@ -554,7 +558,148 @@ static void test_lr_bad_requests(void)
 	ZWAVE_TEST_PASS_AND_EXIT("lr_bad_requests");
 }
 
+/** 5007 3.8, 3.10 and 3.21: no ACK unless asked for, and nothing of a frame with a bad checksum. */
+static void test_lr_not_acked(void)
+{
+	TEST_START("lr_not_acked");
+	lr_before();
+
+	const struct zwave_mac_frame f = {.src = ZWAVE_NODE_ID_CONTROLLER, .dst = NODE_B};
+	static const uint16_t dsts[] = {NODE_B, ZWAVE_NODE_ID_LR_BROADCAST};
+
+	TEST_ASSERT(c_sends_frame(f) == 0, "acknowledged unasked");
+	TEST_ASSERT(lr_b_rx_len == 1, "b_rx_len is %zu, not 1", lr_b_rx_len);
+
+	ARRAY_FOR_EACH(dsts, i) {
+		zwave_radio_remote_corrupt_fcs(radio_c);
+		TEST_ASSERT(c_sends_frame((struct zwave_mac_frame){.src = ZWAVE_NODE_ID_CONTROLLER,
+								   .dst = dsts[i],
+								   .ack_req = dsts[i] == NODE_B}) ==
+				    0,
+			    "destination %x: acknowledged", dsts[i]);
+		TEST_ASSERT(lr_b_rx_len == 0, "destination %x: delivered", dsts[i]);
+	}
+
+	lr_after();
+	ZWAVE_TEST_PASS_AND_EXIT("lr_not_acked");
+}
+
+/** 5007 3.16: singlecast and ACK are the header types that do anything, on the air too. */
+static void test_lr_header_types(void)
+{
+	TEST_START("lr_header_types");
+	lr_before();
+
+	static const uint16_t dsts[] = {NODE_B, ZWAVE_NODE_ID_LR_BROADCAST};
+	struct zwave_mac_frame f = {
+		.home_id = HOME_ID,
+		.src = ZWAVE_NODE_ID_CONTROLLER,
+		.header_type = ZWAVE_MAC_HDR_SINGLECAST,
+		.ack_req = true,
+		.seq = SEQ,
+		.payload = nop,
+		.payload_len = sizeof(nop),
+	};
+	uint8_t psdu[ZWAVE_RADIO_MAX_FRAME_SIZE];
+
+	ARRAY_FOR_EACH(dsts, i) {
+		int len;
+
+		f.dst = dsts[i];
+		len = zwave_mac_encode(&f, ZWAVE_RADIO_RATE_LR1, psdu, sizeof(psdu));
+		for (uint8_t type = 0; type <= HDR_TYPE_MASK; type++) {
+			if (type == ZWAVE_MAC_HDR_SINGLECAST) {
+				continue;
+			}
+			psdu[OFF_FC] = (psdu[OFF_FC] & ~HDR_TYPE_MASK) | type;
+			TEST_ASSERT(c_sends(psdu, len) == 0, "type %u to %x: acknowledged", type,
+				    dsts[i]);
+			TEST_ASSERT(lr_b_rx_len == 0, "type %u to %x: delivered", type, dsts[i]);
+		}
+	}
+
+	lr_after();
+	ZWAVE_TEST_PASS_AND_EXIT("lr_header_types");
+}
+
+/** How @ref wrong_ack_rx answers: the header type, and what it adds to the sequence number. */
+static uint8_t ack_type;
+static uint8_t ack_seq_off;
+
+/** Frames of A that @ref wrong_ack_rx answered. */
+static size_t answered;
+
+/** Radio C: answer a frame of A in the name of the node it is for. */
+static void wrong_ack_rx(const struct device *dev, const struct zwave_radio_rx_frame *rx,
+			 void *user)
+{
+	struct zwave_mac_frame f;
+	uint8_t psdu[ZWAVE_RADIO_MAX_FRAME_SIZE];
+	int len;
+	int err;
+
+	ARG_UNUSED(dev);
+	ARG_UNUSED(user);
+
+	if (zwave_mac_decode(rx->psdu, rx->len, rx->rate, false, &f) != 0 ||
+	    f.src != ZWAVE_NODE_ID_CONTROLLER) {
+		return;
+	}
+	answered++;
+	len = zwave_mac_encode(&(struct zwave_mac_frame){.home_id = HOME_ID,
+							 .src = f.dst,
+							 .dst = f.src,
+							 .header_type = ZWAVE_MAC_HDR_ACK,
+							 .seq = f.seq + ack_seq_off,
+							 .acked_rssi_dbm = rx->rssi_dbm},
+			       rx->rate, psdu, sizeof(psdu));
+	TEST_ASSERT(len > 0, "len is %d", len);
+	psdu[OFF_FC] = (psdu[OFF_FC] & ~HDR_TYPE_MASK) | ack_type;
+	err = zwave_radio_tx(radio_c, rx->channel, rx->rate, psdu, len, 0);
+	TEST_ASSERT(err == 0, "zwave_radio_tx failed (err %d)", err);
+}
+
+/** 5007 3.30 and 3.31: an ACK of another header type or sequence number is none. */
+static void test_lr_wrong_ack(void)
+{
+	static const struct {
+		uint8_t type;
+		uint8_t seq_off;
+		int ret;
+		size_t tries;
+	} cases[] = {
+		{ZWAVE_MAC_HDR_ACK, 0, 0, 1},
+		{ZWAVE_MAC_HDR_ACK, 1, -ETIMEDOUT, 1 + RETRIES},
+		{ZWAVE_MAC_HDR_SINGLECAST, 0, -ETIMEDOUT, 1 + RETRIES},
+		{ZWAVE_MAC_HDR_MULTICAST, 0, -ETIMEDOUT, 1 + RETRIES},
+	};
+	int err;
+
+	TEST_START("lr_wrong_ack");
+	lr_before();
+
+	err = zwave_radio_stop(radio_c);
+	TEST_ASSERT(err == 0, "zwave_radio_stop failed (err %d)", err);
+	err = zwave_radio_start(radio_c, wrong_ack_rx, NULL);
+	TEST_ASSERT(err == 0, "zwave_radio_start failed (err %d)", err);
+	ARRAY_FOR_EACH_PTR(cases, c) {
+		ack_type = c->type;
+		ack_seq_off = c->seq_off;
+		answered = 0;
+		err = lr_send_a(NODE_NONE);
+		TEST_ASSERT(err == c->ret, "type %u, %u off: %d", c->type, c->seq_off, err);
+		TEST_ASSERT(answered == c->tries, "type %u, %u off: %zu tries", c->type, c->seq_off,
+			    answered);
+	}
+
+	lr_after();
+	ZWAVE_TEST_PASS_AND_EXIT("lr_wrong_ack");
+}
+
 static const struct bst_test_instance lr_tests[] = {
+	{.test_id = "lr_not_acked", .test_main_f = test_lr_not_acked},
+	{.test_id = "lr_header_types", .test_main_f = test_lr_header_types},
+	{.test_id = "lr_wrong_ack", .test_main_f = test_lr_wrong_ack},
 	{.test_id = "lr_ack", .test_main_f = test_lr_ack},
 	{.test_id = "lr_classic_too", .test_main_f = test_lr_classic_too},
 	{.test_id = "lr_broadcast", .test_main_f = test_lr_broadcast},
