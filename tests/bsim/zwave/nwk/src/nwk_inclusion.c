@@ -316,6 +316,7 @@ static void test_group_ignored(void)
 			{find, sizeof(find)},
 			{get, sizeof(get)},
 			{request, sizeof(request)},
+			{registered, sizeof(registered)},
 		},
 	  controllers[] = {
 		  {node_info, sizeof(node_info)},

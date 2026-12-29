@@ -36,8 +36,12 @@ Execute ./${test_exe} \
     -v=${verbosity_level} -s=${simulation_id} -d=2 -mro=${mro} -testid=fl_node \
     -seed=$((seed * 100 + 2)) -flash_in_ram
 
+Execute ./${test_exe} \
+    -v=${verbosity_level} -s=${simulation_id} -d=3 -mro=${mro} -testid=sniffer \
+    -seed=$((seed * 100 + 3)) -flash_in_ram
+
 Execute ./bs_SubG_phy_v1 -v=${verbosity_level} -s=${simulation_id} \
-    -D=3 -sim_length=170e6 -argschannel -at=50 \
+    -D=4 -sim_length=170e6 -argschannel -at=50 \
     -file=${channel}.txt \
     -argsdefmodem -RSSI_offset_std=0 -RSSI_meas_noisedB_std=0 $@
 

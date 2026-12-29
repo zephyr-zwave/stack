@@ -50,6 +50,8 @@
 #define GENERIC_SWITCH_BINARY     0x10
 /** Beam capability, in the second capability byte of a node (5006 clause 4.3.2.1). */
 #define NIF1_BEAM                 BIT(4)
+/** Destination Wake Up extension of a 1000 ms FL node (5006 Table 4.8). */
+#define WAKE_1000MS               BIT(6)
 /** Binary Switch Command Class, and its commands. */
 #define CC_SWITCH_BINARY          0x25
 #define SWITCH_BINARY_SET         0x01
@@ -278,7 +280,59 @@ static void fl_node_main(void)
 	end_node_run(true);
 }
 
+/** Frames routed to the FL node with its wake up, by their value of Hops. */
+static atomic_t routed_hops[2];
+
+/** Check the routing header of a frame routed to the FL node (5012 3.9 and 3.10). */
+static void sniffer_rx(struct zwave_mac *m, const struct zwave_mac_frame *f, void *user_data)
+{
+	struct zwave_nwk_rhdr h;
+
+	ARG_UNUSED(m);
+	ARG_UNUSED(user_data);
+
+	if (!f->routed || f->dst != FL_NODE ||
+	    zwave_nwk_rhdr_decode(f->payload, f->payload_len, f->ch3, &h) < 0 || h.reply ||
+	    h.r_err) {
+		return;
+	}
+	/* In 3 channels it is header type 0x08 on the air, which the decoder reports so too. */
+	TEST_ASSERT(f->header_type == ZWAVE_MAC_HDR_SINGLECAST, "header type %u", f->header_type);
+	TEST_ASSERT(!h.r_ack && !h.speed_modified, "R-Ack or Routed Speed Modified");
+	TEST_ASSERT(h.repeaters == 1 && h.repeater[0] == REPEATER, "%u repeaters", h.repeaters);
+	TEST_ASSERT(h.hops < ARRAY_SIZE(routed_hops), "Hops %u", h.hops);
+	/* The first attempt may carry no wake up, in case the node is awake (NWK:0185.1). */
+	if (h.ext_len == 0 && h.dst_wake_up == 0) {
+		return;
+	}
+	if (f->ch3) {
+		TEST_ASSERT(h.dst_wake_up == ZWAVE_NWK_DST_WAKE_UP_FRAGMENTED && h.ext_len == 0,
+			    "Destination Wake Up %u, extension of %u", h.dst_wake_up, h.ext_len);
+	} else {
+		TEST_ASSERT(h.ext_len == 1 && h.ext_type == 0 && h.ext_body[0] == WAKE_1000MS,
+			    "extension of %u, type %u", h.ext_len, h.ext_type);
+	}
+	atomic_inc(&routed_hops[h.hops]);
+}
+
+/** Listen to all of it. */
+static void sniffer_main(void)
+{
+	static struct zwave_mac mac;
+
+	TEST_START("sniffer");
+	__ASSERT_NO_MSG(zwave_mac_init(&mac, radio, sniffer_rx, NULL) == 0);
+	zwave_mac_set_promiscuous(&mac, true);
+	__ASSERT_NO_MSG(zwave_mac_start(&mac) == 0);
+	k_sleep(FL_NODE_DEAD);
+	TEST_ASSERT(atomic_get(&routed_hops[0]) > 0 && atomic_get(&routed_hops[1]) > 0,
+		    "%ld sent and %ld repeated", atomic_get(&routed_hops[0]),
+		    atomic_get(&routed_hops[1]));
+	TEST_PASS("sniffer");
+}
+
 static const struct bst_test_instance routing_tests[] = {
+	{.test_id = "sniffer", .test_main_f = sniffer_main},
 	{.test_id = "controller", .test_main_f = test_fl_node_behind_repeater},
 	{.test_id = "repeater", .test_main_f = repeater_main},
 	{.test_id = "fl_node", .test_main_f = fl_node_main},
