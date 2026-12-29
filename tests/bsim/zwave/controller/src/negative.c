@@ -47,12 +47,15 @@
 /** The Transfer End statuses that answer an update the application asks for. */
 static const uint8_t statuses[] = {0, 1, 2, 6, 3, 4};
 /** Time for a command and what it brings about. */
-#define SETTLE             K_MSEC(500)
+#define SETTLE              K_MSEC(500)
 /** Offset of a command's first parameter. */
-#define PARAM              2
+#define PARAM               2
+/** The HomeID of the network the test takes the controller into. */
+#define HOME_TAKEN_IN       0xC0FFEE01
+#define BYTES_HOME_TAKEN_IN 0xC0, 0xFF, 0xEE, 0x01
 /** Generic Device Classes. */
-#define GENERIC_CONTROLLER 0x02
-#define GENERIC_SWITCH     0x10
+#define GENERIC_CONTROLLER  0x02
+#define GENERIC_SWITCH      0x10
 
 static const struct device *const radio = DEVICE_DT_GET(DT_CHOSEN(zephyr_zwave_radio));
 
@@ -157,6 +160,8 @@ static struct zwave_mac mac;
 
 /** How often each of these commands came in, and any from the controller. */
 static atomic_t reserved_ids, set_suc, completes, commands, updates;
+/** The SUC the last SUC Node ID named. */
+static atomic_t suc_told;
 /** The last NodeID and HomeID a Node Information Frame came from. */
 static uint32_t nif_home;
 
@@ -178,6 +183,8 @@ static void peer_rx(struct zwave_mac *m, const struct zwave_mac_frame *f, void *
 			atomic_inc(&reserved_ids);
 		} else if (f->payload[1] == ZWAVE_CMD_SET_SUC) {
 			atomic_inc(&set_suc);
+		} else if (f->payload[1] == ZWAVE_CMD_SUC_NODE_ID) {
+			atomic_set(&suc_told, f->payload[PARAM]);
 		}
 	}
 }
@@ -185,18 +192,21 @@ static void peer_rx(struct zwave_mac *m, const struct zwave_mac_frame *f, void *
 /** Send to the controller, or to all. */
 static void peer_send(uint8_t dst, const uint8_t *data, uint8_t len)
 {
-	static uint8_t seq;
+	static uint8_t sent;
+	/* Sequence numbers are 1 to 15 on two channels. */
+	const uint8_t seq = sent++ % 15 + 1;
 	const struct zwave_mac_tx tx = {
 		.dst = dst,
-		.seq = ++seq,
+		.seq = seq,
 		.ack_req = dst != ZWAVE_NODE_ID_BROADCAST,
 		.channel = 1,
 		.rate = ZWAVE_RADIO_RATE_R2,
 		.payload = data,
 		.payload_len = len,
 	};
-	int err = zwave_mac_send(&mac, &tx);
+	int err;
 
+	err = zwave_mac_send(&mac, &tx);
 	TEST_ASSERT(err == 0, "zwave_mac_send failed (err %d)", err);
 	k_sleep(SETTLE);
 }
@@ -334,8 +344,8 @@ static void peer_transfer(uint8_t seq, uint8_t id)
 static void take_in(void)
 {
 	/* Assign IDs: NodeID 2 in the HomeID that follows. */
-	static const uint8_t assign[] = {
-		ZWAVE_CC_PROTOCOL, ZWAVE_CMD_ASSIGN_ID, PEER, 0xC0, 0xFF, 0xEE, 0x01};
+	static const uint8_t assign[] = {ZWAVE_CC_PROTOCOL, ZWAVE_CMD_ASSIGN_ID, PEER,
+					 BYTES_HOME_TAKEN_IN};
 	static const uint8_t get[] = {ZWAVE_CC_PROTOCOL, ZWAVE_CMD_GET_NODES_IN_RANGE, 0x00};
 	int err;
 
@@ -349,7 +359,7 @@ static void take_in(void)
 	err = zwave_mac_set_address(&mac, nif_home, CTL);
 	TEST_ASSERT(err == 0, "zwave_mac_set_address failed (err %d)", err);
 	peer_send(0, assign, sizeof(assign));
-	err = zwave_mac_set_address(&mac, sys_get_be32(&assign[PARAM + 1]), CTL);
+	err = zwave_mac_set_address(&mac, HOME_TAKEN_IN, CTL);
 	TEST_ASSERT(err == 0, "zwave_mac_set_address failed (err %d)", err);
 	/* With this, it is included. */
 	peer_send(PEER, get, sizeof(get));
@@ -418,6 +428,30 @@ static void test_asker(void)
 	TEST_PASS("asker");
 }
 
+/**
+ * 3.33, 3.39: not the SUC, the controller names the SUC when asked for an update, ignores a
+ * broadcast that asks, and gives out no NodeIDs.
+ */
+static void not_suc(void)
+{
+	static const uint8_t update[] = {ZWAVE_CC_PROTOCOL, ZWAVE_CMD_UPDATE_START};
+	static const uint8_t reserve[] = {ZWAVE_CC_PROTOCOL, ZWAVE_CMD_RESERVE_NODE_IDS, 1};
+	atomic_val_t before;
+	int err;
+
+	/* From a node that is not the SUC: it is not told its own NodeID. */
+	err = zwave_mac_set_address(&mac, HOME_TAKEN_IN, BY_SINGLECAST);
+	TEST_ASSERT(err == 0, "zwave_mac_set_address failed (err %d)", err);
+	before = atomic_get(&commands);
+	peer_send(ZWAVE_NODE_ID_BROADCAST, update, sizeof(update));
+	peer_send(PEER, reserve, sizeof(reserve));
+	TEST_ASSERT(atomic_get(&commands) == before, "answered");
+	peer_send(PEER, update, sizeof(update));
+	TEST_ASSERT(atomic_get(&suc_told) == CTL, "told of SUC %ld", atomic_get(&suc_told));
+	err = zwave_mac_set_address(&mac, HOME_TAKEN_IN, CTL);
+	TEST_ASSERT(err == 0, "zwave_mac_set_address failed (err %d)", err);
+}
+
 /** The SUC of that network. */
 static void test_suc(void)
 {
@@ -433,6 +467,7 @@ static void test_suc(void)
 	peer_send(PEER, end, sizeof(end));
 	/* A promiscuous MAC acknowledges nothing, and the controller's question wants that. */
 	zwave_mac_set_promiscuous(&mac, false);
+	not_suc();
 	for (int i = 0; i <= ARRAY_SIZE(statuses); i++) {
 		while (atomic_get(&updates) <= i) {
 			k_sleep(K_MSEC(100));
