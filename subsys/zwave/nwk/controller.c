@@ -1741,7 +1741,7 @@ static void take_range(struct zwave_ctl *ctl, const uint8_t *p, uint8_t len)
 		return;
 	}
 	mask_len = FIELD_GET(RANGE_MASK_LEN, p[1]);
-	if (mask_len > sizeof(mask) || len < 2 + mask_len) {
+	if (mask_len > sizeof(mask) || len != 2 + mask_len) {
 		return;
 	}
 	memcpy(mask, &p[2], mask_len);
@@ -1845,6 +1845,21 @@ static void learn_rx(struct zwave_ctl *ctl, uint8_t src, const uint8_t *p, uint8
 	}
 }
 
+/** Whether a Range Registered Command names none but nodes of the list (5012 3.64). */
+static bool range_known(struct zwave_ctl *ctl, const uint8_t *p, uint8_t len)
+{
+	bool known = true;
+
+	k_mutex_lock(&ctl->lock, K_FOREVER);
+	for (int i = 0; i < (len - 2) * BITS_PER_BYTE && known; i++) {
+		known = (p[2 + i / BITS_PER_BYTE] & BIT(i % BITS_PER_BYTE)) == 0 ||
+			in_list(ctl, i + 1);
+	}
+	k_mutex_unlock(&ctl->lock);
+
+	return known;
+}
+
 /** Take the node list of the SUC (5006 Figure 4.40), or, as the SUC, a change to the own one. */
 static void registered_rx(struct zwave_ctl *ctl, uint8_t src, const uint8_t *p, uint8_t len)
 {
@@ -1860,7 +1875,10 @@ static void registered_rx(struct zwave_ctl *ctl, uint8_t src, const uint8_t *p, 
 		enter_step(ctl, STEP_TAKE, PEER_TIMEOUT);
 	}
 	if (p[DL_CMD] == ZWAVE_CMD_NEW_RANGE_REGISTERED) {
-		take_range(ctl, &p[DL_PARAM], len - DL_PARAM);
+		/* The SUC's list may still be on the way, so only reports to it are checked. */
+		if (sync || range_known(ctl, &p[DL_PARAM], len - DL_PARAM)) {
+			take_range(ctl, &p[DL_PARAM], len - DL_PARAM);
+		}
 	} else if (take_node(ctl, &p[DL_PARAM], len - DL_PARAM, &nif) && nif.node.generic == 0 &&
 		   id != own_id(ctl)) {
 		take_removed(ctl, id);

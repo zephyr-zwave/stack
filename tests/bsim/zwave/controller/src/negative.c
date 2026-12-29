@@ -34,6 +34,14 @@
 #define UPDATE_S           38
 /* Once the node list that is not taken to its end has timed out. */
 #define SET_SUC_S          54
+/** When the Range Registered Commands to ignore are sent, and the one to take. */
+#define BAD_RANGE_S        31
+#define GOOD_RANGE_S       RESERVE_S
+#define RESERVE_LATE_S     (GOOD_RANGE_S + 2)
+/** When the node list is asked for, how long each answer takes, and when all are in. */
+#define ASK_S              10
+#define ANSWER             K_SECONDS(2)
+#define ASKED_S            30
 /** Time for a command and what it brings about. */
 #define SETTLE             K_MSEC(500)
 /** Offset of a command's first parameter. */
@@ -55,6 +63,7 @@ static struct zwave_ctl ctl;
 
 /** Controller events, and the NodeIDs it was told of. */
 static int added, refused, registered_count;
+static int learned, updated, update_failed;
 static uint16_t registered_id;
 
 static void ctl_event(struct zwave_ctl *c, enum zwave_ctl_event event, uint16_t node_id)
@@ -63,6 +72,9 @@ static void ctl_event(struct zwave_ctl *c, enum zwave_ctl_event event, uint16_t 
 
 	added += event == ZWAVE_CTL_EVT_NODE_ADDED && node_id == PEER;
 	refused += event == ZWAVE_CTL_EVT_SUC_REFUSED && node_id == PEER;
+	learned += event == ZWAVE_CTL_EVT_LEARN_DONE;
+	updated += event == ZWAVE_CTL_EVT_UPDATED;
+	update_failed += event == ZWAVE_CTL_EVT_UPDATE_FAILED;
 }
 
 static void ctl_registered(struct zwave_ctl *c, uint16_t node_id, const struct zwave_ctl_nif *nif)
@@ -115,6 +127,13 @@ static void test_negative(void)
 	TEST_ASSERT(registered_id == BY_SINGLECAST, "NodeID %u", registered_id);
 	TEST_ASSERT(zwave_ctl_node(&ctl, BY_BROADCAST, NULL) == -ENOENT, "a broadcast was taken");
 
+	/* 3.64: nor a range by broadcast, of unknown nodes, or with a wrong length. */
+	TEST_ASSERT(ctl.nodes[BY_SINGLECAST - 1].neighbours[0] == 0, "neighbours %02x",
+		    ctl.nodes[BY_SINGLECAST - 1].neighbours[0]);
+	sleep_until(RESERVE_LATE_S - 1);
+	TEST_ASSERT(ctl.nodes[BY_SINGLECAST - 1].neighbours[0] == (BIT(CTL - 1) | BIT(PEER - 1)),
+		    "range not taken");
+
 	/* 3.65: the other controller says no to the SUC role. */
 	sleep_until(SET_SUC_S - 1);
 	err = zwave_ctl_set_suc(&ctl, CTL, false);
@@ -132,7 +151,7 @@ static void test_negative(void)
 static struct zwave_mac mac;
 
 /** How often each of these commands came in, and any from the controller. */
-static atomic_t reserved_ids, set_suc, completes, commands;
+static atomic_t reserved_ids, set_suc, completes, commands, updates;
 /** The last NodeID and HomeID a Node Information Frame came from. */
 static uint32_t nif_home;
 
@@ -147,6 +166,8 @@ static void peer_rx(struct zwave_mac *m, const struct zwave_mac_frame *f, void *
 			nif_home = f->home_id;
 		} else if (f->payload[1] == ZWAVE_CMD_COMMAND_COMPLETE) {
 			atomic_inc(&completes);
+		} else if (f->payload[1] == ZWAVE_CMD_UPDATE_START) {
+			atomic_inc(&updates);
 		}
 		if (f->payload[1] == ZWAVE_CMD_RESERVED_IDS) {
 			atomic_inc(&reserved_ids);
@@ -196,6 +217,16 @@ static void test_peer(void)
 	static const uint8_t refuse[] = {ZWAVE_CC_PROTOCOL, ZWAVE_CMD_SET_SUC_ACK, 0, 0};
 	static const uint8_t update[] = {ZWAVE_CC_PROTOCOL, ZWAVE_CMD_UPDATE_START};
 	uint8_t complete[] = {ZWAVE_CC_PROTOCOL, ZWAVE_CMD_COMMAND_COMPLETE, 7};
+	/* New Range Registered for a node: its neighbours' mask length and mask. */
+	static const uint8_t range[] = {ZWAVE_CC_PROTOCOL, ZWAVE_CMD_NEW_RANGE_REGISTERED,
+					BY_SINGLECAST, 1, BIT(CTL - 1) | BIT(PEER - 1)};
+	static const uint8_t unknown[] = {ZWAVE_CC_PROTOCOL, ZWAVE_CMD_NEW_RANGE_REGISTERED,
+					  BY_SINGLECAST, 1, BIT(BY_BROADCAST - 1)};
+	static const uint8_t longer[] = {ZWAVE_CC_PROTOCOL, ZWAVE_CMD_NEW_RANGE_REGISTERED,
+					 BY_SINGLECAST,     1,
+					 BIT(CTL - 1),      0};
+	static const uint8_t shorter[] = {ZWAVE_CC_PROTOCOL, ZWAVE_CMD_NEW_RANGE_REGISTERED,
+					  BY_SINGLECAST, 2, BIT(CTL - 1)};
 	uint32_t home;
 	int err;
 
@@ -223,8 +254,16 @@ static void test_peer(void)
 	peer_register(ZWAVE_NODE_ID_BROADCAST, BY_BROADCAST);
 	peer_register(CTL, BY_SINGLECAST);
 
+	sleep_until(BAD_RANGE_S);
+	peer_send(ZWAVE_NODE_ID_BROADCAST, range, sizeof(range));
+	peer_send(CTL, unknown, sizeof(unknown));
+	peer_send(CTL, longer, sizeof(longer));
+	peer_send(CTL, shorter, sizeof(shorter));
+	sleep_until(GOOD_RANGE_S);
+	peer_send(CTL, range, sizeof(range));
+
 	/* 3.59: and so do the other commands between controllers. */
-	sleep_until(RESERVE_S);
+	sleep_until(RESERVE_LATE_S);
 	peer_send(ZWAVE_NODE_ID_BROADCAST, reserve, sizeof(reserve));
 	TEST_ASSERT(atomic_get(&reserved_ids) == 0, "a broadcast was answered");
 	peer_send(CTL, reserve, sizeof(reserve));
@@ -250,12 +289,11 @@ static void test_peer(void)
 	TEST_PASS("peer");
 }
 
-/** The controller and the test: it joins the network of the other one, which sends it nodes. */
-static void test_learner(void)
+/** Set the controller to join the network of the other one. */
+static void join(void)
 {
 	int err;
 
-	TEST_START("learner");
 	err = zwave_ctl_init(&ctl, &nwk, radio, &ctl_info, &nwk_cb, &ctl_cb);
 	TEST_ASSERT(err == 0, "zwave_ctl_init failed (err %d)", err);
 	err = zwave_ctl_start(&ctl);
@@ -263,6 +301,13 @@ static void test_learner(void)
 	sleep_until(JOIN_S);
 	err = zwave_ctl_learn_mode(&ctl, ZWAVE_CTL_LEARN_JOIN);
 	TEST_ASSERT(err == 0, "zwave_ctl_learn_mode failed (err %d)", err);
+}
+
+/** The controller and the test: it joins, and is sent nodes. */
+static void test_learner(void)
+{
+	TEST_START("learner");
+	join();
 	TEST_PASS("learner");
 }
 
@@ -280,8 +325,8 @@ static void peer_transfer(uint8_t seq, uint8_t id)
 	peer_send(PEER, cmd, len + 2);
 }
 
-/** 3.60, 3.61: a transfer sent twice is taken, and answered, once. */
-static void test_giver(void)
+/** Take the controller into a network, as far as sending it nodes. */
+static void take_in(void)
 {
 	/* Assign IDs: NodeID 2 in the HomeID that follows. */
 	static const uint8_t assign[] = {
@@ -303,6 +348,12 @@ static void test_giver(void)
 	TEST_ASSERT(err == 0, "zwave_mac_set_address failed (err %d)", err);
 	/* With this, it is included. */
 	peer_send(PEER, get, sizeof(get));
+}
+
+/** 3.60, 3.61: a transfer sent twice is taken, and answered, once. */
+static void test_giver(void)
+{
+	take_in();
 
 	peer_transfer(7, BY_BROADCAST);
 	TEST_ASSERT(atomic_get(&completes) == 1, "no Command Complete");
@@ -313,7 +364,62 @@ static void test_giver(void)
 	TEST_PASS("giver");
 }
 
+/** 3.62: the controller asks its SUC for the node list, and gets each Transfer End status. */
+static void test_asker(void)
+{
+	struct zwave_ctl_role role;
+	int ok = 0;
+	int err;
+
+	TEST_START("asker");
+	join();
+	sleep_until(ASK_S);
+	zwave_ctl_get_role(&ctl, &role);
+	TEST_ASSERT(learned == 1, "not joined");
+	TEST_ASSERT(role.suc_id == CTL, "SUC %u", role.suc_id);
+	/* Table 4.43 of 5006: from failed, 0, to overflow, 6. Only 1 and 2 are success. */
+	for (int status = 0; status <= 6; status++) {
+		err = zwave_ctl_request_update(&ctl);
+		TEST_ASSERT(err == 0, "status %d: busy (err %d)", status, err);
+		k_sleep(ANSWER);
+		ok += status == 1 || status == 2;
+		TEST_ASSERT(updated == ok, "status %d: %d updated", status, updated);
+		TEST_ASSERT(update_failed == status + 1 - ok, "status %d: %d failed", status,
+			    update_failed);
+		TEST_ASSERT(zwave_ctl_node(&ctl, BY_SINGLECAST, NULL) == 0, "node list lost");
+	}
+	TEST_PASS("asker");
+}
+
+/** The SUC of that network. */
+static void test_suc(void)
+{
+	static const uint8_t suc_id[] = {ZWAVE_CC_PROTOCOL, ZWAVE_CMD_SUC_NODE_ID, CTL, 0x01};
+	uint8_t end[] = {ZWAVE_CC_PROTOCOL, ZWAVE_CMD_TRANSFER_END, 0x01};
+
+	take_in();
+	peer_transfer(7, BY_SINGLECAST);
+	/* And itself: the controller heeds nodes of its list alone. */
+	peer_transfer(8, CTL);
+	peer_send(PEER, suc_id, sizeof(suc_id));
+	peer_send(PEER, end, sizeof(end));
+	/* A promiscuous MAC acknowledges nothing, and the controller's question wants that. */
+	zwave_mac_set_promiscuous(&mac, false);
+	for (int status = 0; status <= 6; status++) {
+		while (atomic_get(&updates) <= status) {
+			k_sleep(K_MSEC(100));
+		}
+		end[PARAM] = status;
+		peer_send(PEER, end, sizeof(end));
+	}
+	sleep_until(ASKED_S);
+	TEST_ASSERT(atomic_get(&updates) == 7, "asked again by itself");
+	TEST_PASS("suc");
+}
+
 static const struct bst_test_instance negative_tests[] = {
+	{.test_id = "asker", .test_main_f = test_asker},
+	{.test_id = "suc", .test_main_f = test_suc},
 	{.test_id = "learner", .test_main_f = test_learner},
 	{.test_id = "giver", .test_main_f = test_giver},
 	{.test_id = "negative", .test_main_f = test_negative},
