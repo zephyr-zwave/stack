@@ -22,7 +22,7 @@ Execute ./${test_exe} \
     -v=${verbosity_level} -s=${simulation_id} -d=1 -mro=${mro} -testid=suc -flash_in_ram
 
 Execute ./bs_SubG_phy_v1 -v=${verbosity_level} -s=${simulation_id} \
-    -D=2 -sim_length=40e6 -argschannel -at=50 \
+    -D=2 -sim_length=230e6 -argschannel -at=50 \
     -argsdefmodem -RSSI_offset_std=0 -RSSI_meas_noisedB_std=0 $@
 
 wait_for_background_jobs

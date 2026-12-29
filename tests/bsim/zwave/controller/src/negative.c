@@ -22,26 +22,30 @@
 #include "zwave_test.h"
 
 /** NodeID of the controller, and of the other one. */
-#define CTL                1
-#define PEER               2
+#define CTL            1
+#define PEER           2
 /** NodeIDs it registers: with a broadcast, then to the controller alone. */
-#define BY_BROADCAST       5
-#define BY_SINGLECAST      6
+#define BY_BROADCAST   5
+#define BY_SINGLECAST  6
 /** When the other controller joins, and when it sends, in s. */
-#define JOIN_S             2
-#define REGISTER_S         30
-#define RESERVE_S          34
-#define UPDATE_S           38
+#define JOIN_S         2
+#define REGISTER_S     30
+#define RESERVE_S      34
+#define UPDATE_S       38
 /* Once the node list that is not taken to its end has timed out. */
-#define SET_SUC_S          54
+#define SET_SUC_S      54
 /** When the Range Registered Commands to ignore are sent, and the one to take. */
-#define BAD_RANGE_S        31
-#define GOOD_RANGE_S       RESERVE_S
-#define RESERVE_LATE_S     (GOOD_RANGE_S + 2)
+#define BAD_RANGE_S    31
+#define GOOD_RANGE_S   RESERVE_S
+#define RESERVE_LATE_S (GOOD_RANGE_S + 2)
 /** When the node list is asked for, how long each answer takes, and when all are in. */
-#define ASK_S              10
-#define ANSWER             K_SECONDS(2)
-#define ASKED_S            30
+#define ASK_S          10
+#define ANSWER         K_SECONDS(2)
+#define ASKED_S        220
+/** nwkMinNetworkOperationBackOffTime (5006 Table 4.73). */
+#define BACKOFF        K_MINUTES(1)
+/** The Transfer End statuses that answer an update the application asks for. */
+static const uint8_t statuses[] = {0, 1, 2, 6, 3, 4};
 /** Time for a command and what it brings about. */
 #define SETTLE             K_MSEC(500)
 /** Offset of a command's first parameter. */
@@ -63,7 +67,7 @@ static struct zwave_ctl ctl;
 
 /** Controller events, and the NodeIDs it was told of. */
 static int added, refused, registered_count;
-static int learned, updated, update_failed;
+static int learned, updated, update_failed, node_failed;
 static uint16_t registered_id;
 
 static void ctl_event(struct zwave_ctl *c, enum zwave_ctl_event event, uint16_t node_id)
@@ -75,6 +79,7 @@ static void ctl_event(struct zwave_ctl *c, enum zwave_ctl_event event, uint16_t 
 	learned += event == ZWAVE_CTL_EVT_LEARN_DONE;
 	updated += event == ZWAVE_CTL_EVT_UPDATED;
 	update_failed += event == ZWAVE_CTL_EVT_UPDATE_FAILED;
+	node_failed += event == ZWAVE_CTL_EVT_NODE_FAILED;
 }
 
 static void ctl_registered(struct zwave_ctl *c, uint16_t node_id, const struct zwave_ctl_nif *nif)
@@ -377,23 +382,46 @@ static void test_asker(void)
 	zwave_ctl_get_role(&ctl, &role);
 	TEST_ASSERT(learned == 1, "not joined");
 	TEST_ASSERT(role.suc_id == CTL, "SUC %u", role.suc_id);
-	/* Table 4.43 of 5006: from failed, 0, to overflow, 6. Only 1 and 2 are success. */
-	for (int status = 0; status <= 6; status++) {
+	/* Table 4.43 of 5006 but disabled, 5, which comes last. Only 1 and 2 are success. */
+	for (int i = 0; i < ARRAY_SIZE(statuses); i++) {
+		const int status = statuses[i];
+
 		err = zwave_ctl_request_update(&ctl);
 		TEST_ASSERT(err == 0, "status %d: busy (err %d)", status, err);
 		k_sleep(ANSWER);
 		ok += status == 1 || status == 2;
 		TEST_ASSERT(updated == ok, "status %d: %d updated", status, updated);
-		TEST_ASSERT(update_failed == status + 1 - ok, "status %d: %d failed", status,
+		TEST_ASSERT(update_failed == i + 1 - ok, "status %d: %d failed", status,
 			    update_failed);
 		TEST_ASSERT(zwave_ctl_node(&ctl, BY_SINGLECAST, NULL) == 0, "node list lost");
+		/* Aborted, 3, and busy, 4, ask for the back-off time. */
+		if (status == 3 || status == 4) {
+			err = zwave_ctl_request_update(&ctl);
+			TEST_ASSERT(err == -EAGAIN, "status %d: no back-off (err %d)", status, err);
+		}
+		if (status == 3) {
+			k_sleep(BACKOFF);
+		}
 	}
+	/* As inclusion controller it asks for the update itself, once the SUC may be asked. */
+	err = zwave_ctl_add_node(&ctl, ZWAVE_CTL_DIRECT);
+	TEST_ASSERT(err == 0, "add (err %d)", err);
+	k_sleep(BACKOFF);
+	k_sleep(ANSWER);
+	TEST_ASSERT(node_failed == 1, "disabled: %d failures", node_failed);
+	err = zwave_ctl_request_update(&ctl);
+	TEST_ASSERT(err == -EPERM, "disabled, but asked (err %d)", err);
+	err = zwave_ctl_add_node(&ctl, ZWAVE_CTL_DIRECT);
+	TEST_ASSERT(err == 0, "add again (err %d)", err);
+	k_sleep(ANSWER);
+	TEST_ASSERT(node_failed == 2, "disabled: %d failures", node_failed);
 	TEST_PASS("asker");
 }
 
 /** The SUC of that network. */
 static void test_suc(void)
 {
+	int64_t at = 0;
 	static const uint8_t suc_id[] = {ZWAVE_CC_PROTOCOL, ZWAVE_CMD_SUC_NODE_ID, CTL, 0x01};
 	uint8_t end[] = {ZWAVE_CC_PROTOCOL, ZWAVE_CMD_TRANSFER_END, 0x01};
 
@@ -405,15 +433,22 @@ static void test_suc(void)
 	peer_send(PEER, end, sizeof(end));
 	/* A promiscuous MAC acknowledges nothing, and the controller's question wants that. */
 	zwave_mac_set_promiscuous(&mac, false);
-	for (int status = 0; status <= 6; status++) {
-		while (atomic_get(&updates) <= status) {
+	for (int i = 0; i <= ARRAY_SIZE(statuses); i++) {
+		while (atomic_get(&updates) <= i) {
 			k_sleep(K_MSEC(100));
 		}
-		end[PARAM] = status;
+		/* The next one comes after the back-off time. */
+		if (i > 0 && (statuses[i - 1] == 3 || statuses[i - 1] == 4)) {
+			TEST_ASSERT(k_uptime_get() - at >= k_ticks_to_ms_floor64(BACKOFF.ticks),
+				    "asked %lld ms after status %d", k_uptime_get() - at,
+				    statuses[i - 1]);
+		}
+		at = k_uptime_get();
+		end[PARAM] = i < ARRAY_SIZE(statuses) ? statuses[i] : 5;
 		peer_send(PEER, end, sizeof(end));
 	}
 	sleep_until(ASKED_S);
-	TEST_ASSERT(atomic_get(&updates) == 7, "asked again by itself");
+	TEST_ASSERT(atomic_get(&updates) == ARRAY_SIZE(statuses) + 1, "asked again by itself");
 	TEST_PASS("suc");
 }
 

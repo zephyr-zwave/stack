@@ -2014,7 +2014,7 @@ static void request_network_update(const uint8_t *p, uint8_t len)
 	ret = zwave_ctl_request_update(&ctl);
 	if (ret != 0) {
 		call_back(CMD_REQUEST_NETWORK_UPDATE, p[0],
-			  ret == -EBUSY ? UPDATE_WAIT : UPDATE_DISABLED);
+			  ret == -EBUSY || ret == -EAGAIN ? UPDATE_WAIT : UPDATE_DISABLED);
 	}
 }
 

@@ -110,6 +110,7 @@ enum transfer_status {
 	TRANSFER_FAILED = 0x00,
 	TRANSFER_OK = 0x01,
 	TRANSFER_UPDATE_DONE = 0x02,
+	TRANSFER_ABORTED = 0x03,
 	TRANSFER_WAIT = 0x04,
 	TRANSFER_DISABLED = 0x05,
 };
@@ -1138,6 +1139,24 @@ static void discovery_end(struct zwave_ctl *ctl, bool ok)
 /** Ask the SUC for its node list (5006 clause 4.5.9.1). */
 static void sync_start(struct zwave_ctl *ctl);
 
+/** How long this controller may not ask the SUC for an update. */
+static k_timeout_t update_hold(const struct zwave_ctl *ctl)
+{
+	return ctl->held_suc == ctl->home.suc_id ? sys_timepoint_timeout(ctl->update_after)
+						 : K_NO_WAIT;
+}
+
+/** Obey what the Transfer End of the SUC asks before the next update (5006 Table 4.43). */
+static void hold_updates(struct zwave_ctl *ctl, uint8_t status)
+{
+	if (status != TRANSFER_ABORTED && status != TRANSFER_WAIT && status != TRANSFER_DISABLED) {
+		return;
+	}
+	ctl->held_suc = ctl->home.suc_id;
+	ctl->update_after =
+		sys_timepoint_calc(status == TRANSFER_DISABLED ? K_FOREVER : SIS_BACKOFF);
+}
+
 /** The update from the SUC ended; an inclusion controller goes on to get a NodeID. */
 static void sync_end(struct zwave_ctl *ctl, bool ok)
 {
@@ -1152,7 +1171,11 @@ static void sync_end(struct zwave_ctl *ctl, bool ok)
 	}
 	if (!ok) {
 		LOG_WRN("the SIS gives no NodeID");
-		enter_step(ctl, STEP_WAIT, SIS_BACKOFF);
+		if (K_TIMEOUT_EQ(update_hold(ctl), K_FOREVER)) {
+			go_idle(ctl);
+		} else {
+			enter_step(ctl, STEP_WAIT, SIS_BACKOFF);
+		}
 		ctl->cb->event(ctl, ZWAVE_CTL_EVT_NODE_FAILED, ZWAVE_NODE_ID_UNINIT);
 	}
 }
@@ -1174,6 +1197,8 @@ static void learn_finish(struct zwave_ctl *ctl, enum zwave_ctl_event event)
 		zwave_nwk_set_address(ctl->nwk, ctl->home.home_id, own_id(ctl));
 	}
 	go_idle(ctl);
+	/* A network joined again starts afresh. */
+	ctl->held_suc = ZWAVE_NODE_ID_UNINIT;
 	if (event == ZWAVE_CTL_EVT_LEARN_DONE && (ctl->home.role & ROLE_PRIMARY) != 0 &&
 	    ctl->home.suc_id == ZWAVE_NODE_ID_UNINIT && can_be_suc(ctl)) {
 		/* Handed the primary role in a network without a SUC (5006 clause 4.5.7.3). */
@@ -1252,6 +1277,19 @@ static void work_fn(struct k_work *work)
 			return;
 		}
 		/* An inclusion controller needs a NodeID first (5006 Figure 4.38). */
+		const k_timeout_t hold = update_hold(ctl);
+
+		if (K_TIMEOUT_EQ(hold, K_FOREVER)) {
+			k_mutex_unlock(&ctl->lock);
+			go_idle(ctl);
+			ctl->cb->event(ctl, ZWAVE_CTL_EVT_NODE_FAILED, ZWAVE_NODE_ID_UNINIT);
+			return;
+		}
+		if (!K_TIMEOUT_EQ(hold, K_NO_WAIT)) {
+			enter_step(ctl, STEP_WAIT, hold);
+			k_mutex_unlock(&ctl->lock);
+			return;
+		}
 		ctl->step = STEP_START;
 		k_mutex_unlock(&ctl->lock);
 		sync_start(ctl);
@@ -2068,6 +2106,7 @@ static void own_rx(struct zwave_ctl *ctl, uint8_t src, const uint8_t *p, uint8_t
 	case ZWAVE_CMD_TRANSFER_END:
 		if (ctl->step == STEP_TAKE && ctl->mode != MODE_LEARN) {
 			if (src == ctl->home.suc_id) {
+				hold_updates(ctl, param);
 				sync_end(ctl,
 					 param == TRANSFER_UPDATE_DONE || param == TRANSFER_OK);
 			}
@@ -2295,6 +2334,8 @@ int zwave_ctl_request_update(struct zwave_ctl *ctl)
 		ret = -ENOENT;
 	} else if (ctl->mode != MODE_IDLE) {
 		ret = -EBUSY;
+	} else if (!K_TIMEOUT_EQ(update_hold(ctl), K_NO_WAIT)) {
+		ret = K_TIMEOUT_EQ(update_hold(ctl), K_FOREVER) ? -EPERM : -EAGAIN;
 	} else {
 		ctl->mode = MODE_SYNC;
 		enter_step(ctl, STEP_START, K_NO_WAIT);

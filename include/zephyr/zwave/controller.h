@@ -197,6 +197,9 @@ struct zwave_ctl {
 	uint32_t auth_home_id;
 	uint8_t reserved_id;
 	uint16_t only_id;
+	/** No update is asked of the SUC @ref held_suc before this. */
+	k_timepoint_t update_after;
+	uint8_t held_suc;
 	bool lr;
 	bool fl_only;
 	uint8_t nls[ZWAVE_NWK_NODE_MASK_SIZE];
@@ -431,6 +434,8 @@ int zwave_ctl_learn_mode(struct zwave_ctl *ctl, enum zwave_ctl_learn learn);
  * @retval 0 Started.
  * @retval -ENOENT No other controller is the SUC.
  * @retval -EBUSY The controller does something else.
+ * @retval -EAGAIN The SUC aborted the last one or was busy, less than a minute ago.
+ * @retval -EPERM The SUC said it does not provide updates.
  */
 int zwave_ctl_request_update(struct zwave_ctl *ctl);
 
