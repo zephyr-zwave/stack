@@ -10,7 +10,7 @@ application, so this list is what reading the specifications and the code shows.
 | Light | Binary Switch, always on | none found |
 | Siren | Binary Switch, FLiRS | none found |
 | Door lock | Lock, FLiRS | a real bolt and its sensor (`sw0` stands in) |
-| Door sensor | Notification Sensor, sleeping | Long Range not tried |
+| Door sensor | Notification Sensor, sleeping | a real door contact (`sw0` stands in) |
 | Serial API controller | half of a gateway | host's part is zwave-js |
 
 ## Steps
@@ -38,7 +38,10 @@ Release builds on a `zgm230_rb4205b`, with the Serial API sample as controller a
   its LED for "locked" alone takes about 0.5 mA.
 - Once, after an exclusion that did not happen, the siren stopped acknowledging until it was reset.
   Not reproduced in two further tries, and the cause is not known.
-- Not done: a low battery (only simulated), Long Range with the siren and door sensor.
+- Long Range, siren and door sensor, debug and release builds, Europe, 2026-12-30: SmartStart with S2
+  Authenticated and exclusion by `sw1`. The sensor woke every 60 s, three times, in the release build. The
+  siren switched by beam 20 of 20 times and reported its button.
+- Not done: a low battery (only simulated), Long Range in the US with these two, current in Long Range.
 
 ### 3. Protocol certification of the stack
 
