@@ -1,3 +1,4 @@
+# Copyright (c) 2026-2027 Yago Fontoura do Rosario <yago.rosario@hotmail.com.br>
 # SPDX-License-Identifier: Apache-2.0
 
 # Remote radios for the tests: include before find_package(Zephyr), then call

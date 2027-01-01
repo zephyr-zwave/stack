@@ -5,20 +5,12 @@ without one. It follows Zephyr's
 [Getting Started Guide](https://docs.zephyrproject.org/latest/develop/getting_started/index.html).
 Only **Ubuntu 24.04 on x86-64** is supported.
 
-You need access to the private repositories in [`west.yml`](../west.yml), and an SSH key that
-GitHub knows ([how to add one](https://docs.github.com/en/authentication/connecting-to-github-with-ssh)).
-Check it with:
-
-```shell
-ssh -T git@github.com
-```
-
 ## 1. Update the system and install the dependencies
 
 ```bash
 sudo apt update
 sudo apt upgrade
-sudo apt install --no-install-recommends git openssh-client cmake ninja-build gperf ccache \
+sudo apt install --no-install-recommends git cmake ninja-build gperf ccache \
   device-tree-compiler wget xz-utils file make gcc g++ gcc-multilib g++-multilib \
   python3-dev python3-venv
 ```
@@ -31,7 +23,7 @@ The workspace is `~/zwaveproject`; another path works too.
 python3 -m venv ~/zwaveproject/.venv
 source ~/zwaveproject/.venv/bin/activate
 pip install west
-west init -m git@github.com:zephyr-zwave/stack.git --mr main ~/zwaveproject
+west init -m https://github.com/zephyr-zwave/stack.git --mr main ~/zwaveproject
 cd ~/zwaveproject
 west update
 west packages pip --install

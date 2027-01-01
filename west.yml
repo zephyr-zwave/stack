@@ -1,3 +1,4 @@
+# Copyright (c) 2026-2027 Yago Fontoura do Rosario <yago.rosario@hotmail.com.br>
 # SPDX-License-Identifier: Apache-2.0
 # West manifest of the Z-Wave stack, after zephyrproject-rtos/example-application: this
 # repository is the manifest, at zwave/ in the workspace, and imports Zephyr with only the
@@ -11,7 +12,7 @@ manifest:
     - name: zephyrproject-rtos
       url-base: https://github.com/zephyrproject-rtos
     - name: zephyr-zwave
-      url-base: git@github.com:zephyr-zwave
+      url-base: https://github.com/zephyr-zwave
 
   # The simulation (see Tests in README.md): west config manifest.group-filter -- +babblesim
   group-filter: [-babblesim]
@@ -42,37 +43,37 @@ manifest:
     # Sub-GHz BabbleSim: the phy, its library, channel, modem and test device, and the RAIL models.
     - name: ext_SubG_channel_multiatt
       remote: zephyr-zwave
-      revision: fdbc204d5265c7d281f4f63e674eb9a807bc71eb
+      revision: d8323e229d619d22bd6222a2e2d968003b3d71c2
       path: tools/bsim/components/ext_SubG_channel_multiatt
       groups:
         - babblesim
     - name: ext_SubG_device_script
       remote: zephyr-zwave
-      revision: 1059848fcc0aa1fec41ec79145aaea21995c0ebb
+      revision: 7d9cf57af8e04f9fbdeb1ba405855d217d16ed95
       path: tools/bsim/components/ext_SubG_device_script
       groups:
         - babblesim
     - name: ext_SubG_libPhyComv1
       remote: zephyr-zwave
-      revision: 68ffd944580a7d4a878c5d7fa96308a896c0adb3
+      revision: 5d589686e39512afb9ef1f01c44e01c27b4c76ff
       path: tools/bsim/components/ext_SubG_libPhyComv1
       groups:
         - babblesim
     - name: ext_SubG_modem_ZWave_simple
       remote: zephyr-zwave
-      revision: 79e7d2bd52d53ba570b3332ccb1bdfff476da0b6
+      revision: d3e76496c317f8811766cd4debcaceeda26f208f
       path: tools/bsim/components/ext_SubG_modem_ZWave_simple
       groups:
         - babblesim
     - name: ext_SubG_phy_v1
       remote: zephyr-zwave
-      revision: f764633689882c510bf663794356f8710f3c658f
+      revision: 568ad62ed6eae9e2d1504eaa252218f7761610b8
       path: tools/bsim/components/ext_SubG_phy_v1
       groups:
         - babblesim
     - name: ext_rail_hw_models
       remote: zephyr-zwave
-      revision: 8afc4a7b1b2a34c15a4a779ebba2406c71039e7d
+      revision: 4033c2680a3d2800cca07c04b13aad573e75d6a4
       path: modules/bsim_hw_models/rail_hw_models
       groups:
         - babblesim

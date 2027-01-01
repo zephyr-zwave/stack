@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026-2027 Yago Fontoura do Rosario <yago.rosario@hotmail.com.br>
  * SPDX-License-Identifier: Apache-2.0
  */
 

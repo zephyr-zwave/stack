@@ -1,9 +1,7 @@
+# Copyright (c) 2026-2027 Yago Fontoura do Rosario <yago.rosario@hotmail.com.br>
 # SPDX-License-Identifier: Apache-2.0
 # Regression checks: the code is formatted, the on-target images build, and the BabbleSim tests
 # pass.
-#
-# west.yml names private repositories. The secret WEST_TOKEN is a fine-grained personal access
-# token that can read their contents, and nothing else.
 name: Build and test
 
 on:
@@ -47,11 +45,6 @@ jobs:
         with:
           python-version: 3.12
 
-      - name: Allow access to the private repositories
-        env:
-          WEST_TOKEN: ${{ secrets.WEST_TOKEN }}
-        run: git config --global url."https://x-access-token:${WEST_TOKEN}@github.com/zephyr-zwave/".insteadOf git@github.com:zephyr-zwave/
-
       - name: Setup Zephyr project
         uses: zephyrproject-rtos/action-zephyr-setup@be8136a8bba01580485d98b7ad2d32477c36a49a # v1.0.15
         with:
@@ -89,11 +82,6 @@ jobs:
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22.22.1
-
-      - name: Allow access to the private repositories
-        env:
-          WEST_TOKEN: ${{ secrets.WEST_TOKEN }}
-        run: git config --global url."https://x-access-token:${WEST_TOKEN}@github.com/zephyr-zwave/".insteadOf git@github.com:zephyr-zwave/
 
       - name: Setup Zephyr project
         uses: zephyrproject-rtos/action-zephyr-setup@be8136a8bba01580485d98b7ad2d32477c36a49a # v1.0.15

@@ -1,3 +1,4 @@
+# Copyright (c) 2026-2027 Yago Fontoura do Rosario <yago.rosario@hotmail.com.br>
 # SPDX-License-Identifier: Apache-2.0
 """The air as the tester board hears it, and frames written from G.9959 and 5006."""
 

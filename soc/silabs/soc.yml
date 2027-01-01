@@ -1,3 +1,4 @@
+# Copyright (c) 2026-2027 Yago Fontoura do Rosario <yago.rosario@hotmail.com.br>
 # SPDX-License-Identifier: Apache-2.0
 # Adds the ZGM230S module to Zephyr's Silicon Labs Series 2 family. Upstream, this entry
 # belongs in zephyr/soc/silabs/soc.yml.

@@ -1,3 +1,4 @@
+# Copyright (c) 2026-2027 Yago Fontoura do Rosario <yago.rosario@hotmail.com.br>
 # SPDX-License-Identifier: Apache-2.0
 """Run the cases of 5011 and 5012 for an end node on a light, with a second board as the tester."""
 

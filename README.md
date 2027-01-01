@@ -10,10 +10,10 @@ On a fresh Ubuntu 24.04, follow [docs/getting_started.md](docs/getting_started.m
 
 This repository is a west manifest, laid out like
 [example-application](https://github.com/zephyrproject-rtos/example-application). For a new
-workspace, with SSH access to the private repositories:
+workspace:
 
 ```
-west init -m git@github.com:zephyr-zwave/stack.git --mr main <workspace>
+west init -m https://github.com/zephyr-zwave/stack.git --mr main <workspace>
 cd <workspace>
 west update
 west blobs fetch hal_silabs
@@ -34,7 +34,7 @@ Twister needs it in the environment instead: `ZEPHYR_EXTRA_MODULES=<path>/zwave 
   `zgm230sb27hgn` SoC (`soc/silabs`, `dts/arm/silabs/xg23`) belongs in Zephyr's own Silicon Labs
   SoC files upstream. It needs hal_silabs with the ZGM23 device headers and the xG23 module RAIL
   libraries, which upstream hal_silabs does not have yet: `west.yml` takes it from the
-  `zgm230s` branch of `zephyr-zwave/hal_silabs`, a private repository, which adds them from Simplicity
+  `zgm230s` branch of `zephyr-zwave/hal_silabs`, which adds them from Simplicity
   SDK 2026.6.1.
 
 ## Support status
@@ -360,8 +360,7 @@ has nothing left to do, and zwave-js's clock and timers are replaced, so its tim
 simulated time too.
 
 GitHub runs the format check, the on-target builds and these tests on every push to `main` and on
-every pull request (`.github/workflows/build.yml`). It needs the repository secret `WEST_TOKEN`: a
-fine-grained token that can read the contents of the private repositories in `west.yml`.
+every pull request (`.github/workflows/build.yml`).
 
 On the boards, the `zwave_radio` and `zwave_mac` shell samples drive the radio and the MAC.
 

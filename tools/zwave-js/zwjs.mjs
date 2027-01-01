@@ -1,3 +1,4 @@
+// Copyright (c) 2026-2027 Yago Fontoura do Rosario <yago.rosario@hotmail.com.br>
 // SPDX-License-Identifier: Apache-2.0
 //
 // Drive a Silicon Labs Serial API controller with zwave-js to include or exclude a node.
