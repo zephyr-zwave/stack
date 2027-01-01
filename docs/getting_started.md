@@ -31,7 +31,7 @@ The workspace is `~/zwaveproject`; another path works too.
 python3 -m venv ~/zwaveproject/.venv
 source ~/zwaveproject/.venv/bin/activate
 pip install west
-west init -m git@github.com:Yagoor/zephyr-zwave.git --mr main ~/zwaveproject
+west init -m git@github.com:zephyr-zwave/stack.git --mr main ~/zwaveproject
 cd ~/zwaveproject
 west update
 west packages pip --install

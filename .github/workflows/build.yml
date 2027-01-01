@@ -50,7 +50,7 @@ jobs:
       - name: Allow access to the private repositories
         env:
           WEST_TOKEN: ${{ secrets.WEST_TOKEN }}
-        run: git config --global url."https://x-access-token:${WEST_TOKEN}@github.com/Yagoor/".insteadOf git@github.com:Yagoor/
+        run: git config --global url."https://x-access-token:${WEST_TOKEN}@github.com/zephyr-zwave/".insteadOf git@github.com:zephyr-zwave/
 
       - name: Setup Zephyr project
         uses: zephyrproject-rtos/action-zephyr-setup@be8136a8bba01580485d98b7ad2d32477c36a49a # v1.0.15
@@ -93,7 +93,7 @@ jobs:
       - name: Allow access to the private repositories
         env:
           WEST_TOKEN: ${{ secrets.WEST_TOKEN }}
-        run: git config --global url."https://x-access-token:${WEST_TOKEN}@github.com/Yagoor/".insteadOf git@github.com:Yagoor/
+        run: git config --global url."https://x-access-token:${WEST_TOKEN}@github.com/zephyr-zwave/".insteadOf git@github.com:zephyr-zwave/
 
       - name: Setup Zephyr project
         uses: zephyrproject-rtos/action-zephyr-setup@be8136a8bba01580485d98b7ad2d32477c36a49a # v1.0.15

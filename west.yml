@@ -10,8 +10,8 @@ manifest:
   remotes:
     - name: zephyrproject-rtos
       url-base: https://github.com/zephyrproject-rtos
-    - name: yagoor
-      url-base: git@github.com:Yagoor
+    - name: zephyr-zwave
+      url-base: git@github.com:zephyr-zwave
 
   # The simulation (see Tests in README.md): west config manifest.group-filter -- +babblesim
   group-filter: [-babblesim]
@@ -19,7 +19,7 @@ manifest:
   projects:
     # Replaces the hal_silabs that Zephyr's manifest names: branch zgm230s adds the ZGM230S.
     - name: hal_silabs
-      remote: yagoor
+      remote: zephyr-zwave
       revision: a5f95b4fefd20ec4e8e3fda4c5982bfde008209b
       path: modules/hal/silabs
       groups:
@@ -41,37 +41,37 @@ manifest:
           - babblesim_ext_2G4_phy_v1       # 2.4 GHz phy, which this board does not use
     # Sub-GHz BabbleSim: the phy, its library, channel, modem and test device, and the RAIL models.
     - name: ext_SubG_channel_multiatt
-      remote: yagoor
+      remote: zephyr-zwave
       revision: fdbc204d5265c7d281f4f63e674eb9a807bc71eb
       path: tools/bsim/components/ext_SubG_channel_multiatt
       groups:
         - babblesim
     - name: ext_SubG_device_script
-      remote: yagoor
-      revision: 734356c5c1cd66415cdab5862752cf30fbd30d58
+      remote: zephyr-zwave
+      revision: 1059848fcc0aa1fec41ec79145aaea21995c0ebb
       path: tools/bsim/components/ext_SubG_device_script
       groups:
         - babblesim
     - name: ext_SubG_libPhyComv1
-      remote: yagoor
-      revision: b18c61ff05388abde1c2ad9e868823ef2356114a
+      remote: zephyr-zwave
+      revision: 68ffd944580a7d4a878c5d7fa96308a896c0adb3
       path: tools/bsim/components/ext_SubG_libPhyComv1
       groups:
         - babblesim
     - name: ext_SubG_modem_ZWave_simple
-      remote: yagoor
-      revision: 26d99a99a46fa35f11c19c81c91ec2d82207cc32
+      remote: zephyr-zwave
+      revision: 79e7d2bd52d53ba570b3332ccb1bdfff476da0b6
       path: tools/bsim/components/ext_SubG_modem_ZWave_simple
       groups:
         - babblesim
     - name: ext_SubG_phy_v1
-      remote: yagoor
-      revision: 06ce01041278201292a1700e2e522a37f0fc1850
+      remote: zephyr-zwave
+      revision: f764633689882c510bf663794356f8710f3c658f
       path: tools/bsim/components/ext_SubG_phy_v1
       groups:
         - babblesim
     - name: ext_rail_hw_models
-      remote: yagoor
+      remote: zephyr-zwave
       revision: 8afc4a7b1b2a34c15a4a779ebba2406c71039e7d
       path: modules/bsim_hw_models/rail_hw_models
       groups:
