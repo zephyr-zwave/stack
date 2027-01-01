@@ -56,7 +56,7 @@ jobs:
         run: west blobs fetch hal_silabs
 
       - name: Build
-        run: west twister -p zgm230_rb4205b -v --inline-logs --integration
+        run: west twister -p zgm230_rb4205b -v --inline-logs --integration -T zwave/samples -T zwave/tests/boards
 
   bsim:
     name: BabbleSim tests
